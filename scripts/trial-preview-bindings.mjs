@@ -1,10 +1,8 @@
 import {randomUUID} from 'node:crypto';
 
-export const blankGlyph='\u00a0';
-const blankGroupGlyph='\u200b';
 export function previewInput(sample,paths=[]){
   if(!Array.isArray(paths)||paths.length>50000)throw Error('invalid_blank_fields');
-  const marks=new Set();
+  const marks=new Map();
   if(!paths.length)return {input:sample,marks};
   const input=structuredClone(sample),prefix='trial-'+randomUUID()+'-';
   for(const path of paths){
@@ -17,23 +15,19 @@ export function previewInput(sample,paths=[]){
     const key=path.at(-1);
     if(!parent||!Object.hasOwn(parent,key)||parent[key]!=='')throw Error('invalid_blank_value');
     const marker=prefix+marks.size;
-    marks.add(marker);parent[key]=marker;
+    marks.set(marker,'{{'+key+'}}');parent[key]=marker;
   }
   return {input,marks};
 }
 export function markBlankRuns(resolved,marks){
   if(!marks.size)return;
-  const omittedAnchors=new Set(),groupLabels=new Set();
-  for(const node of Object.values(resolved.nodes))if(node.type==='table')for(const group of node.rowGroups??[]){
-    const cell=group.groupLabel&&resolved.nodes[group.groupLabel.cellId];
-    if(cell?.childIds.length===1)groupLabels.add(cell.childIds[0]);
-  }
+  const omittedAnchors=new Set();
   const hosts=[resolved.nodes,...resolved.sections.flatMap(section=>[section.header?.nodes,section.footer?.nodes])];
   for(const host of hosts){
     for(const node of Object.values(host??{})){
       if(node.type!=='text-block')continue;
       let changed=false;
-      for(const child of node.children)if(child.type==='text'&&marks.has(child.text)){child.text=groupLabels.has(node.id)?blankGroupGlyph:blankGlyph;changed=true;}
+      for(const child of node.children)if(child.type==='text'&&marks.has(child.text)){child.text=marks.get(child.text);changed=true;}
       if(changed&&node.children.length===1){
         delete node.props.toc;
         if(node.props.anchorId!==undefined){omittedAnchors.add(node.props.anchorId);delete node.props.anchorId;}
@@ -47,9 +41,8 @@ export function markBlankRuns(resolved,marks){
 }
 
 // Project whole-field text blocks back to the input occurrence the Engine expanded.
-export function trialBindings(definition,resolved,sample,draw){
+function sourceFields(definition,resolved){
   const hosts=new Map(), sections=new Map();
-  const cache=new Map(),lines=new Map(),locations=new Map();
   const scopePath=(scope,index,local)=>scope==='global'?['data']:scope==='section'?['sections',index,'data']:
     scope==='header'||scope==='footer'?['sections',index,scope]:scope==='local'?local:undefined;
   function host(fragment,structure){
@@ -105,6 +98,34 @@ export function trialBindings(definition,resolved,sample,draw){
     }
     return path&&[...path,field.key];
   }
+  return {sourceFor,inputPath};
+}
+
+// Numeric inputs must stay numeric while Core binds and evaluates formulas.
+// Add display labels only in the ephemeral, composed Preview.
+export function markBlankNumbers(definition,resolved,paths=[]){
+  if(!paths.length)return;
+  const empty=new Set(paths.map(path=>JSON.stringify(path)));
+  const {sourceFor,inputPath}=sourceFields(definition,resolved);
+  for(const host of [resolved.nodes,...resolved.sections.flatMap(s=>[s.header?.nodes,s.footer?.nodes])]){
+    for(const node of Object.values(host??{})){
+      if(node.type!=='text-block')continue;
+      const context=sourceFor(node.id);
+      if(!context)continue;
+      const authored=context.block.children??[];
+      if(authored.length!==node.children.length)continue;
+      for(const [i,field] of authored.entries()){
+        if(field.type==='field-ref'&&node.children[i].type==='text'&&empty.has(JSON.stringify(inputPath(context,field)))){
+          node.children[i].text='{{'+field.key+'}}';
+        }
+      }
+    }
+  }
+}
+
+export function trialBindings(definition,resolved,sample,draw){
+  const {sourceFor,inputPath}=sourceFields(definition,resolved);
+  const cache=new Map(),lines=new Map(),locations=new Map();
   function lookup(id){
     const context=sourceFor(id);
     const block=context?.block;
@@ -136,7 +157,7 @@ export function trialBindings(definition,resolved,sample,draw){
       if(!edit?.valid)continue;
       // A split line must occur at this exact source position. Fail closed on synthetic text.
       if(edit.blank){
-        if(line.text===blankGlyph||line.text===blankGroupGlyph)edit.commands.push({line,start:0,pageIndex});
+        if(line.text && ('{{'+JSON.parse(edit.key).at(-1)+'}}').includes(line.text))edit.commands.push({line,start:0,pageIndex});
         else edit.valid=false;
         continue;
       }

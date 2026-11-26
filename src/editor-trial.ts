@@ -5,13 +5,13 @@ import {postmanImage,sampleTextValue} from './editor-postman';
 type SampleData=Record<string,unknown>;
 type Upload={id:string;bytes:string};
 type Path=(string|number)[];
-type ReadContext={files:Map<string,File>;fields:Map<string,HTMLTextAreaElement>;blanks:Path[];apiImages?:{path:Path;file?:File}[];requireImages?:boolean};
+type ReadContext={files:Map<string,File>;fields:Map<string,HTMLTextAreaElement>;blanks:Path[];numberBlanks?:Path[];apiImages?:{path:Path;file?:File}[];requireImages?:boolean};
 type Read=(context:ReadContext,path:Path)=>unknown;
 type SampleFill={image:File;nextAnchor:()=>string;record:()=>void};
 type Fill=(sample:SampleFill)=>void;
 type Control={element:HTMLElement;read:Read;fill:Fill;fixedLabel?:string};
 export type TrialFocus={key:string;occurrence:string;offset:number;pageIndex:number};
-export type Trial={data:SampleData;sections:SampleData[];images:Upload[];blanks:Path[];pageIndex?:number;focus?:TrialFocus};
+export type Trial={data:SampleData;sections:SampleData[];images:Upload[];blanks:Path[];numberBlanks?:Path[];pageIndex?:number;focus?:TrialFocus};
 const maxImageBytes=1024*1024;
 const maxImagesBytes=2*1024*1024;
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,label?:string)=>{
@@ -138,8 +138,9 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
       const input=node('input');input.type='number';input.step='any';
       return {element:labeled(label,input),fill(sample){
         if(!input.value){input.value='1';sample.record();}
-      },read(context){
+      },read(context,path){
         if(input.validity.badInput)throw Error('กรอกตัวเลขสำหรับ '+label);
+        if(!input.value&&field.default===undefined)context.numberBlanks?.push(path);
         if(!input.value&&field.required&&field.default===undefined){
           if(context.requireImages)throw Error('กรอกตัวเลขสำหรับ '+label+' ก่อนดาวน์โหลด');
           return context.apiImages?undefined:0;
@@ -300,7 +301,7 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
     finally{sampleButton.disabled=false;}
   }
   async function snapshot(requireImages=false){
-    const context:ReadContext={files:new Map(),fields:new Map(),blanks:[],requireImages};
+    const context:ReadContext={files:new Map(),fields:new Map(),blanks:[],numberBlanks:[],requireImages};
     const values=readValues(context);
     const files=[...context.files];
     if(files.reduce((total,[,file])=>total+file.size,0)>maxImagesBytes)
@@ -310,7 +311,7 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
       if(!bytes){bytes=fileBytes(file);encoded.set(file,bytes);}
       return {id,bytes:await bytes};
     }));
-    return {trial:{...values,images,blanks:context.blanks},fields:context.fields};
+    return {trial:{...values,images,blanks:context.blanks,numberBlanks:context.numberBlanks},fields:context.fields};
   }
   fieldsPanel.append(details('ตัวแปรทั้งเอกสาร',global.element,true),...sections.map(section=>section.element));
   const sampleControls=node('div');

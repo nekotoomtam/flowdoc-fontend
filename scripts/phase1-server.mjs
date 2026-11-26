@@ -10,7 +10,7 @@ import {sectionBackgrounds} from './section-backgrounds.mjs';
 import {applyTrialValueChanges} from './trial-value-delta.mjs';
 import {layoutPreview} from './trial-engine-layout.mjs';
 import {createResumePreview} from './trial-resume-layout.mjs';
-import {markBlankRuns,previewInput,trialBindings} from './trial-preview-bindings.mjs';
+import {markBlankNumbers,markBlankRuns,previewInput,trialBindings} from './trial-preview-bindings.mjs';
 import {randomBytes, randomUUID, createHash} from 'node:crypto';
 import {request as localRequest} from 'node:http';
 import {readFile, mkdtemp} from 'node:fs/promises';
@@ -277,7 +277,7 @@ try {
       const composed=core.composeDocument(validated,prepared.value);
       if(!composed.ok)return {status:422,body:composed};
       const resolved=composed.value;
-      if(custom)markBlankRuns(resolved,previewSample.marks);
+      if(custom){markBlankRuns(resolved,previewSample.marks);markBlankNumbers(draft.definition,resolved,trial.numberBlanks);}
       let assets=fixture;
       if(custom){
         try{assets=await trialImages(trial.images,resolved);}

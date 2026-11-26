@@ -1,4 +1,4 @@
-import type {Definition,Ref} from './editor-structure';
+import {refKey,type Definition,type Ref} from './editor-structure';
 
 type TableBox={ref:Ref; name:string; rect:[number,number,number,number]};
 type Sheet={width:number;height:number;image:string;tables:TableBox[]};
@@ -10,6 +10,15 @@ export function installMeasuredPaper(paper:HTMLElement,choose:(ref:Ref)=>void){
   surface.className='measured-paper';surface.hidden=true;paper.after(surface);
   let current:Definition|undefined, endpoint='', active=false, pending:AbortController|undefined;
   let visible:Sheet[]|undefined,selected='';
+  let timer:number|undefined,failed=false;
+  const heights=new Map<string,string[]>();
+  function updateLabels(){
+    for(const label of paper.querySelectorAll<HTMLElement>('[data-table-height-ref]')){
+      const parts=heights.get(label.dataset.tableHeightRef!);
+      label.textContent=parts?'สูง '+parts.join(' · ')+' (ข้อมูลตัวอย่าง)':
+        failed?'วัดความสูงไม่สำเร็จ':visible?'ไม่พบตารางนี้บนหน้าตัวอย่าง':'กำลังวัดความสูง…';
+    }
+  }
   function paint(){
     surface.replaceChildren();
     for(const [index,sheet] of (visible??[]).entries()){
@@ -34,29 +43,41 @@ export function installMeasuredPaper(paper:HTMLElement,choose:(ref:Ref)=>void){
     }
   }
   async function load(){
-    pending?.abort();if(!active||!current)return;
-    if(visible){paint();return;}
+    if(!endpoint||!current||pending||visible)return;
     const request=new AbortController();pending=request;surface.textContent='กำลังจัดหน้าด้วยข้อมูลตัวอย่าง…';
     try{
       const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({definition:current}),signal:request.signal});
       if(!response.ok)throw Error();
       const result=await response.json();if(request.signal.aborted)return;
       if(!Array.isArray(result.pages)||!result.pages.length)throw Error();
-      visible=result.pages;paint();
-    }catch{if(!request.signal.aborted)surface.textContent='จัดหน้าตัวอย่างไม่สำเร็จ · กลับไปแก้โครงแล้วลองอีกครั้ง';}
+      const sheets:Sheet[]=result.pages;
+      for(const [index,page] of sheets.entries()){
+        for(const {ref,rect} of page.tables){
+          const key=refKey(ref),parts=heights.get(key)??[];
+          const mm=((rect[3]-rect[1])*25.4/72).toFixed(1);
+          parts.push(mm+' มม.'+(sheets.length>1?' หน้า '+(index+1):''));
+          heights.set(key,parts);
+        }
+      }
+      visible=sheets;updateLabels();if(active)paint();
+    }catch{if(!request.signal.aborted){failed=true;updateLabels();surface.textContent='จัดหน้าตัวอย่างไม่สำเร็จ · กลับไปแก้โครงแล้วลองอีกครั้ง';}}
+    finally{if(pending===request)pending=undefined;}
   }
   function mode(){
     surface.hidden=!active;paper.hidden=active;switcher.setAttribute('aria-pressed',String(active));
-    switcher.textContent=active?'กลับไปแก้โครง':'ดูขนาดตาราง';void load();
+    switcher.textContent=active?'กลับไปแก้โครง':'ดูขนาดตาราง';if(active){if(visible)paint();else void load();}
   }
   switcher.onclick=()=>{active=!active;mode();};
   return {
+    refreshLabels:updateLabels,
     showStructure(){if(active){active=false;mode();}},
     zoom(unit:string){surface.style.setProperty('--measured-point',unit);},
     update(definition:Definition,url:string){
-      if(current===definition&&endpoint===url)return;
+      if(current===definition&&endpoint===url){updateLabels();return;}
+      clearTimeout(timer);pending?.abort();pending=undefined;failed=false;heights.clear();
       current=definition;endpoint=url;visible=undefined;
-      switcher.hidden=!url;if(!url)active=false;mode();
+      switcher.hidden=!url;if(!url)active=false;mode();updateLabels();
+      if(url)timer=window.setTimeout(load,350);
     }
   };
 }

@@ -526,6 +526,11 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const tableNumber=(item.parent?.children.filter(child=>child.type==='table').indexOf(item)??0)+1;
       tableHandle.setAttribute('aria-label','เลือกตาราง '+tableNumber);
       block.classList.add('definition-table');
+      if(draft.tableMeasurement){
+        const size=element('span');
+        size.className='structure-table-height';size.dataset.tableHeightRef=refKey(item.ref);
+        block.append(size);
+      }
       block.append(tableHandle,table);table.append(columns,body);
       block.addEventListener('click',event=>{if(event.target===block||event.target===table)select(item,false);});
       const metadata=item.children.filter(child=>child.type!=='table-row');
@@ -1003,7 +1008,7 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
   if(preferred&&(!currentSheet?.contains(control??null)||control?.classList.contains('definition-format-choice'))){
     for(const [candidate] of paperNodes)if(candidate.section===root.section)paperNodes.delete(candidate);
     const nextSheet=drawSectionPaper(root,preferred);
-    currentSheet?.replaceWith(nextSheet);sectionSheets.set(root,nextSheet);
+    currentSheet?.replaceWith(nextSheet);sectionSheets.set(root,nextSheet);measuredPaper.refreshLabels();
     if(!measure){const target=paperNodes.get(item);if(target)scrollWithin(paper.parentElement!,target);}
   }
   const treeTarget=treeNodes.get(treeItem(item));

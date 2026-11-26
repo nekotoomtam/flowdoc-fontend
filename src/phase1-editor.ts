@@ -1,3 +1,4 @@
+import {installMeasuredPaper} from './editor-measured-paper';
 import {installInkPicker} from './ink-picker';
 import {installTemplateStyles} from './template-styles';
 import {TextSelection} from 'prosemirror-state';
@@ -18,7 +19,7 @@ import type {Trial} from './editor-trial';
 import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
-type Draft = {readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
+type Draft = {tableMeasurement?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;section:Section;format?:Format;children:Outline[];parent?:Outline;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
 type DrawPage = {
@@ -1067,6 +1068,7 @@ function refreshButtons(){
   if(selection){showActions(selection);refreshStylePanel();}
   for(const control of variables.querySelectorAll<HTMLButtonElement>('[data-schema-action]'))control.disabled=isSaving||hasConflict;
 }
+const measuredPaper=installMeasuredPaper(paper,ref=>{const item=outlines.get(refKey(ref));if(item)select(item,false);});
 function showDraft(data: Draft, keep?: Ref) {
   draft=data;
   title.textContent=data.name;
@@ -1122,6 +1124,7 @@ function showDraft(data: Draft, keep?: Ref) {
   select(selected,false);
   refreshButtons();
   editor.hidden=showingPreview;
+  measuredPaper.update(data.definition,data.tableMeasurement ? '/api/editor-phase1/drafts/'+data.templateId+'/measured-paper' : '');
   document.body.dataset.revision=String(data.revision);
 }
 const dialog=q<HTMLDialogElement>('structure-dialog'), actionForm=q<HTMLFormElement>('structure-form');
@@ -1529,6 +1532,31 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
       column?'คอลัมน์ '+column+(cell?.node?.props?.colSpan&&cell.node.props.colSpan>1?' ครอบ '+cell.node.props.colSpan+' คอลัมน์':''):''].filter(Boolean);
     note(position.length?'อยู่ในตาราง · '+position.join(' · '):'ตาราง',rows+' แถวต้นแบบ × '+columns+' คอลัมน์');
     actions.append(element('strong','แก้ตาราง'));
+    if(draft.tableMeasurement && !table.ref.band){
+      const available=table.children.filter(child=>child.type==='table-row'&&child.children.some(cell=>cell.type==='table-cell'));
+      if(available.length)edit('ปรับระยะใต้ข้อความทั้งแถว',()=>ask('ระยะใต้ข้อความในทุกเซลล์ของแถว',[
+        {key:'row',label:'แถวในแม่แบบ',value:(row??available[0]).id,options:available.map((entry,index)=>[entry.id,String(index+1)])},
+        {key:'padding',label:'ระยะใต้ข้อความ (มม.)',numeric:true}
+      ],values=>{
+        const amount=Number(values.padding);if(!Number.isFinite(amount)||amount<0)throw Error('ระยะต้องเป็นศูนย์หรือมากกว่า');
+        const target=available.find(entry=>entry.id===values.row)!;
+        let definition=draft.definition;
+        for(const child of target.children.filter(child=>child.type==='table-cell')){
+          definition=applyStructureChange(definition,{kind:'cell-padding',at:child.ref,padding:{bottom:{value:amount,unit:'mm'}}}).definition;
+        }
+        stageDefinition(definition,table.ref,'row-padding');
+      },'ความสูงแถวปรับตามเนื้อหาและระยะในเซลล์',controls=>{
+        const setCurrent=()=>{
+          const target=available.find(entry=>entry.id===controls.get('row')!.value)!;
+          const values=target.children.filter(child=>child.type==='table-cell').map(child=>{
+            const bottom=child.node?.props?.padding?.bottom;
+            return Math.round((bottom?lengthInPoints(bottom):defaultCellPadding)*25.4/72*100)/100;
+          });
+          controls.get('padding')!.value=values.every(value=>value===values[0])?String(values[0]):'';
+        };
+        controls.get('row')!.addEventListener('change',setCurrent);setCurrent();
+      }));
+    }
     const editRow=edit('การแบ่งหน้าแถว',()=>editTableRow(table,row));
     if(rows<=(table.node?.props?.headerRowCount??0)){
       editRow.disabled=true;editRow.title='ตารางนี้มีเฉพาะหัวตาราง';
@@ -1747,6 +1775,7 @@ function showActions(item:Outline){
     const layoutControls=Array.from(q('paper-layout-actions').querySelectorAll<HTMLButtonElement>('button'));
     const primary=layoutControls.filter(control=>
       (item.type==='line'&&['ปรับระยะก่อนเส้น','ปรับระยะหลังเส้น'].includes(control.textContent??''))||
+      (item.type==='table'&&draft.tableMeasurement&&['ปรับระยะใต้ข้อความทั้งแถว','ความกว้างคอลัมน์'].includes(control.textContent??''))||
       (item.type==='table-cell'&&control.textContent==='ระยะขอบในเซลล์')||
       control.textContent==='ปรับความสูง');
     if(primary.length)quick.replaceChildren(...primary.map(control=>{
@@ -1947,6 +1976,7 @@ let paperZoom=75;
 let fitMode:'page'|'width'|'manual'='manual';
 const paperViewport=paper.parentElement!;
 function setPaperZoom(value:number){
+  measuredPaper.zoom(String(4/3*value/100)+'px');
   paperZoom=value;
   paper.style.setProperty('--sheet-pt',String(4/3*value/100)+'px');
   q('paper-zoom').textContent=Math.round(value)+'%';

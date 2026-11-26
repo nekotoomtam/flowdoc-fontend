@@ -246,6 +246,10 @@ function drawBranch(items: Outline[], depth = 0) {
     const kindLabel=spacer?'ระยะเว้น':kinds[item.type]??item.type;
     const treeLabel=item.inline?.type==='field-ref' ? item.inline.key??item.label : item.label;
     itemButton.replaceChildren(treeIcon(spacer?'spacer':item.type),element('span',treeLabel));
+    if(draft.tableMeasurement&&item.type==='table'){
+      const size=element('small');size.className='tree-table-height';size.dataset.tableHeightRef=refKey(item.ref);
+      itemButton.append(size);
+    }
     itemButton.title=item.label===kindLabel?kindLabel:item.label+' · '+kindLabel;
     itemButton.setAttribute('aria-description',kindLabel);
     itemButton.dataset.kind=item.type;
@@ -260,6 +264,7 @@ function drawBranch(items: Outline[], depth = 0) {
       toggle.setAttribute('aria-expanded',String(!branch.hidden));
       expanded.set(refKey(item.ref),!branch.hidden);
       toggle.textContent=branch.hidden?'▸':'▾';
+      if(!branch.hidden)measuredPaper.refreshLabels();
       if(selection)treeNodes.get(treeItem(selection))?.setAttribute('aria-current','true');
     });
     toggle.className='toggle';
@@ -1545,6 +1550,8 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
   const lineage:Outline[]=[];
   for(let current:Outline|undefined=item;current;current=current.parent)lineage.push(current);
   const table=lineage.find(current=>current.type==='table');
+  measuredPaper.inspect(table?.ref);
+  measuredPaper.refreshLabels();
   const row=lineage.find(current=>current.type==='table-row');
   const cell=lineage.find(current=>current.type==='table-cell');
   const band=lineage.find(current=>current.type==='header'||current.type==='footer');

@@ -633,3 +633,10 @@ body:not(.library-paper):has(#editor)>.topbar{display:flex}
 #paper .authoring-format>.definition-current-format{position:static}
 #paper .authoring-format>button:last-child,#paper .definition-area-tools>button:last-child:not(:first-child){font-size:11px;padding:2px 6px}
 #paper .structure-table-height{display:block;width:fit-content;margin:2px 0 2px auto;color:#215845;background:#eef6f1;padding:1px 4px;font:12px/1.4 sans-serif}
+#tree .tree-table-height{display:inline-block;font-size:11px;color:#17533f;white-space:normal;margin-left:5px}
+#selected-table-size:not([hidden]){display:grid;gap:3px;padding:8px;margin-bottom:8px;border:1px solid #add0c3;border-radius:5px;color:#164c3b;background:white}
+.table-size-crop{position:relative;overflow:hidden;max-height:150px;max-width:100%;width:auto;justify-self:start;height:auto;min-width:0}
+.table-size-crop{width:100%;max-height:none}
+.table-size-crop img{position:absolute;max-width:none}
+.table-size-ruler{position:absolute;left:0;width:9px;border:solid #197357;border-width:2px 0;box-sizing:border-box}
+.table-size-ruler:before{content:'';position:absolute;top:0;bottom:0;left:3px;border-left:2px solid #197357}

@@ -12,10 +12,33 @@ export function installMeasuredPaper(paper:HTMLElement,choose:(ref:Ref)=>void){
   let visible:Sheet[]|undefined,selected='';
   let timer:number|undefined,failed=false;
   const heights=new Map<string,string[]>();
+  const inspector=document.querySelector<HTMLElement>('#selected-table-size')!;
+  let inspected='';
+  function drawSize(){
+    inspector.replaceChildren();inspector.hidden=!inspected||!endpoint;
+    if(inspector.hidden)return;
+    const title=document.createElement('strong');title.textContent='ความสูงตารางเมื่อพิมพ์';inspector.append(title);
+    const parts=heights.get(inspected);
+    if(!parts){inspector.append(document.createTextNode(failed?'วัดไม่ได้':visible?'ไม่มีในหน้าตัวอย่าง':'กำลังวัด…'));return;}
+    for(const [i,sheet] of (visible??[]).entries()){
+      for(const table of sheet.tables.filter(box=>refKey(box.ref)===inspected)){
+        const [x,y,r,b]=table.rect;
+        const caption=document.createElement('div');
+        caption.textContent=((b-y)*25.4/72).toFixed(1)+' มม. · ข้อมูลตัวอย่าง หน้า '+(i+1);
+        const crop=document.createElement('div');crop.className='table-size-crop';
+        crop.style.aspectRatio=(r-x+18)+' / '+(b-y+12);
+        const image=document.createElement('img');image.src=sheet.image;image.alt='';
+        image.style.width=sheet.width/(r-x+18)*100+'%';image.style.left=(14-x)/(r-x+18)*100+'%';image.style.top=(6-y)/(b-y+12)*100+'%';
+        const ruler=document.createElement('span');ruler.className='table-size-ruler';
+        ruler.style.top=6/(b-y+12)*100+'%';ruler.style.height=(b-y)/(b-y+12)*100+'%';
+        crop.append(image,ruler);inspector.append(caption,crop);
+      }
+    }
+  }
   function updateLabels(){
-    for(const label of paper.querySelectorAll<HTMLElement>('[data-table-height-ref]')){
+    for(const label of document.querySelectorAll<HTMLElement>('[data-table-height-ref]')){
       const parts=heights.get(label.dataset.tableHeightRef!);
-      label.textContent=parts?'สูง '+parts.join(' · ')+' (ข้อมูลตัวอย่าง)':
+      label.textContent=parts?'สูง '+parts.join(' · ')+(label.closest('#tree')?'':' (ข้อมูลตัวอย่าง)'):
         failed?'วัดความสูงไม่สำเร็จ':visible?'ไม่พบตารางนี้บนหน้าตัวอย่าง':'กำลังวัดความสูง…';
     }
   }
@@ -59,8 +82,8 @@ export function installMeasuredPaper(paper:HTMLElement,choose:(ref:Ref)=>void){
           heights.set(key,parts);
         }
       }
-      visible=sheets;updateLabels();if(active)paint();
-    }catch{if(!request.signal.aborted){failed=true;updateLabels();surface.textContent='จัดหน้าตัวอย่างไม่สำเร็จ · กลับไปแก้โครงแล้วลองอีกครั้ง';}}
+      visible=sheets;updateLabels();drawSize();if(active)paint();
+    }catch{if(!request.signal.aborted){failed=true;updateLabels();drawSize();surface.textContent='จัดหน้าตัวอย่างไม่สำเร็จ · กลับไปแก้โครงแล้วลองอีกครั้ง';}}
     finally{if(pending===request)pending=undefined;}
   }
   function mode(){
@@ -69,6 +92,7 @@ export function installMeasuredPaper(paper:HTMLElement,choose:(ref:Ref)=>void){
   }
   switcher.onclick=()=>{active=!active;mode();};
   return {
+    inspect(ref?:Ref){inspected=ref?refKey(ref):'';drawSize();},
     refreshLabels:updateLabels,
     showStructure(){if(active){active=false;mode();}},
     zoom(unit:string){surface.style.setProperty('--measured-point',unit);},
@@ -76,7 +100,7 @@ export function installMeasuredPaper(paper:HTMLElement,choose:(ref:Ref)=>void){
       if(current===definition&&endpoint===url){updateLabels();return;}
       clearTimeout(timer);pending?.abort();pending=undefined;failed=false;heights.clear();
       current=definition;endpoint=url;visible=undefined;
-      switcher.hidden=!url;if(!url)active=false;mode();updateLabels();
+      switcher.hidden=!url;if(!url)active=false;mode();updateLabels();drawSize();
       if(url)timer=window.setTimeout(load,350);
     }
   };

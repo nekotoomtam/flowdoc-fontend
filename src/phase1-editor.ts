@@ -482,24 +482,38 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const active=item.children.find(child=>child.format===preferred)
         ??item.children.find(child=>child.format===activeFormats.get(areaKey))??item.children[0];
       if(active?.format)activeFormats.set(areaKey,active.format);
-      if(active&&item.children.length===1){
-        const current=button('Format '+active.label,()=>select(active,false));
-        current.className='definition-current-format';
-        tools.append(current);
-      }else if(active){
-        const group=element('details');group.className='format-picker';
-        const options=element('div');options.className='format-choices';
-        for(const format of item.children){
-          if(format===active)continue;
-          options.append(choose(format,format.label,'definition-format-choice'));
+      if(!draft.readOnly&&!paperOnly){
+        const add=button('+ เพิ่ม Format',()=>askFormat(item));
+        add.setAttribute('aria-label','เพิ่ม Format ใน Area '+item.label);
+        tools.append(add);
+        for(const format of item.children)block.append(contents(format));
+      }else{
+        if(active&&item.children.length===1){
+          const current=button('Format '+active.label,()=>select(active,false));
+          current.className='definition-current-format';
+          tools.append(current);
+        }else if(active){
+          const group=element('details');group.className='format-picker';
+          const options=element('div');options.className='format-choices';
+          for(const format of item.children){
+            if(format===active)continue;
+            options.append(choose(format,format.label,'definition-format-choice'));
+          }
+          group.append(element('summary','Format '+active.label),options);
+          tools.append(group);
         }
-        group.append(element('summary','Format '+active.label),options);
-        tools.append(group);
+        if(active)block.append(contents(active));
       }
-      if(active)block.append(contents(active));
     }else if(item.type==='format'){
       block.classList.add('definition-format');
-      block.append(choose(item),...item.children.map(contents));
+      if(!draft.readOnly&&!paperOnly){
+        const label=choose(item,'Format '+item.label,'definition-current-format');
+        const add=button('+ เพิ่มชิ้นงาน',()=>chooseNode(item,nodeOptions(item)));
+        add.setAttribute('aria-label','เพิ่มชิ้นงานท้าย Format '+item.label);
+        add.title='เพิ่มต่อท้าย Format '+item.label;
+        block.append(label,...item.children.map(contents),add);
+        block.classList.add('authoring-format');
+      }else block.append(choose(item),...item.children.map(contents));
     }else if(item.type==='table'){
       const table=element('table'), body=element('tbody'), columns=element('colgroup');
       const widths=(item.node?.columns??[]).map(column=>points(column.width));
@@ -980,6 +994,10 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
   const path=[root.label];
   while(root.parent){root=root.parent;path.unshift(root.label);}
   const preferred=item.format;
+  if(preferred){
+    let area=item.parent;while(area&&area.type!=='area')area=area.parent;
+    if(area)activeFormats.set(refKey(area.ref),preferred);
+  }
   const currentSheet=sectionSheets.get(root);
   const control=paperNodes.get(item);
   if(preferred&&(!currentSheet?.contains(control??null)||control?.classList.contains('definition-format-choice'))){
@@ -1192,6 +1210,9 @@ function destinations(item:Outline){
   if(['text-block','image'].includes(item.type)&&item.parent?.type==='table-cell')
     return (item.parent.parent?.children??[]).filter(x=>x!==item.parent&&canMoveBetweenCells(draft.definition,item.ref,x.ref));
   return [];
+}
+function askFormat(area:Outline){
+  ask('เพิ่ม Format ใน '+area.label,[{key:'key',label:'ชื่อในนิยาม'}],v=>stage({kind:'format',at:area.ref,key:v.key}));
 }
 function askArea(at:Ref){
   ask('เพิ่ม Area พร้อม Format แรก',[{key:'key',label:'ชื่อ Area'},{key:'format',label:'ชื่อ Format แรก'}],
@@ -1835,7 +1856,6 @@ function showActions(item:Outline){
   }
   if(item.ref.part){finish();return;}
   const at=item.ref;
-  const promptKey=(label:string,run:(key:string)=>void)=>ask(label,[{key:'key',label:'ชื่อในนิยาม'}],v=>run(v.key));
   if(item.type==='section')add('+ เพิ่ม Section',addSection,'add',false);
   if(item.type==='section'||(item.type==='table-cell'&&!at.formatId&&!at.band)){
     add('+ เพิ่ม Area',()=>askArea(at),'add');
@@ -1844,7 +1864,7 @@ function showActions(item:Outline){
     add('ขนาดกระดาษและระยะขอบ',()=>paperSettings(item));
     for(const band of ['header','footer'] as const)if(!item.section[band])add(band==='header'?'+ เพิ่มหัวกระดาษ':'+ เพิ่มท้ายกระดาษ',()=>stageDefinition(addBand(draft.definition,at,band),{sectionId:at.sectionId,band},'band'),'add');
   }
-  if(item.type==='area')add('+ เพิ่ม Format',()=>promptKey('เพิ่ม Format ใน '+item.label,key=>stage({kind:'format',at,key})),'add');
+  if(item.type==='area')add('+ เพิ่ม Format',()=>askFormat(item),'add');
   const options=nodeOptions(item);
   if(options.length)add('+ เพิ่ม node',()=>chooseNode(item,options),'add');
   if(creationMode()&&item.type==='text-block')add('ผูกตัวแปร',()=>askBinding(item));
@@ -3295,7 +3315,7 @@ function changeMode(mode:'define'|'preview') {
   updateDraftHeader();
   if(toPreview){openPreview();if(!imported){positionPaperEditor();pumpPages();showPreviewIssue();}}
   else {clearPreviewIssue();if(imported)stopImportedPreview();}
-  if(!toPreview)closePaperEdit();
+  if(!toPreview){measuredPaper.showStructure();closePaperEdit();}
   if(!toPreview&&pendingPreview){
     cancelPreview();refreshPreview.disabled=false;
     if(!benchmark)previewStatus.textContent='กำลังรอเปิดกระดาษทดลอง';

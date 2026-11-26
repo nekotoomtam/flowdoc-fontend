@@ -51,11 +51,12 @@ export function installMeasuredPaper(paper:HTMLElement,choose:(ref:Ref)=>void){
   }
   switcher.onclick=()=>{active=!active;mode();};
   return {
+    showStructure(){if(active){active=false;mode();}},
     zoom(unit:string){surface.style.setProperty('--measured-point',unit);},
     update(definition:Definition,url:string){
       if(current===definition&&endpoint===url)return;
-      const first=!endpoint;current=definition;endpoint=url;visible=undefined;
-      switcher.hidden=!url;if(!url)active=false;else if(first)active=true;mode();
+      current=definition;endpoint=url;visible=undefined;
+      switcher.hidden=!url;if(!url)active=false;mode();
     }
   };
 }

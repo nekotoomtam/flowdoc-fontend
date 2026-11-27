@@ -47,6 +47,7 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'row-break';at:Ref;allowBreak:boolean}
   | {kind:'table-divider';at:Ref;header?:Ref;cell:Ref;left:number;fraction:number}
   | {kind:'column-width';at:Ref;column:number;length:Length}
+  | {kind:'row-bottom-padding';at:Ref;bottom:Length}
   | {kind:'cell-padding';at:Ref;padding:CellPadding}
   | {kind:'band-item-pages';at:Ref;mode:'all'|'first'}
   | {kind:'insert-tag';at:Ref;offset:number;scope:string;key:string}
@@ -593,6 +594,17 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     if(change.length.value===0)return fail('ความกว้างคอลัมน์ต้องมากกว่า 0');
     column.width=change.length;
     ensureCellContentWidth(node,fragment);
+    selection=change.at;
+  }else if(change.kind==='row-bottom-padding'){
+    const {node,fragment}=resolve(def,change.at);
+    if(node?.type!=='table-row'||!fragment||!node.cellIds?.length)return fail('เลือกแถวที่มีเซลล์ก่อน');
+    layoutLength(change.bottom);
+    for(const id of node.cellIds){
+      const cell=fragment.nodes[id];
+      if(cell?.type!=='table-cell')return fail('ไม่พบเซลล์ในแถว');
+      const props=cell.props??={};
+      props.padding={...props.padding,bottom:{...change.bottom}};
+    }
     selection=change.at;
   }else if(change.kind==='cell-padding'){
     const {node,fragment}=resolve(def,change.at);

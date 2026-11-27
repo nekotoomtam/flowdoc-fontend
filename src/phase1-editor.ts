@@ -1076,11 +1076,19 @@ function measureSelectedStructure(item:Outline){
     ruler.style.height=bounds.height+'px';
     const mm=structureMillimeters(selected!,sheet!);
     label.textContent=(item.type==='table'?'ตาราง':'แถว '+(selected as HTMLTableRowElement).dataset.authoredRow)+' · '+mm.toFixed(1)+' มม.';
-    if(item.type==='table-row'&&!item.ref.band){
+    if(!item.ref.band){
+      const rowSelected=item.type==='table-row';
+      const owner=rowSelected?item.parent:item;
+      const append=q<HTMLButtonElement>('row-append');
+      append.hidden=!owner||!canAddPlainRows(draft.definition,owner.ref);
+      append.onclick=()=>{if(owner)tryStage({kind:'node',at:owner.ref,type:'table-row'});};
+      const adjust=q<HTMLButtonElement>('row-measure-edit');
+      adjust.hidden=!rowSelected||!item.node?.cellIds?.length;
+      append.disabled=adjust.disabled=isSaving||hasConflict;
       tools.hidden=false;
       const prior=lastRowAdjustment;
       const comparison=prior?.definition===draft.definition&&prior.key===refKey(item.ref);
-      q('row-measure-result').textContent='แถว '+(selected as HTMLTableRowElement).dataset.authoredRow+
+      q('row-measure-result').textContent=(rowSelected?'แถว '+(selected as HTMLTableRowElement).dataset.authoredRow:'ตาราง')+
         (comparison?' · ก่อนปรับ '+prior.before.toFixed(1)+' มม. → หลังปรับ ':' · สูง ')+mm.toFixed(1)+' มม.';
     }
   }
@@ -1697,10 +1705,7 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
       ],values=>{
         const amount=Number(values.padding);if(!Number.isFinite(amount)||amount<0)throw Error('ระยะต้องเป็นศูนย์หรือมากกว่า');
         const target=available.find(entry=>entry.id===values.row)!;
-        let definition=draft.definition;
-        for(const child of target.children.filter(child=>child.type==='table-cell')){
-          definition=applyStructureChange(definition,{kind:'cell-padding',at:child.ref,padding:{bottom:{value:amount,unit:'mm'}}}).definition;
-        }
+        const {definition}=applyStructureChange(draft.definition,{kind:'row-bottom-padding',at:target.ref,bottom:{value:amount,unit:'mm'}});
         const wrapper=paperNodes.get(target)?.closest('.definition-table');
         const rendered=wrapper?.querySelector('tr[data-row-ref="'+CSS.escape(refKey(target.ref))+'"]');
         const sheet=wrapper?.closest<HTMLElement>('.definition-sheet');
@@ -1714,7 +1719,11 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
             const bottom=child.node?.props?.padding?.bottom;
             return Math.round((bottom?lengthInPoints(bottom):defaultCellPadding)*25.4/72*100)/100;
           });
-          controls.get('padding')!.value=values.every(value=>value===values[0])?String(values[0]):'';
+          const input=controls.get('padding') as HTMLInputElement;
+          const mixed=values.some(value=>value!==values[0]);
+          input.value=mixed?'':String(values[0]);
+          input.placeholder=mixed?'หลายค่า · ใส่ค่าใหม่สำหรับทุกเซลล์':'';
+          input.step='any';input.min='0';
         };
         if(row)controls.get('row')!.disabled=true;
         controls.get('row')!.addEventListener('change',setCurrent);setCurrent();

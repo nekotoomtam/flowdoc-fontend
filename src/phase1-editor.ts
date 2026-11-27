@@ -17,6 +17,7 @@ import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 import type {Trial} from './editor-trial';
 
 import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
+import {tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
 type Draft = {tableMeasurement?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
@@ -621,6 +622,18 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           td.style.borderColor=hex(props?.borderColor);
           if(props?.borderWidth)td.style.borderWidth=length(props.borderWidth);
           for(const side of ['top','right','bottom','left'] as const){
+            if(props?.borders||props?.borderStyle){
+              const start=cellProps?.columnIndex??cellIndex, endRow=index+td.rowSpan;
+              const edge:TableEdge=side==='left'?(start===0?'left':'insideVertical'):
+                side==='right'?(start+td.colSpan===widths.length?'right':'insideVertical'):
+                side==='top'?(index===0?'top':index===props.headerRowCount?'headerBottom':'insideHorizontal'):
+                endRow===item.node?.rowIds?.length?'bottom':endRow===props.headerRowCount?'headerBottom':'insideHorizontal';
+              const stroke=props.borders?.[edge]??(edge==='headerBottom'?props.borders?.insideHorizontal:undefined);
+              const style=stroke?.style??props.borderStyle??'single';
+              td.style.setProperty('border-'+side+'-style',({single:'solid',dashSmallGap:'dashed',thickThinWideGap:'double'} as Partial<Record<StrokeStyle,string>>)[style]??style);
+              td.style.setProperty('border-'+side+'-width',length(stroke?.width??props.borderWidth??{unit:'pt',value:.5}));
+              td.style.setProperty('border-'+side+'-color',hex(stroke?.color??props.borderColor??'000000'));
+            }
             const padding=cellProps?.padding?.[side];
             td.style.setProperty('padding-'+side,padding?length(padding):unit(defaultCellPadding));
           }
@@ -661,7 +674,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const blockControl=choose(item,spacer?item.label:'ข้อความ','definition-marker'+(spacer?' fixed-spacer':''));
       block.append(blockControl);
       block.addEventListener('click',event=>{
-        if(event.target===block&&!block.closest('td'))blockControl.click();
+        if(event.target===block){event.stopPropagation();blockControl.click();}
       });
       const style=draft.definition.styles[props?.textStyleId??''] as {fontSize?:Length;lineHeightPt?:number;fontWeight?:string;font?:{weight?:number}}|undefined;
       const release=(style as FamilyStyle|undefined)?.font?.releaseId;
@@ -685,6 +698,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       if(decoration?.underline)block.style.setProperty('--paragraph-decoration','underline');
       const face=style as {fontStyle?:string;font?:{style?:string}}|undefined;
       if(face?.fontStyle==='italic'||face?.font?.style==='italic')block.style.fontStyle='italic';
+      if(props?.outline)block.style.outline='1px solid currentColor';
       if(props?.textAlign)block.style.textAlign=props.textAlign;
       if(direct){
         const host=element('div');host.className='word-input tree-paper-line';
@@ -857,6 +871,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     align.disabled=!bottom&&!bottomAreaAvailable(draft.definition,area.ref);
     align.title=align.disabled?'ใช้กับ Area สุดท้ายระดับ Section ที่รองรับ':bottom?'เปลี่ยนเป็นต่อจากเนื้อหา':'วางชิดล่างของหน้าสุดท้าย';
     switcher.append(align);
+    if(area.children.length===1&&area.parent?.type==='section'&&!focused.format?.repeats?.length)switcher.append(button('ย้ายไปหัวหรือท้ายกระดาษ',()=>moveToBand(area.ref)));
     const innerWidth=width-points(margin.left)-points(margin.right);
     const measure=element('small');
     switcher.append(measure);
@@ -901,6 +916,11 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     const page=index===0?sheet:sheet.cloneNode(false) as HTMLElement;
     const content=index===0?body:body.cloneNode(false) as HTMLElement;
     content.replaceChildren(...blocks);
+    if(root.section.bodySideBorders&&!focused){
+      const frame=element('div');frame.className='definition-body-frame';frame.setAttribute('aria-hidden','true');
+      frame.style.insetInlineStart=length(margin.left);frame.style.insetInlineEnd=length(margin.right);
+      frame.style.top=length(top)||'0';frame.style.bottom=length(bottom)||'0';content.append(frame);
+    }
     if(index>0)page.append(content);
     registerControl=index===0;
     page.append(...bands.map(bandSlot));
@@ -1105,7 +1125,7 @@ function measureSelectedStructure(item:Outline){
     ruler.style.height=bounds.height+'px';
     const mm=structureMillimeters(selected!,sheet!);
     label.textContent=(item.type==='table'?'ตาราง':'แถว '+(selected as HTMLTableRowElement).dataset.authoredRow)+' · '+mm.toFixed(1)+' มม.';
-    if(!item.ref.band){
+    {
       const rowSelected=item.type==='table-row';
       const owner=rowSelected?item.parent:item;
       const append=q<HTMLButtonElement>('row-append');
@@ -1116,12 +1136,12 @@ function measureSelectedStructure(item:Outline){
       append.disabled=adjust.disabled=isSaving||hasConflict;
       tools.hidden=false;
       const column=q<HTMLButtonElement>('table-append-column');
-      column.hidden=!owner||!canAppendColumn(draft.definition,owner.ref)||!!item.ref.band;
+      column.hidden=!owner||!canAppendColumn(draft.definition,owner.ref);
       column.onclick=()=>{if(owner)tryStage({kind:'table-column',at:owner.ref});};
       const repeat=q<HTMLButtonElement>('set-row-repeat');
       const host=item.format??item.section.source;
       const rule=host.repeats?.find(r=>r.rowTemplateId===item.id);
-      repeat.hidden=!rowSelected||!!rule||!owner||Number((selected as HTMLTableRowElement).dataset.authoredRow)<=Number(owner.node?.props?.headerRowCount??0)||!!host.rowGroups?.some(g=>g.rowTemplateIds.includes(item.id));
+      repeat.hidden=!!item.ref.band||!rowSelected||!!rule||!owner||Number((selected as HTMLTableRowElement).dataset.authoredRow)<=Number(owner.node?.props?.headerRowCount??0)||!!host.rowGroups?.some(g=>g.rowTemplateIds.includes(item.id));
       repeat.onclick=()=>askRowRepeat(item);
       const prior=lastRowAdjustment;
       const comparison=prior?.definition===draft.definition&&prior.key===refKey(item.ref);
@@ -1325,8 +1345,8 @@ function showDraft(data: Draft, keep?: Ref) {
   document.body.dataset.revision=String(data.revision);
 }
 const dialog=q<HTMLDialogElement>('structure-dialog'), actionForm=q<HTMLFormElement>('structure-form');
-type FormField={key:string;label:string;options?:[string,string][];value?:string;numeric?:boolean};
-type FormControls=Map<string,HTMLInputElement|HTMLSelectElement>;
+type FormField={key:string;label:string;options?:[string,string][];value?:string;numeric?:boolean;multiline?:boolean};
+type FormControls=Map<string,HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>;
 function ask(title:string, fields:FormField[], run:(values:Record<string,string>)=>void, note?:string, setup?:(controls:FormControls)=>void){
   const prior=selection?.ref;
   let submitted=false;
@@ -1336,7 +1356,7 @@ function ask(title:string, fields:FormField[], run:(values:Record<string,string>
   const controls:FormControls=new Map();
   for(const field of fields){
     const label=element('label',field.label);
-    const control=field.options?element('select'):element('input');
+    const control=field.options?element('select'):field.multiline?element('textarea'):element('input');
     control.required=true;control.name=field.key;
     if(control instanceof HTMLInputElement&&field.numeric){control.type='number';control.min='0';control.step='any';}
     if(control instanceof HTMLSelectElement)for(const [value,text] of field.options??[]){
@@ -1487,10 +1507,12 @@ const refreshStylePanel=installTemplateStyles({
   fonts:()=>listFonts()
 });
 type FontOption={releaseId:string;familyName:string;version:number;faces:{weight:number;style:string}[]};
+let cellRulesEnabled=false;
 let fontCatalog:Promise<FontOption[]>|undefined;
 function listFonts(){
   return fontCatalog??=fetch('/api/editor-phase1/fonts').then(async response=>{
     if(!response.ok)throw Error('เปิดคลังฟอนต์ไม่ได้');
+    cellRulesEnabled=response.headers.get('X-FlowDoc-Cell-Rules')==='1';
     const body=await response.json();
     return body.value.releases as FontOption[];
   }).catch(()=>{fontCatalog=undefined;return [];});
@@ -1548,10 +1570,20 @@ function bandSettings(item:Outline){
     });
 }
 function nodeOptions(item:Outline):[string,string][]{
-  if(item.type==='table-cell')return [['text-block','ข้อความ'],['image','ภาพ']];
-  if(['header','footer'].includes(item.type))return [['text-block','ข้อความ'],['line','เส้น'],['image','ภาพ']];
+  if(item.type==='table-cell'){
+    const options:[string,string][]=[['text-block','ข้อความ'],['image','ภาพ']];
+    if(cellRulesEnabled)options.push(['line','เส้น']);return options;
+  }
+  if(['header','footer'].includes(item.type))return [['text-block','ข้อความ'],['table','ตาราง 2 คอลัมน์'],['line','เส้น'],['image','ภาพ']];
   if(['section','format'].includes(item.type))return [['text-block','ข้อความ'],['table','ตาราง 2 คอลัมน์'],['line','เส้น'],['page-break','ขึ้นหน้าใหม่'],['image','ภาพ'],['table-of-contents','สารบัญ']];
   return [];
+}
+function moveToBand(at:Ref){
+  ask('ย้ายไปหัวหรือท้ายกระดาษ',[{key:'band',label:'ตำแหน่ง',options:[['header','หัวกระดาษ'],['footer','ท้ายกระดาษ']]},{key:'prefix',label:'คำนำหน้าชื่อตัวแปรใหม่',value:'page'}],values=>{
+    const result=applyStructureChange(draft.definition,{kind:'to-band',at,band:values.band as 'header'|'footer',prefix:values.prefix});
+    formatWorkspace=undefined;sectionSheets.clear();paperNodes.clear();
+    stageDefinition(result.definition,result.selection,'to-band');
+  },'สร้างตัวแปรชุดใหม่ให้หัวหรือท้าย เช่น pageLogo แทน logo แล้วเอา Area เดิมออก ข้อมูลของ Area เดิมจะต้องกรอกใหม่');
 }
 function chooseNode(item:Outline,options:[string,string][],position?:{anchor:string;side:'before'|'after'}){
   const at=item.ref;
@@ -1561,9 +1593,21 @@ function chooseNode(item:Outline,options:[string,string][],position?:{anchor:str
         ['local',item.format?.inputSchema],...(item.ref.band?[[item.ref.band,item.band?.inputSchema] as [string,Schema|undefined]]:[])];
       const images=scopes.flatMap(([scope,schema])=>Object.entries(schema?.fields??{}).filter(([,f])=>f.type==='image')
         .map(([key])=>[scope+':'+key,scope+' › '+key] as [string,string]));
-      if(!images.length)throw Error('ประกาศตัวแปรชนิดภาพก่อน');
-      queueMicrotask(()=>ask('เลือกตัวแปรสำหรับกรอบภาพ',[{key:'source',label:'ตัวแปรภาพ',options:images}],values=>{
-        const [scope,key]=values.source.split(':');stage({kind:'node',at,type:'image',source:{scope,key},position});
+      const scope=item.format?'local':item.ref.band??'section';
+      queueMicrotask(()=>ask('กรอบภาพ',[
+        {key:'source',label:'ตัวแปรภาพ',options:[...images,[':new','สร้างตัวแปรภาพใน '+scope]]},
+        {key:'key',label:'ชื่อตัวแปรใหม่'},
+        {key:'width',label:'ความกว้าง (pt)',numeric:true,value:'120'},
+        {key:'height',label:'ความสูง (pt)',numeric:true,value:'60'},
+      ],values=>{
+        const fresh=values.source===':new';
+        const [binding,key]=fresh?[scope,values.key]:values.source.split(':');
+        stage({kind:'node',at,type:'image',source:{scope:binding,key},position,
+          imageFrame:{width:Number(values.width),height:Number(values.height),declare:fresh}});
+      },undefined,controls=>{
+        const name=controls.get('key')!,source=controls.get('source')!;
+        const sync=()=>{name.disabled=source.value!==':new';name.required=!name.disabled;name.parentElement!.hidden=name.disabled;};
+        source.addEventListener('change',sync);sync();
       }));
     }else stage({kind:'node',at,type:v.type,position});
   });
@@ -1753,7 +1797,7 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
       column?'คอลัมน์ '+column+(cell?.node?.props?.colSpan&&cell.node.props.colSpan>1?' ครอบ '+cell.node.props.colSpan+' คอลัมน์':''):''].filter(Boolean);
     note(position.length?'อยู่ในตาราง · '+position.join(' · '):'ตาราง',rows+' แถวต้นแบบ × '+columns+' คอลัมน์');
     actions.append(element('strong','แก้ตาราง'));
-    if(!table.ref.band){
+    {
       const available=table.children.filter(child=>child.type==='table-row'&&child.children.some(cell=>cell.type==='table-cell'));
       if(available.length){const adjust=edit('ปรับระยะใต้ข้อความทั้งแถว',()=>ask('ระยะใต้ข้อความในทุกเซลล์ของแถว',[
         {key:'row',label:'แถวในแม่แบบ',value:(row??available[0]).id,options:available.map((entry,index)=>[entry.id,String(index+1)])},
@@ -1820,6 +1864,11 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
     }));
   }
   if(item.type==='line'){
+    edit('ความยาวและความหนาเส้น',()=>ask('ความยาวและความหนาเส้น',[
+      {key:'width',label:'ความยาว (pt)',numeric:true,value:props?.width?String(lengthInPoints(props.width)):''},
+      {key:'thickness',label:'ความหนา (pt)',numeric:true,value:props?.thickness?String(lengthInPoints(props.thickness)):'0.5'},
+      {key:'align',label:'จัดแนว',value:props?.align??'left',options:[['left','ชิดซ้าย'],['center','กึ่งกลาง'],['right','ชิดขวา']]}
+    ],v=>stage({kind:'rule-geometry',at:item.ref,width:{unit:'pt',value:Number(v.width)},thickness:{unit:'pt',value:Number(v.thickness)},align:v.align as 'left'|'center'|'right'})));
     edit('ปรับระยะก่อนเส้น',()=>editLineSpacing(item,'before'));
     edit('ปรับระยะหลังเส้น',()=>editLineSpacing(item,'after'));
     const lengths=[props?.spaceBefore&&'ก่อนเส้น '+displayLength(props.spaceBefore),
@@ -2070,9 +2119,17 @@ function showActions(item:Outline){
     add('+ เพิ่ม Area',()=>askArea(at),'add');
   }
   if(item.type==='section'){
+    add(item.section.bodySideBorders?'เอากรอบข้างเนื้อหาออก':'ตีกรอบข้างเนื้อหาทุกหน้า',()=>stage({kind:'side-frame',at,enabled:!item.section.bodySideBorders}));
     add('ขนาดกระดาษและระยะขอบ',()=>paperSettings(item));
     for(const band of ['header','footer'] as const)if(!item.section[band])add(band==='header'?'+ เพิ่มหัวกระดาษ':'+ เพิ่มท้ายกระดาษ',()=>stageDefinition(addBand(draft.definition,at,band),{sectionId:at.sectionId,band},'band'),'add');
   }
+  if(!at.band&&!at.formatId&&item.node&&['area','text-block','line','image'].includes(item.type)&&item.section.source.fragment?.rootIds.includes(item.node.id)){
+    add('ย้ายไปหัวหรือท้ายกระดาษ',()=>moveToBand(at));
+  }
+  if(item.parent?.node?.props?.rowSpan===2&&(item.parent.node.props.colSpan??1)===1&&item.parent.node.childIds?.[0]!==item.id)
+    add('แบ่งเซลล์ก่อนชิ้นงานนี้',()=>stage({kind:'split-cell-at-content',at}));
+  if(item.type==='text-block'&&at.band&&item.parent?.type==='table-cell')
+    add(item.node?.props?.outline?'เอากรอบข้อความออก':'ตีกรอบข้อความ',()=>stage({kind:'cell-outline',at,enabled:!item.node?.props?.outline}));
   if(item.type==='area')add('+ เพิ่ม Format',()=>askFormat(item),'add');
   const options=nodeOptions(item);
   if(options.length)add('+ เพิ่ม node',()=>chooseNode(item,options),'add');
@@ -2109,8 +2166,58 @@ function showActions(item:Outline){
         'เพิ่มแถวเริ่มกลุ่ม แถวสมาชิก และแถวกรณีไม่มีสมาชิกเป็นชุดเดียวกัน');
     });
   }
+  if(['text-block','image','line'].includes(item.type)){
+    add('จัดแนวนอน',()=>ask('จัดแนวนอน',[{key:'align',label:'ตำแหน่งในพื้นที่',options:[['left','ชิดซ้าย'],['center','กึ่งกลาง'],['right','ชิดขวา']],value:item.node?.props?.textAlign??item.node?.props?.align??'left'}],
+      v=>stage({kind:'horizontal-align',at,align:v.align as 'left'|'center'|'right'})));
+  }
+  if(item.type==='text-block'&&item.node?.props?.textStyleId){
+    const style=draft.definition.styles[item.node.props.textStyleId] as {fontSize:Length;lineHeightPt:number;font?:{weight:number}};
+    add('ขนาดข้อความและระยะบรรทัด',()=>ask('ขนาดข้อความและระยะบรรทัด',[
+      {key:'size',label:'ขนาดอักษร (pt)',numeric:true,value:String(lengthInPoints(style.fontSize))},
+      {key:'leading',label:'ระยะบรรทัด (pt)',numeric:true,value:String(style.lineHeightPt)},
+      {key:'bold',label:'น้ำหนัก',options:[['normal','ปกติ'],['bold','หนา']],value:(style.font?.weight??400)>=700?'bold':'normal'}
+    ],v=>stage({kind:'block-metrics',at,size:Number(v.size),leading:Number(v.leading),bold:v.bold==='bold'}),'ใช้กับกล่องนี้'));
+    const parts=item.node.children??[];
+    if(at.band&&parts.every(c=>['text','line-break'].includes(c.type)&&!c.styleOverride&&!c.textStyleId)){
+      add('แก้ข้อความหลายบรรทัด',()=>ask('แก้ข้อความหลายบรรทัด',[{key:'text',label:'ข้อความ',multiline:true,value:parts.map(c=>c.type==='line-break'?'\n':c.text).join('')}],v=>{
+        const next:Inline[]=[];
+        for(const [i,line] of v.text.split(/\r?\n/).entries()){
+          if(i)next.push({id:crypto.randomUUID(),type:'line-break'});if(line)next.push({id:crypto.randomUUID(),type:'text',text:line});
+        }
+        stage({kind:'paragraph-parts',at,parts:next});
+      }));
+    }
+  }
+  if(item.type==='text-block'&&item.node?.children?.some((c,i,all)=>c.type==='field-ref'&&i>0&&all[i-1].type!=='line-break')){
+    add('ขึ้นบรรทัดใหม่ก่อนตัวแปร',()=>{
+      const parts=[...item.node!.children!],index=parts.findIndex((c,i)=>c.type==='field-ref'&&i>0&&parts[i-1].type!=='line-break');
+      parts.splice(index,0,{id:crypto.randomUUID(),type:'line-break'});
+      stage({kind:'paragraph-parts',at,parts});
+    });
+  }
+  if(item.type==='text-block'&&['format','section','header','footer'].includes(item.parent?.type??'')&&item.node?.children?.some(c=>c.type==='field-ref')){
+    add('แยกป้ายกับค่าลงตาราง',()=>ask('แยกป้ายกับค่าลงตาราง',[
+      {key:'labelWidth',label:'ความกว้างช่องป้าย (pt)',numeric:true},{key:'tableWidth',label:'ความกว้างทั้งตาราง (pt)',numeric:true}
+    ],v=>stage({kind:'label-value-table',at,labelWidth:Number(v.labelWidth),tableWidth:Number(v.tableWidth)})));
+  }
+  if(item.type==='table'&&!at.band&&item.node?.props?.headerRowCount===1){
+    const enabled=item.node.props.repeatHeaderRows===true;
+    add(enabled?'แสดงหัวตารางเฉพาะหน้าแรก':'แสดงหัวตารางซ้ำเมื่อขึ้นหน้าใหม่',()=>stage({kind:'repeat-heading',at,enabled:!enabled}));
+  }
+  if(item.type==='table'){
+    add('เส้นขอบตาราง',()=>{
+      const captions:Record<TableEdge,string>={top:'ขอบบน',right:'ขอบขวา',bottom:'ขอบล่าง',left:'ขอบซ้าย',insideHorizontal:'เส้นแบ่งแถว',insideVertical:'เส้นแบ่งคอลัมน์',headerBottom:'เส้นใต้หัวตาราง'};
+      const options:[string,string][]=[['','ตามค่าของตาราง'],['single','เส้นทึบ'],['none','ไม่มีเส้น'],['dashed','เส้นประ'],['dotted','เส้นจุด'],['double','เส้นคู่'],['dashSmallGap','เส้นประถี่'],['thickThinWideGap','เส้นหนาคู่เส้นบาง']];
+      ask('เส้นขอบตาราง',tableEdges.map(key=>({key,label:captions[key],options:options.map(([v,t])=>[v||'inherit',t]),value:item.node?.props?.borders?.[key]?.style??'inherit'})),values=>{
+        const styles:Partial<Record<TableEdge,StrokeStyle|'inherit'>>={};
+        for(const side of tableEdges)styles[side]=values[side] as StrokeStyle|'inherit';
+        stage({kind:'table-edges',at,styles});
+      });
+    });
+  }
   if(item.type==='table-cell'){
     add('ผสานกับเซลล์ขวา',()=>tryStage({kind:'merge',at}));
+    add('ผสานกับเซลล์ล่าง',()=>tryStage({kind:'merge-down',at}));
     add('แยกเซลล์',()=>tryStage({kind:'split',at}));
   }
   if(item.type==='section'||(item.node&&item.type!=='table-cell')){
@@ -2717,6 +2824,7 @@ q('save-structure').addEventListener('click',async()=>{
 });
 async function readDraft() {
   const response=await fetch(paperVersion?endpoint+'/versions/'+encodeURIComponent(paperVersion):endpoint,{headers:sharedPreviewHeaders,signal:AbortSignal.timeout(15000)});
+  cellRulesEnabled=response.headers.get('X-FlowDoc-Cell-Rules')==='1';
   if(sharedPreview&&response.status===410)throw Error(shareUnavailable);
   const reply=await response.json() as ServiceReply;
   if(!response.ok||!reply.ok||!reply.value||(!sharedPreview&&reply.value.templateId!==templateId)||
@@ -3011,7 +3119,7 @@ const markSources=new WeakMap<SVGElement,FieldMark[]>();
 let formSelection:{key:string;label:string}|undefined;
 function drawFormSelection(sheet:SVGElement){
   sheet.querySelectorAll('.form-field-mark').forEach(mark=>mark.remove());
-  if(!formSelection)return;
+  if(printAccurate||!formSelection)return;
   const {key}=formSelection;
   // Empty text fields have a real editable box wider than their blank glyph.
   const hits=sheet.querySelectorAll<SVGRectElement>('[data-trial-key="'+CSS.escape(key)+'"]');
@@ -3025,6 +3133,7 @@ function drawFormSelection(sheet:SVGElement){
   }
 }
 async function locateFormField(key:string,label:string,scroll=true,fromPage=pageIndex){
+  if(printAccurate)return;
   formSelection={key,label};
   const result=preview;
   const status=q('trial-location');

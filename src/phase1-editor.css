@@ -649,3 +649,5 @@ body:not(.library-paper):has(#editor)>.topbar{display:flex}
 #paper .ruler-target{outline:1px solid #21867c;outline-offset:-1px}
 #editor #paper .definition-body .definition-row{left:auto;right:100%;top:0;opacity:1;pointer-events:auto;white-space:nowrap;z-index:6}
 #editor #paper .definition-section:has(.format-workspace-nav) .definition-table>.definition-table-handle{z-index:6;top:auto;bottom:100%;right:0;pointer-events:auto;opacity:1}
+
+.definition-body-frame{position:absolute;pointer-events:none;border-inline:calc(.5 * var(--sheet-pt)) solid #000}

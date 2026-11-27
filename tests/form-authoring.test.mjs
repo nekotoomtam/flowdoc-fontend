@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+
+const built=await build({entryPoints:['src/editor-structure.ts'],bundle:true,format:'esm',platform:'node',write:false});
+const {applyStructureChange}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
+const empty=()=>({type:'object',fields:{}});
+const section={sectionId:'s'};
+function blank(){
+  return {book:{defaultPageLayoutId:'p'},styles:{body:{font:{kind:'library',weight:400},fontSize:{value:9,unit:'pt'},lineHeightPt:12}},globalSchema:empty(),sections:[{id:'s',inputSchema:empty(),source:{kind:'blank'}}]};
+}
+test('merged header cell keeps content and column placement when split again',()=>{
+  let d=blank();
+  d.sections[0].header={inputSchema:empty(),fragment:{rootIds:[],nodes:{}}};
+  const first=applyStructureChange(d,{kind:'node',at:{...section,band:'header'},type:'table'});
+  const table=first.selection;
+  const next=applyStructureChange(first.definition,{kind:'node',at:table,type:'table-row'});
+  const graph=x=>x.sections[0].header.fragment;
+  const f=graph(next.definition),ids=f.nodes[table.nodeId].rowIds;
+  const cells=ids.map(id=>f.nodes[id].cellIds[1]);
+  const selected={...table,nodeId:cells[0]};
+  const joined=applyStructureChange(next.definition,{kind:'merge-down',at:selected}).definition;
+  assert.equal(graph(joined).nodes[cells[0]].props.rowSpan,2);
+  assert.equal(graph(joined).nodes[ids[1]].cellIds.length,1);
+  assert.equal(f.nodes[ids[1]].cellIds.length,2);
+  const lowerContent=f.nodes[cells[1]].childIds[0];
+  const divided=applyStructureChange(joined,{kind:'split-cell-at-content',at:{...table,nodeId:lowerContent}}).definition;
+  const g=graph(divided),lowerCell=g.nodes[g.nodes[ids[1]].cellIds[1]];
+  assert.deepEqual(lowerCell.childIds,[lowerContent]);
+  assert.equal(lowerCell.props.columnIndex,1);
+  assert.equal(g.nodes[cells[0]].props.rowSpan,undefined);
+});
+test('moving a static area to a page band gives its local image a distinct input and leaves the original definition intact',()=>{
+  const area=applyStructureChange(blank(),{kind:'area',at:section,key:'panel',format:'panel'});
+  const formatId=Object.keys(area.definition.areaFormats)[0];
+  const first=applyStructureChange(area.definition,{kind:'node',at:{...section,formatId},type:'image',source:{scope:'local',key:'logo'},imageFrame:{width:72,height:66,declare:true}});
+  const moved=applyStructureChange(first.definition,{kind:'to-band',at:area.selection,band:'header',prefix:'page'}).definition;
+  const head=moved.sections[0].header;
+  assert.equal(head.inputSchema.fields.pageLogo.type,'image');
+  assert.deepEqual(head.fragment.nodes[first.selection.nodeId].props.source,{scope:'header',key:'pageLogo'});
+  assert.equal(first.definition.areaFormats[formatId].inputSchema.fields.logo.type,'image');
+  assert.equal(first.definition.sections[0].header,undefined);
+});

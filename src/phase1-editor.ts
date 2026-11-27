@@ -68,7 +68,9 @@ if(!sharedPreview&&!paperOnly&&fromTemplate&&/^[a-f0-9-]{36}$/.test(fromTemplate
 }
 let endpoint=sharedPreview?'/shared-preview/api':editorApi+'/'+encodeURIComponent(templateId??'');
 let createKey:string|undefined;
-const creationMode=()=>newMode||Boolean(draft?.importSourcePages||draft?.docKey?.startsWith('editor-draft-'));
+let formatWorkspace:Ref|undefined;
+let formatSizeObserver:ResizeObserver|undefined;
+const creationMode=()=>Boolean(formatWorkspace)||newMode||Boolean(draft?.importSourcePages||draft?.docKey?.startsWith('editor-draft-'));
 const kinds: Record<string,string> = {section:'Section',area:'Area',format:'Format',table:'ตาราง','table-row':'แถว','table-cell':'เซลล์','text-block':'ข้อความ','page-break':'ขึ้นหน้าใหม่',image:'ภาพ',line:'เส้น','table-of-contents':'สารบัญ',header:'หัวกระดาษ',footer:'ท้ายกระดาษ',columns:'ชุดคอลัมน์',column:'คอลัมน์','field-ref':'ตัวแปร',text:'ข้อความคงที่','system-page-field':'เลขหน้า','row-group':'กลุ่มแถว',repeat:'วนซ้ำ'};
 const treeNodes = new Map<Outline, HTMLButtonElement>();
 const rootRows=new Map<Outline,HTMLLIElement>();
@@ -452,6 +454,19 @@ q('tag-view').onclick=()=>{
     const item=outlines.get(control.dataset.paperRef!);if(item)control.textContent=tagLabel(item);
   }
 };
+function switchFormatWorkspace(target:Outline){
+  closePaperParagraph();
+  formatSizeObserver?.disconnect();
+  formatWorkspace=target.type==='format'?target.ref:undefined;
+  sectionSheets.clear();paperNodes.clear();treeNodes.clear();rootRows.clear();
+  showDraft(draft,target.ref);
+  paper.parentElement!.scrollTop=0;
+  if(!formatWorkspace)paperNodes.get(target)?.scrollIntoView({block:'nearest'});
+}
+function visibleTreeRoots(){
+  const focused=formatWorkspace&&outlines.get(refKey(formatWorkspace));
+  return focused?[focused]:roots;
+}
 function drawSectionPaper(root: Outline, preferred?: Format) {
   const sheet=element('div');sheet.className='definition-sheet';sheet.dataset.sectionId=root.id;
   const background=sectionBackgroundImage(root.section.id);
@@ -473,56 +488,6 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     if(registerControl)paperNodes.set(item,control);
     return control;
   };
-  function closingPicker(area:Outline, container:HTMLElement, initial?:string){
-    const panel=element('dialog');panel.className='area-format-dialog';
-    panel.setAttribute('aria-label','แก้ Area '+area.label);
-    const heading=element('header'), tabs=element('nav'), stage=element('div'), ruler=element('p');
-    const surface=element('div');surface.className='format-paper-surface';
-    ruler.className='format-paper-ruler';stage.className='format-paper-stage';
-    tabs.setAttribute('aria-label','เลือก Format');
-    heading.append(element('strong','Area '+area.label),button('ปิด',()=>panel.close()));
-    const margin=layout?.margin;
-    const innerWidth=width-points(margin?.left)-points(margin?.right);
-    const innerHeight=height-points(margin?.top)-points(margin?.bottom);
-    const edit=button('แก้ไข Format',()=>{
-      const chosen=area.children.find(child=>child.ref.formatId===panel.dataset.formatId);
-      if(!chosen)return;
-      const editorDialog=q<HTMLDialogElement>('visual-definition-dialog');
-      editorDialog.addEventListener('close',()=>{
-        if(panel.isConnected)return;
-        const current=outlines.get(refKey(area.ref));
-        const marker=current&&paperNodes.get(current);
-        if(marker){marker.dataset.openFormat=chosen.ref.formatId;marker.click();}
-      },{once:true});
-      void editPart(chosen.ref,'format','แก้ Format '+chosen.label);
-    });
-    function show(format:Outline){
-      panel.dataset.formatId=format.ref.formatId;
-      for(const tab of tabs.querySelectorAll('button'))tab.setAttribute('aria-pressed',String(tab.dataset.formatId===format.ref.formatId));
-      registerControl=false;
-      try{surface.replaceChildren(...format.children.map(child=>contents(child).cloneNode(true)));}
-      finally{registerControl=true;}
-      surface.inert=true;
-      surface.querySelectorAll('.structure-table-height,.definition-control,.definition-marker,.definition-cell-control,.definition-table-handle,.definition-meta,.tag-slot').forEach(el=>el.remove());
-      const sizing=(format.format as Format & {sizing?:{mode:string;height?:Length}})?.sizing;
-      if(!panel.open)return;
-      const mm=(pt:number)=>(pt*25.4/72).toFixed(1);
-      const box=surface.getBoundingClientRect();
-      const measured=box.width?innerWidth*box.height/box.width:0;
-      ruler.textContent=(layout?.size??'A4')+' · พื้นที่ในขอบกระดาษ '+mm(innerWidth)+' × '+mm(innerHeight)+' มม. · โครงที่เห็นสูง '+mm(measured)+' มม.'+
-        (sizing?.mode==='fixed'?' · ตั้งความสูง '+mm(points(sizing.height))+' มม.':' · สูงตามเนื้อหา');
-    }
-    for(const format of area.children){
-      const tab=button(format.label,()=>show(format));tab.dataset.formatId=format.ref.formatId;tabs.append(tab);
-    }
-    const pageFrame=element('div');pageFrame.className='format-paper-frame';
-    pageFrame.style.width=unit(width);pageFrame.style.minHeight=unit(height);
-    pageFrame.style.padding=[margin?.top,margin?.right,margin?.bottom,margin?.left].map(v=>unit(points(v))).join(' ');
-    pageFrame.append(surface);stage.append(pageFrame);panel.append(heading,tabs,edit,ruler,stage);
-    container.append(panel);panel.addEventListener('close',()=>panel.remove(),{once:true});panel.showModal();
-    const first=area.children.find(child=>child.ref.formatId===initial)??area.children[0];
-    if(first)show(first);
-  }
   function contents(item: Outline): HTMLElement {
     const block=element('div');block.className='definition-block';block.dataset.kind=item.type;
     const props=item.node?.props;
@@ -531,7 +496,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const areaControl=choose(item,'Area '+item.label,'definition-area-control');
       if(draft.tableMeasurement&&!draft.readOnly&&!paperOnly&&item.label==='closing'){
         areaControl.classList.add('closing-picker');areaControl.title='เปิด Format ใน Area '+item.label;
-        areaControl.addEventListener('click',()=>{closingPicker(item,block,areaControl.dataset.openFormat);delete areaControl.dataset.openFormat;});
+        areaControl.addEventListener('click',()=>{const first=item.children.find(f=>f.format===activeFormats.get(refKey(item.ref)))??item.children[0];if(first)switchFormatWorkspace(first);});
         block.append(areaControl);return block;
       }
       areaControl.title='เลือกพื้นที่ '+item.label;
@@ -818,7 +783,8 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     slot.append(view);
     return slot;
   }
-  for(const item of root.children){
+  const focused=formatWorkspace&&outlines.get(refKey(formatWorkspace));
+  for(const item of focused?[focused]:root.children){
     if(item.ref.band&&item.band){
       bands.push(item);
       if(item.ref.band==='header')top=undefined;else bottom=undefined;
@@ -827,7 +793,30 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   body.style.padding=[top,margin.right,bottom,margin.left].map(value=>unit(points(value))).join(' ');
   sheet.prepend(body);
   const control=choose(root,root.label+' · '+sheet.dataset.pageSize,'definition-section-control');
-  switcher.prepend(control);
+  if(focused?.parent){
+    const area=focused.parent;
+    switcher.classList.add('format-workspace-nav');
+    switcher.append(button('← กลับโครงเอกสาร',()=>switchFormatWorkspace(area)),element('strong','Area '+area.label));
+    for(const sibling of area.children){
+      const tab=button(sibling.label,()=>switchFormatWorkspace(sibling));
+      tab.setAttribute('aria-pressed',String(sibling===focused));switcher.append(tab);
+    }
+    const innerWidth=width-points(margin.left)-points(margin.right);
+    const measure=element('small');
+    switcher.append(measure);
+    const blocks=Array.from(body.querySelectorAll<HTMLElement>(':scope > .definition-format > .definition-block'));
+    formatSizeObserver?.disconnect();
+    formatSizeObserver=new ResizeObserver(()=>{
+      const bounds=sheet.getBoundingClientRect();
+      if(!bounds.width)return;
+      const rects=blocks.map(node=>node.getBoundingClientRect());
+      const span=rects.length?Math.max(...rects.map(r=>r.bottom))-Math.min(...rects.map(r=>r.top)):0;
+      const mm=(pt:number)=>(pt*25.4/72).toFixed(1);
+      measure.textContent=(layout?.size??'A4')+' · พื้นที่กว้าง '+mm(innerWidth)+' มม. · โครงที่เห็นสูง '+mm(span*width/bounds.width)+' มม.';
+    });
+    formatSizeObserver.observe(sheet);
+    blocks.forEach(node=>formatSizeObserver!.observe(node));
+  }else switcher.prepend(control);
   const unitPanel=element('section');unitPanel.className='definition-section';unitPanel.append(switcher);
   // Authored page breaks create a new sheet. Keep the original controls so the Tree
   // and canvas continue to select the same definition IDs.
@@ -1034,6 +1023,15 @@ function drawVariables(item:Outline){
 }
 
 function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
+  if(!formatWorkspace&&item.ref.formatId&&draft.tableMeasurement&&!paperOnly&&!draft.readOnly){
+    let owner:Outline|undefined=item;
+    while(owner&&owner.type!=='format')owner=owner.parent;
+    if(owner?.parent?.label==='closing'){
+      switchFormatWorkspace(owner);
+      if(owner!==item)select(item,measure,spacing);
+      return;
+    }
+  }
   const started=performance.now();
   if(paper.classList.contains('has-column-highlight')){
     for(const cell of paper.querySelectorAll('.column-highlight'))cell.classList.remove('column-highlight');
@@ -1053,7 +1051,7 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
   if(!currentControl||currentControl.closest("[hidden]")){
     reveal(treeItem(item));
     const scroll=tree.scrollTop;
-    treeNodes.clear();rootRows.clear();tree.replaceChildren(drawBranch(roots));tree.scrollTop=scroll;
+    treeNodes.clear();rootRows.clear();tree.replaceChildren(drawBranch(visibleTreeRoots()));tree.scrollTop=scroll;
   }
   let root=item;
   const path=[root.label];
@@ -1164,7 +1162,10 @@ function showDraft(data: Draft, keep?: Ref) {
   const index=(item:Outline)=>{outlines.set(refKey(item.ref),item);item.children.forEach(index);};
   roots.forEach(index);
   for(const key of expanded.keys())if(!outlines.has(key))expanded.delete(key);
-  const selected=(keep&&outlines.get(refKey(keep)))??roots[0];
+  if(formatWorkspace&&!outlines.has(refKey(formatWorkspace))){formatWorkspace=undefined;sectionSheets.clear();}
+  const focused=formatWorkspace&&outlines.get(refKey(formatWorkspace));
+  const requested=keep&&outlines.get(refKey(keep));
+  const selected=focused&&requested?.ref.formatId!==focused.ref.formatId?focused:requested??roots[0];
   const availableFormats=new Set(data.definition.areaFormats?Object.values(data.definition.areaFormats):[]);
   for(const [key,format] of activeFormats)if(!availableFormats.has(format))activeFormats.delete(key);
   reveal(treeItem(selected));
@@ -1176,14 +1177,14 @@ function showDraft(data: Draft, keep?: Ref) {
   selection=undefined;
   for(const item of treeNodes.keys())if(outlines.get(refKey(item.ref))!==item)treeNodes.delete(item);
   for(const item of rootRows.keys())if(!roots.includes(item))rootRows.delete(item);
-  tree.replaceChildren(drawBranch(roots));
+  tree.replaceChildren(drawBranch(visibleTreeRoots()));
   tree.scrollTop=scroll;
   const viewport=paper.parentElement!,paperScroll=viewport.scrollTop;
   for(const [root] of sectionSheets)if(!roots.includes(root))sectionSheets.delete(root);
   for(const [item] of paperNodes)if(outlines.get(refKey(item.ref))!==item)paperNodes.delete(item);
   {
     if(!editingTransaction)closePaperParagraph();
-    const sheets=roots.map(root=>{
+    const sheets=roots.filter(root=>!focused||root.section===focused.section).map(root=>{
       let sheet=sectionSheets.get(root);
       if(!sheet){sheet=drawSectionPaper(root,root.section===selected.section?selected.format:undefined);sectionSheets.set(root,sheet);}
       return sheet;

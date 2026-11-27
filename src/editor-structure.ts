@@ -21,7 +21,7 @@ type Repeat = {tableId:string;rowTemplateId:string;source?:{scope:string;key:str
 type Group = {id:string;tableId:string;rowTemplateIds:string[];source:{scope:string;key:string};memberRepeat:{rowTemplateId:string;source:{scope:string;key:string};emptyRowTemplateId:string};pagination?:{keepStart:boolean}};
 type CellRepeat = {id?:string;cellId:string;childTemplateIds:string[];source?:{scope:string;key:string}};
 export type Host = {fragment?:Fragment;repeats?:Repeat[];rowGroups?:Group[];cellRepeats?:CellRepeat[]};
-export type Format = Host & {key:string;label?:string;ownerAreaId:string;inputSchema:Schema;fragment:Fragment};
+export type Format = Host & {sizing?:{mode:'auto'|'fixed';height?:Length};key:string;label?:string;ownerAreaId:string;inputSchema:Schema;fragment:Fragment};
 export type Band = Host & {firstPageOnly?:string[];baseTextStyleId?:string;inputSchema:Schema;fragment:Fragment;placement?:{mode:string;left:Length;right:Length;offset:Length};sizing?:{mode?:'content'|'fixed';height?:Length;minHeight?:Length;maxHeight?:Length};gap?:Length};
 type BandMode = 'all'|'first'|'continuation'|'none';
 export type Section = {id:string;label:string;nameBase?:string;sectionKey:string;pageLayoutId?:string;
@@ -47,6 +47,9 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'row-break';at:Ref;allowBreak:boolean}
   | {kind:'table-divider';at:Ref;header?:Ref;cell:Ref;left:number;fraction:number}
   | {kind:'column-width';at:Ref;column:number;length:Length}
+  | {kind:'table-column';at:Ref}
+  | {kind:'area-bottom';at:Ref;bottom:boolean}
+  | {kind:'repeat-row';at:Ref;scope:'local'|'section'|'global';key:string;fields?:{key:string;type:'string'|'number'}[];header:boolean}
   | {kind:'row-bottom-padding';at:Ref;bottom:Length}
   | {kind:'cell-padding';at:Ref;padding:CellPadding}
   | {kind:'band-item-pages';at:Ref;mode:'all'|'first'}
@@ -199,6 +202,22 @@ function changeCellSpan(def:Definition,at:Ref,kind:'merge'|'split'){
     cells.splice(index+1,0,...inserted);
   }
   return at;
+}
+export function bottomAreaAvailable(def:Definition,at:Ref){
+  const {section,node,fragment}=resolve(def,at);
+  return !!node&&node.type==='area'&&section.role!=='cover'&&fragment?.rootIds.at(-1)===node.id&&
+    formatsFor(def,areaIdOf(node)).every(([,f])=>f.sizing?.mode!=='fixed'&&!Object.values(f.fragment.nodes).some(n=>n.type==='page-break'||n.type==='table-of-contents'));
+}
+export function canAppendColumn(def:Definition,at:Ref){
+  const {node,host,fragment}=resolve(def,at);
+  return !!fragment&&node?.type==='table'&&!!node.columns?.length&&!host.rowGroups?.some(g=>g.tableId===node.id)&&
+    !!node.rowIds?.length&&node.rowIds.every(id=>{
+      const cells=fragment.nodes[id].cellIds??[];
+      return cells.length===node.columns!.length&&cells.every((cid,i)=>{
+        const props=fragment.nodes[cid].props;
+        return (props?.colSpan??1)===1&&(props?.rowSpan??1)===1&&(props?.columnIndex??i)===i;
+      });
+    });
 }
 function makeRow(def:Definition,f:Fragment,count:number){
   const row:DocNode={id:uid(),type:'table-row',props:{allowBreak:true},cellIds:[]};
@@ -594,6 +613,41 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     if(change.length.value===0)return fail('ความกว้างคอลัมน์ต้องมากกว่า 0');
     column.width=change.length;
     ensureCellContentWidth(node,fragment);
+    selection=change.at;
+  }else if(change.kind==='table-column'){
+    if(!canAppendColumn(def,change.at))return fail('เพิ่มคอลัมน์ได้ในตารางที่มีช่องตรงกันทุกแถว');
+    const {node,fragment}=resolve(def,change.at),table=node!,f=fragment!;
+    const index=table.columns!.length;
+    table.columns!.push(structuredClone(table.columns![index-1]));
+    for(const id of table.rowIds!){
+      const cells=f.nodes[id].cellIds!,previous=f.nodes[cells[index-1]];
+      const t=text(def),cid=uid();
+      f.nodes[t.id]=t;
+      f.nodes[cid]={id:cid,type:'table-cell',props:previous.props?.columnIndex===undefined?{}:{columnIndex:index},childIds:[t.id]};
+      cells.push(cid);
+    }
+    selection=change.at;
+  }else if(change.kind==='area-bottom'){
+    const {node}=resolve(def,change.at);
+    if(node?.type!=='area'||(change.bottom&&!bottomAreaAvailable(def,change.at)))return fail('ชิดล่างได้เฉพาะ Area สุดท้ายที่รองรับ');
+    if(change.bottom)node.props!.verticalAlign='bottom';else delete node.props!.verticalAlign;
+    selection=change.at;
+  }else if(change.kind==='repeat-row'){
+    const {section,node,format,host,fragment}=resolve(def,change.at);
+    if(!fragment||node?.type!=='table-row'||change.at.band)return fail('เลือกแถวเนื้อหา');
+    const table=owner(fragment,node.id),index=table?.rowIds?.indexOf(node.id)??-1;
+    if(!table||index<(table.props?.headerRowCount??0)||dynamicRow(host,node.id))return fail('เลือกแถวเนื้อหาที่ยังไม่ได้วน');
+    const source=change.scope==='global'?def.globalSchema:change.scope==='local'?format?.inputSchema:section.inputSchema;
+    if(!source)return fail('ไม่พบขอบเขตข้อมูล');
+    if(change.fields){
+      key(change.key,source.fields);
+      const items=schema();
+      for(const member of change.fields){key(member.key,items.fields);items.fields[member.key]={type:member.type};}
+      source.fields[change.key]={type:'array',items};
+    }
+    if(source.fields[change.key]?.type!=='array')return fail('เลือกตัวแปรชนิดรายการ');
+    if(change.header&&index===1&&!dynamicRow(host,table.rowIds![0]))(table.props??={}).headerRowCount=1;
+    (host.repeats??=[]).push({tableId:table.id,rowTemplateId:node.id,source:{scope:change.scope,key:change.key}});
     selection=change.at;
   }else if(change.kind==='row-bottom-padding'){
     const {node,fragment}=resolve(def,change.at);

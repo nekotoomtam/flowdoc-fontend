@@ -184,7 +184,7 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
           if(!active)throw Error('เลือก Format สำหรับ '+key);
           return {format:select.value,data:active.read(context,[...path,'data'])};
         }};
-      },field.type==='array'?['']:formats.map(format=>format.key),field.type==='array'||manual.length>0,
+      },field.type==='array'?['']:formats.filter(format=>derived.includes(format)||format===(manual.find(f=>f.key===starter.get(field.areaId??''))??manual[0])).map(format=>format.key),field.type==='array'||manual.length>0,
         field.type==='array'||field.required===true);
       return {element:panel,fill:list.fill,read(context,path){
         const entries=list.read(context,path);

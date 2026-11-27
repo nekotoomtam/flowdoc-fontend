@@ -16,7 +16,7 @@ import {installPreviewShare} from './editor-preview-share';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 import type {Trial} from './editor-trial';
 
-import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
+import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
 type Draft = {tableMeasurement?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
@@ -315,7 +315,27 @@ const formatPicker=q<HTMLSelectElement>('format-field-picker');
 formatPicker.onchange=()=>{
   const option=formatPicker.selectedOptions[0];
   formatPicker.value='';
-  if(option?.dataset.scope&&liveLine&&formatWorkspace&&!isSaving&&!hasConflict&&!draft.readOnly){
+  if(option?.value===':new'&&liveLine&&liveRef&&!isSaving&&!hasConflict&&!draft.readOnly){
+    const ref=liveRef,range=liveLine.view.state.selection;
+    const item=outlines.get(refKey(ref));
+    if(!item)return;
+    const scopes=variableScopes(item).filter(s=>['global','section','local','header','footer'].includes(s.scope));
+    ask('สร้างตัวแปรแล้วแทรกตรงเคอร์เซอร์',[{key:'key',label:'ชื่อตัวแปร'},{key:'scope',label:'ขอบเขต',options:scopes.map(s=>[s.scope,s.label])},
+      {key:'type',label:'ชนิด',options:[['string','ข้อความ'],['number','ตัวเลข']]}],v=>{
+      const def=addVariable(draft.definition,ref,v.scope as Parameters<typeof addVariable>[2],{...v,required:'no'});
+      stageDefinition(def,ref,'variable');
+      const current=outlines.get(refKey(ref)),block=current&&paperNodes.get(current)?.closest<HTMLElement>('.definition-text');
+      if(current&&block){
+        activateParagraph(current,block);
+        const line=liveLine!;
+        line.view.dispatch(line.view.state.tr.setSelection(TextSelection.create(line.view.state.doc,range.from,range.to)));
+        line.insertField(v.key,v.scope);
+        queueMicrotask(()=>line.view.focus());
+      }
+    });
+    return;
+  }
+  if(option?.dataset.scope&&liveLine&&creationMode()&&!isSaving&&!hasConflict&&!draft.readOnly){
     liveLine.insertField(option.value,option.dataset.scope);
   }
 };
@@ -391,7 +411,7 @@ function activateParagraph(item:Outline,block:HTMLElement){
   restoreTools=()=>{bold.hidden=false;family.onchange=null;q('tag-family-label').hidden=true;q('tag-palette').hidePopover();q('tag-ink').hidden=underline.hidden=true;color.onchange=underline.onclick=underline.onmousedown=null;[bold.onclick,bold.onmousedown,tagSize.onchange,tagSize.onkeydown]=old;};
   const style=draft.definition.styles[item.node!.props?.textStyleId??''] as {fontSize?:Length;font?:{weight:number};fontWeight?:string;color?:string;underline?:boolean}|undefined;
   const fields=variableScopes(item).flatMap(s=>Object.entries(s.schema.fields).filter(([,f])=>['number','string'].includes(f.type)).map(([key])=>({key,scope:s.scope})));
-  if(formatWorkspace){
+  if(creationMode()){
     formatPicker.replaceChildren(new Option('แทรกตัวแปร…',''));
     for(const scope of variableScopes(item)){
       const group=element('optgroup');group.label=scope.label;
@@ -402,6 +422,7 @@ function activateParagraph(item:Outline,block:HTMLElement){
       }
       if(group.childElementCount)formatPicker.append(group);
     }
+    formatPicker.add(new Option('+ สร้างตัวแปรแล้วแทรก',':new'));
   }
   liveLine=mountWordParagraph(host,bold,tagSize,item.node!.children!,fields,(style?.font?.weight??0)>=700||style?.fontWeight==='bold',style?.fontSize?lengthInPoints(style.fontSize):16,()=>{
     const result=applyStructureChange(draft.definition,{kind:'paragraph-parts',at:item.ref,parts:liveLine!.parts()});
@@ -440,9 +461,9 @@ async function openWordParagraph(item:Outline){
 }
 q('word-open').onclick=()=>{if(selection)void openWordParagraph(selection);};
 function updateTagTools(item:Outline){
-  formatPicker.hidden=!formatWorkspace;
+  formatPicker.hidden=!creationMode();
   formatPicker.disabled=!liveLine||!liveRef||isSaving||hasConflict||!!draft.readOnly||sampleView||formatPicker.options.length<2;
-  q('insert-at').hidden=!!formatWorkspace;
+  q('insert-at').hidden=!!liveLine;
   q('tag-tools').hidden=!creationMode()||!!draft.readOnly;
   const editable=!isSaving&&!hasConflict&&!draft.readOnly;
   q<HTMLButtonElement>('word-open').disabled=!editable||!editableParagraph(item);
@@ -525,7 +546,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       block.classList.add('definition-area');
       const areaControl=choose(item,'Area '+item.label,'definition-area-control');
       if(!draft.readOnly&&!paperOnly){
-        areaControl.classList.add('area-picker');areaControl.textContent=areaCaption(item);
+        areaControl.classList.add('area-picker');areaControl.textContent=areaCaption(item)+(props?.verticalAlign==='bottom'?' · ชิดล่าง':'');
         areaControl.title='เปิด Format ใน Area '+item.label;
         areaControl.addEventListener('click',()=>openArea(item));
         block.append(areaControl);return block;
@@ -828,6 +849,14 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       tab.setAttribute('aria-pressed',String(sibling===focused));switcher.append(tab);
     }
     switcher.append(button('+ เพิ่ม Format',()=>askFormat(area)));
+    const bottom=area.node?.props?.verticalAlign==='bottom';
+    const align=button(bottom?'ตำแหน่ง: ชิดล่าง':'ตำแหน่ง: ต่อจากเนื้อหา',()=>{
+      const change=applyStructureChange(draft.definition,{kind:'area-bottom',at:area.ref,bottom:!bottom});
+      stageDefinition(change.definition,focused.ref,'area-bottom');
+    });
+    align.disabled=!bottom&&!bottomAreaAvailable(draft.definition,area.ref);
+    align.title=align.disabled?'ใช้กับ Area สุดท้ายระดับ Section ที่รองรับ':bottom?'เปลี่ยนเป็นต่อจากเนื้อหา':'วางชิดล่างของหน้าสุดท้าย';
+    switcher.append(align);
     const innerWidth=width-points(margin.left)-points(margin.right);
     const measure=element('small');
     switcher.append(measure);
@@ -1086,10 +1115,18 @@ function measureSelectedStructure(item:Outline){
       adjust.hidden=!rowSelected||!item.node?.cellIds?.length;
       append.disabled=adjust.disabled=isSaving||hasConflict;
       tools.hidden=false;
+      const column=q<HTMLButtonElement>('table-append-column');
+      column.hidden=!owner||!canAppendColumn(draft.definition,owner.ref)||!!item.ref.band;
+      column.onclick=()=>{if(owner)tryStage({kind:'table-column',at:owner.ref});};
+      const repeat=q<HTMLButtonElement>('set-row-repeat');
+      const host=item.format??item.section.source;
+      const rule=host.repeats?.find(r=>r.rowTemplateId===item.id);
+      repeat.hidden=!rowSelected||!!rule||!owner||Number((selected as HTMLTableRowElement).dataset.authoredRow)<=Number(owner.node?.props?.headerRowCount??0)||!!host.rowGroups?.some(g=>g.rowTemplateIds.includes(item.id));
+      repeat.onclick=()=>askRowRepeat(item);
       const prior=lastRowAdjustment;
       const comparison=prior?.definition===draft.definition&&prior.key===refKey(item.ref);
       q('row-measure-result').textContent=(rowSelected?'แถว '+(selected as HTMLTableRowElement).dataset.authoredRow:'ตาราง')+
-        (comparison?' · ก่อนปรับ '+prior.before.toFixed(1)+' มม. → หลังปรับ ':' · สูง ')+mm.toFixed(1)+' มม.';
+        (comparison?' · ก่อนปรับ '+prior.before.toFixed(1)+' มม. → หลังปรับ ':' · สูง ')+mm.toFixed(1)+' มม.'+(rule?' · วนตาม '+rule.source?.key+'[]':'');
     }
   }
   const observer=new ResizeObserver(update);
@@ -1328,6 +1365,10 @@ function ask(title:string, fields:FormField[], run:(values:Record<string,string>
 function stage(change:Change){
   if(isSaving||hasConflict||draft.readOnly)return;
   const result=applyStructureChange(draft.definition,change);
+  if(change.kind==='format'&&formatWorkspace){
+    formatWorkspace=result.selection;
+    sectionSheets.clear();paperNodes.clear();
+  }
   stageDefinition(result.definition,result.selection,change.kind);
 }
 function stageDefinition(definition:Definition,keep:Ref,action:string){
@@ -1355,6 +1396,21 @@ function destinations(item:Outline){
 }
 function askFormat(area:Outline){
   ask('เพิ่ม Format ใน '+area.label,[{key:'key',label:'ชื่อในนิยาม'}],v=>stage({kind:'format',at:area.ref,key:v.key}));
+}
+function askRowRepeat(row:Outline){
+  const sources=variableScopes(row).filter(s=>['local','section','global'].includes(s.scope)).flatMap(s=>Object.entries(s.schema.fields).filter(([,f])=>f.type==='array').map(([key])=>[s.scope+':'+key,s.label+' · '+key+'[]'] as [string,string]));
+  const number=(row.parent?.node?.rowIds??[]).indexOf(row.id)+1;
+  const header:FormField[]=(number===2&&!row.parent?.node?.props?.headerRowCount)?[{key:'header',label:'แถวแรก',options:[['yes','ใช้เป็นหัวตาราง'],['no','คงเป็นแถวเนื้อหา']]}]:[];
+  ask('ใช้แถว '+number+' เป็นแถวรายการ',[{key:'source',label:'ชุดข้อมูล',options:[...sources,['new','สร้างชุดรายการใหม่']]},...header],values=>{
+    if(values.source!=='new'){
+      const [scope,key]=values.source.split(':') as ['local'|'section'|'global',string];
+      stage({kind:'repeat-row',at:row.ref,scope,key,header:values.header==='yes'});return;
+    }
+    const cells=row.children.filter(c=>c.type==='table-cell');
+    const inputs:FormField[]=[{key:'key',label:'ชื่อชุดรายการ'}];
+    for(const [i] of cells.entries())inputs.push({key:'field'+i,label:'ชื่อตัวแปรคอลัมน์ '+(i+1)},{key:'type'+i,label:'ชนิดข้อมูล',options:[['string','ข้อความ'],['number','ตัวเลข']]});
+    queueMicrotask(()=>ask('สร้างชุดข้อมูลของแถว',inputs,v=>stage({kind:'repeat-row',at:row.ref,scope:row.format?'local':'section',key:v.key,header:values.header==='yes',fields:cells.map((_,i)=>({key:v['field'+i],type:v['type'+i] as 'number'|'string'}))})));
+  });
 }
 function askArea(at:Ref){
   ask('เพิ่ม Area พร้อม Format แรก',[{key:'key',label:'ชื่อ Area'},{key:'format',label:'ชื่อ Format แรก'}],
@@ -2306,7 +2362,7 @@ function paperFrame(control:HTMLElement){
 function positionNodeTools(){
   if(!anchor?.isConnected||!workspace.offsetWidth){layerTools.hidden=true;return;}
   // In a table, the space beside a paragraph belongs to another cell or row.
-  const docked=!!anchor.closest('td')&&!!editableParagraph(selection);
+  const docked=selection?.type==='area'||(!!anchor.closest('td')&&!!editableParagraph(selection));
   const parent=docked?q('paper-edit-tools'):workspace;
   if(layerTools.parentElement!==parent)parent.append(layerTools);
   layerTools.classList.toggle('docked',docked);

@@ -310,6 +310,14 @@ installInkPicker('style');
 let liveLine:ReturnType<typeof mountWordParagraph>|undefined;
 let liveRef:Ref|undefined;
 let liveHost:HTMLElement|undefined;
+const formatPicker=q<HTMLSelectElement>('format-field-picker');
+formatPicker.onchange=()=>{
+  const option=formatPicker.selectedOptions[0];
+  formatPicker.value='';
+  if(option?.dataset.scope&&liveLine&&formatWorkspace&&!isSaving&&!hasConflict&&!draft.readOnly){
+    liveLine.insertField(option.value,option.dataset.scope);
+  }
+};
 let editingTransaction=false;
 let restoreTools:(()=>void)|undefined;
 function closePaperParagraph(){
@@ -382,6 +390,18 @@ function activateParagraph(item:Outline,block:HTMLElement){
   restoreTools=()=>{bold.hidden=false;family.onchange=null;q('tag-family-label').hidden=true;q('tag-palette').hidePopover();q('tag-ink').hidden=underline.hidden=true;color.onchange=underline.onclick=underline.onmousedown=null;[bold.onclick,bold.onmousedown,tagSize.onchange,tagSize.onkeydown]=old;};
   const style=draft.definition.styles[item.node!.props?.textStyleId??''] as {fontSize?:Length;font?:{weight:number};fontWeight?:string;color?:string;underline?:boolean}|undefined;
   const fields=variableScopes(item).flatMap(s=>Object.entries(s.schema.fields).filter(([,f])=>['number','string'].includes(f.type)).map(([key])=>({key,scope:s.scope})));
+  if(formatWorkspace){
+    formatPicker.replaceChildren(new Option('แทรกตัวแปร…',''));
+    for(const scope of variableScopes(item)){
+      const group=element('optgroup');group.label=scope.label;
+      for(const [key,field] of Object.entries(scope.schema.fields)){
+        if(!['number','string'].includes(field.type))continue;
+        const option=new Option(field.label?field.label+' · '+key:key,key);
+        option.dataset.scope=scope.scope;group.append(option);
+      }
+      if(group.childElementCount)formatPicker.append(group);
+    }
+  }
   liveLine=mountWordParagraph(host,bold,tagSize,item.node!.children!,fields,(style?.font?.weight??0)>=700||style?.fontWeight==='bold',style?.fontSize?lengthInPoints(style.fontSize):16,()=>{
     const result=applyStructureChange(draft.definition,{kind:'paragraph-parts',at:item.ref,parts:liveLine!.parts()});
     const view=liveLine!.view;
@@ -419,6 +439,9 @@ async function openWordParagraph(item:Outline){
 }
 q('word-open').onclick=()=>{if(selection)void openWordParagraph(selection);};
 function updateTagTools(item:Outline){
+  formatPicker.hidden=!formatWorkspace;
+  formatPicker.disabled=!liveLine||!liveRef||isSaving||hasConflict||!!draft.readOnly||sampleView||formatPicker.options.length<2;
+  q('insert-at').hidden=!!formatWorkspace;
   q('tag-tools').hidden=!creationMode()||!!draft.readOnly;
   const editable=!isSaving&&!hasConflict&&!draft.readOnly;
   q<HTMLButtonElement>('word-open').disabled=!editable||!editableParagraph(item);

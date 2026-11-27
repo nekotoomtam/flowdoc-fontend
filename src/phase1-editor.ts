@@ -449,7 +449,7 @@ function activateParagraph(item:Outline,block:HTMLElement){
 }
 function editableParagraph(item?:Outline){
   const parent=item?.inline?item.parent:item;
-  if(parent?.type==='text-block'&&!parent.ref.band&&parent.node?.props?.heightMode!=='fixed'&&parent.node?.children?.every(p=>['text','line-break','field-ref'].includes(p.type)&&!p.textStyleId))return parent;
+  if(parent?.type==='text-block'&&parent.node?.props?.heightMode!=='fixed'&&parent.node?.children?.every(p=>['text','line-break','field-ref'].includes(p.type)&&!p.textStyleId))return parent;
 }
 async function openWordParagraph(item:Outline){
   if(!creationMode()||draft.readOnly||isSaving||hasConflict)return;
@@ -657,6 +657,20 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           document.addEventListener('click',e=>{e.stopImmediatePropagation();guard.abort();},{capture:true,once:true,signal:guard.signal});
           document.addEventListener('pointerdown',()=>guard.abort(),{capture:true,once:true,signal:guard.signal});
           const chip=(event.target as Element).closest<HTMLElement>('[data-field-id]')?.dataset.fieldId;
+          const pointerRange=(document as Document & {caretRangeFromPoint?:(x:number,y:number)=>Range|null}).caretRangeFromPoint?.(event.clientX,event.clientY);
+          const displayed=block.querySelector('.paper-paragraph-display p');
+          let clickedPos:number|undefined;
+          if(displayed&&pointerRange?.startContainer.nodeType===Node.TEXT_NODE){
+            let start=1;
+            for(const [index,span] of Array.from(displayed.children).entries()){
+              const part=item.children[index]?.inline;
+              if(!part)break;
+              if(part.type==='text'&&span.contains(pointerRange.startContainer)){
+                clickedPos=start+pointerRange.startOffset;break;
+              }
+              start+=part.type==='text'?(part.text?.length??0):1;
+            }
+          }
           activateParagraph(item,block);
           if(!liveLine)return;
           event.preventDefault();event.stopPropagation();
@@ -667,6 +681,14 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           const hit=document.elementFromPoint(event.clientX,event.clientY);
           const target=hit&&liveLine.view.dom.contains(hit)?hit:liveLine.view.dom;
           target.dispatchEvent(new MouseEvent('mousedown',event));
+          if(clickedPos!==undefined){
+            const view=liveLine.view,position=clickedPos;
+            const setCaret=()=>view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,position)));
+            setCaret();
+            document.addEventListener('mouseup',up=>{
+              if(liveLine?.view===view&&Math.hypot(up.clientX-event.clientX,up.clientY-event.clientY)<3)setCaret();
+            },{once:true});
+          }
         });
         block.addEventListener('click',event=>{if(liveHost&&block.contains(liveHost))event.stopPropagation();});
       }

@@ -643,3 +643,9 @@ body:not(.library-paper):has(#editor)>.topbar{display:flex}
 #paper .format-workspace-nav{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 #paper .format-workspace-nav button[aria-pressed=true]{background:#235f50;color:white}
 #paper .definition-section:has(.format-workspace-nav) .structure-table-height{display:none}
+#paper .definition-table{position:relative}
+#paper .structure-ruler{position:absolute;z-index:4;box-sizing:border-box;width:5px;border:solid #126b65;border-width:1px 0 1px 2px;pointer-events:none}
+#paper .structure-ruler span{position:absolute;bottom:100%;left:0;white-space:nowrap;background:#165750;color:white;border-radius:4px;padding:2px 6px;font:12px/1.4 sans-serif}
+#paper .ruler-target{outline:1px solid #21867c;outline-offset:-1px}
+#editor #paper .definition-section:has(.format-workspace-nav) .definition-row{left:auto;right:100%;top:0;opacity:1;pointer-events:auto;white-space:nowrap;z-index:6}
+#editor #paper .definition-section:has(.format-workspace-nav) .definition-table>.definition-table-handle{z-index:6;top:auto;bottom:100%;right:0;pointer-events:auto;opacity:1}

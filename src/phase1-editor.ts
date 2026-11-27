@@ -241,12 +241,13 @@ function drawBranch(items: Outline[], depth = 0) {
     const li=element('li'), row=element('div');
     row.className='tree-row';
     const itemButton=button(item.label,()=>{
-      if(item.type==='field-ref')focusPaper(item);
+      if(item.type==='area'&&!draft.readOnly&&!paperOnly)openArea(item);
+      else if(item.type==='field-ref')focusPaper(item);
       else select(item,true);
     });
     const spacer=item.node?.type==='text-block'&&(item.node.children?.length ? item.node.children.every(i=>i.type==='text'&&!i.text?.trim()) : item.node.props?.heightMode==='fixed'&&item.node.props.height);
     const kindLabel=spacer?'ระยะเว้น':kinds[item.type]??item.type;
-    const treeLabel=item.inline?.type==='field-ref' ? item.inline.key??item.label : item.label;
+    const treeLabel=item.type==='area'?areaCaption(item):item.inline?.type==='field-ref' ? item.inline.key??item.label : item.label;
     itemButton.replaceChildren(treeIcon(spacer?'spacer':item.type),element('span',treeLabel));
     if(draft.tableMeasurement&&item.type==='table'){
       const size=element('small');size.className='tree-table-height';size.dataset.tableHeightRef=refKey(item.ref);
@@ -477,6 +478,12 @@ q('tag-view').onclick=()=>{
     const item=outlines.get(control.dataset.paperRef!);if(item)control.textContent=tagLabel(item);
   }
 };
+function areaCaption(item:Outline){return 'Area '+item.label+' · '+item.children.length+' Format';}
+function openArea(item:Outline){
+  const format=item.children.find(f=>f.format===activeFormats.get(refKey(item.ref)))??item.children[0];
+  if(format)switchFormatWorkspace(format);
+  else askFormat(item);
+}
 function switchFormatWorkspace(target:Outline){
   closePaperParagraph();
   formatSizeObserver?.disconnect();
@@ -517,9 +524,10 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     if(item.type==='area'){
       block.classList.add('definition-area');
       const areaControl=choose(item,'Area '+item.label,'definition-area-control');
-      if(draft.tableMeasurement&&!draft.readOnly&&!paperOnly&&item.label==='closing'){
-        areaControl.classList.add('closing-picker');areaControl.title='เปิด Format ใน Area '+item.label;
-        areaControl.addEventListener('click',()=>{const first=item.children.find(f=>f.format===activeFormats.get(refKey(item.ref)))??item.children[0];if(first)switchFormatWorkspace(first);});
+      if(!draft.readOnly&&!paperOnly){
+        areaControl.classList.add('area-picker');areaControl.textContent=areaCaption(item);
+        areaControl.title='เปิด Format ใน Area '+item.label;
+        areaControl.addEventListener('click',()=>openArea(item));
         block.append(areaControl);return block;
       }
       areaControl.title='เลือกพื้นที่ '+item.label;
@@ -530,28 +538,21 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const active=item.children.find(child=>child.format===preferred)
         ??item.children.find(child=>child.format===activeFormats.get(areaKey))??item.children[0];
       if(active?.format)activeFormats.set(areaKey,active.format);
-      if(!draft.readOnly&&!paperOnly){
-        const add=button('+ เพิ่ม Format',()=>askFormat(item));
-        add.setAttribute('aria-label','เพิ่ม Format ใน Area '+item.label);
-        tools.append(add);
-        for(const format of item.children)block.append(contents(format));
-      }else{
-        if(active&&item.children.length===1){
-          const current=button('Format '+active.label,()=>select(active,false));
-          current.className='definition-current-format';
-          tools.append(current);
-        }else if(active){
-          const group=element('details');group.className='format-picker';
-          const options=element('div');options.className='format-choices';
-          for(const format of item.children){
-            if(format===active)continue;
-            options.append(choose(format,format.label,'definition-format-choice'));
-          }
-          group.append(element('summary','Format '+active.label),options);
-          tools.append(group);
+      if(active&&item.children.length===1){
+        const current=button('Format '+active.label,()=>select(active,false));
+        current.className='definition-current-format';
+        tools.append(current);
+      }else if(active){
+        const group=element('details');group.className='format-picker';
+        const options=element('div');options.className='format-choices';
+        for(const format of item.children){
+          if(format===active)continue;
+          options.append(choose(format,format.label,'definition-format-choice'));
         }
-        if(active)block.append(contents(active));
+        group.append(element('summary','Format '+active.label),options);
+        tools.append(group);
       }
+      if(active)block.append(contents(active));
     }else if(item.type==='format'){
       block.classList.add('definition-format');
       if(!draft.readOnly&&!paperOnly){
@@ -587,6 +588,8 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       for(const [index,row] of item.children.filter(child=>child.type==='table-row').entries()){
         const tr=element('tr');tr.dataset.authoredRow=String(index+1);
         const rowButton=choose(row,row.label,'definition-marker definition-row');
+        tr.dataset.rowRef=refKey(row.ref);
+        rowButton.setAttribute('aria-label','เลือกแถว '+(index+1));
         // Merged rows can have no authored cells of their own.
         if(!row.children.length)block.append(rowButton);
         for(const [cellIndex,cell] of row.children.entries()){
@@ -824,6 +827,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const tab=button(sibling.label,()=>switchFormatWorkspace(sibling));
       tab.setAttribute('aria-pressed',String(sibling===focused));switcher.append(tab);
     }
+    switcher.append(button('+ เพิ่ม Format',()=>askFormat(area)));
     const innerWidth=width-points(margin.left)-points(margin.right);
     const measure=element('small');
     switcher.append(measure);
@@ -1045,11 +1049,38 @@ function drawVariables(item:Outline){
   }
 }
 
+let stopStructureRuler:(()=>void)|undefined;
+function measureSelectedStructure(item:Outline){
+  stopStructureRuler?.();stopStructureRuler=undefined;
+  if(paperOnly||draft.readOnly||!['table','table-row'].includes(item.type))return;
+  const wrapper=paperNodes.get(item)?.closest<HTMLElement>('.definition-table');
+  const table=wrapper?.querySelector<HTMLTableElement>(':scope > table');
+  const sheet=wrapper?.closest<HTMLElement>('.definition-sheet');
+  if(!table||!sheet||!wrapper)return;
+  const selected=item.type==='table'?table:Array.from(table.rows).find(row=>row.dataset.rowRef===refKey(item.ref));
+  if(!selected)return;
+  const ruler=element('div');ruler.className='structure-ruler';
+  const label=element('span');ruler.append(label);wrapper.append(ruler);
+  selected.classList.add('ruler-target');
+  function update(){
+    const bounds=selected!.getBoundingClientRect(),base=wrapper!.getBoundingClientRect(),page=sheet!.getBoundingClientRect();
+    if(!page.width)return;
+    ruler.style.top=(bounds.top-base.top-wrapper!.clientTop)+'px';
+    ruler.style.left=(bounds.left-base.left-wrapper!.clientLeft-5)+'px';
+    ruler.style.height=bounds.height+'px';
+    const mm=bounds.height*Number(sheet!.dataset.widthPt)/page.width*25.4/72;
+    label.textContent=(item.type==='table'?'ตาราง':'แถว '+(selected as HTMLTableRowElement).dataset.authoredRow)+' · '+mm.toFixed(1)+' มม.';
+  }
+  const observer=new ResizeObserver(update);
+  for(const node of [sheet,wrapper,table,...table.rows])observer.observe(node);
+  update();
+  stopStructureRuler=()=>{observer.disconnect();selected.classList.remove('ruler-target');ruler.remove();};
+}
 function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
-  if(!formatWorkspace&&item.ref.formatId&&draft.tableMeasurement&&!paperOnly&&!draft.readOnly){
+  if(!formatWorkspace&&item.ref.formatId&&!paperOnly&&!draft.readOnly){
     let owner:Outline|undefined=item;
     while(owner&&owner.type!=='format')owner=owner.parent;
-    if(owner?.parent?.label==='closing'){
+    if(owner?.parent?.type==='area'){
       switchFormatWorkspace(owner);
       if(owner!==item)select(item,measure,spacing);
       return;
@@ -1113,6 +1144,7 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
   drawVariables(item);
   fitPaper();
   showLayoutFacts(item,spacing);
+  measureSelectedStructure(item);
   showActions(item);
   updatePaperTools(item);
   refreshStylePanel();

@@ -473,12 +473,67 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     if(registerControl)paperNodes.set(item,control);
     return control;
   };
+  function closingPicker(area:Outline, container:HTMLElement, initial?:string){
+    const panel=element('dialog');panel.className='area-format-dialog';
+    panel.setAttribute('aria-label','แก้ Area '+area.label);
+    const heading=element('header'), tabs=element('nav'), stage=element('div'), ruler=element('p');
+    const surface=element('div');surface.className='format-paper-surface';
+    ruler.className='format-paper-ruler';stage.className='format-paper-stage';
+    tabs.setAttribute('aria-label','เลือก Format');
+    heading.append(element('strong','Area '+area.label),button('ปิด',()=>panel.close()));
+    const margin=layout?.margin;
+    const innerWidth=width-points(margin?.left)-points(margin?.right);
+    const innerHeight=height-points(margin?.top)-points(margin?.bottom);
+    const edit=button('แก้ไข Format',()=>{
+      const chosen=area.children.find(child=>child.ref.formatId===panel.dataset.formatId);
+      if(!chosen)return;
+      const editorDialog=q<HTMLDialogElement>('visual-definition-dialog');
+      editorDialog.addEventListener('close',()=>{
+        if(panel.isConnected)return;
+        const current=outlines.get(refKey(area.ref));
+        const marker=current&&paperNodes.get(current);
+        if(marker){marker.dataset.openFormat=chosen.ref.formatId;marker.click();}
+      },{once:true});
+      void editPart(chosen.ref,'format','แก้ Format '+chosen.label);
+    });
+    function show(format:Outline){
+      panel.dataset.formatId=format.ref.formatId;
+      for(const tab of tabs.querySelectorAll('button'))tab.setAttribute('aria-pressed',String(tab.dataset.formatId===format.ref.formatId));
+      registerControl=false;
+      try{surface.replaceChildren(...format.children.map(child=>contents(child).cloneNode(true)));}
+      finally{registerControl=true;}
+      surface.inert=true;
+      surface.querySelectorAll('.structure-table-height,.definition-control,.definition-marker,.definition-cell-control,.definition-table-handle,.definition-meta,.tag-slot').forEach(el=>el.remove());
+      const sizing=(format.format as Format & {sizing?:{mode:string;height?:Length}})?.sizing;
+      if(!panel.open)return;
+      const mm=(pt:number)=>(pt*25.4/72).toFixed(1);
+      const box=surface.getBoundingClientRect();
+      const measured=box.width?innerWidth*box.height/box.width:0;
+      ruler.textContent=(layout?.size??'A4')+' · พื้นที่ในขอบกระดาษ '+mm(innerWidth)+' × '+mm(innerHeight)+' มม. · โครงที่เห็นสูง '+mm(measured)+' มม.'+
+        (sizing?.mode==='fixed'?' · ตั้งความสูง '+mm(points(sizing.height))+' มม.':' · สูงตามเนื้อหา');
+    }
+    for(const format of area.children){
+      const tab=button(format.label,()=>show(format));tab.dataset.formatId=format.ref.formatId;tabs.append(tab);
+    }
+    const pageFrame=element('div');pageFrame.className='format-paper-frame';
+    pageFrame.style.width=unit(width);pageFrame.style.minHeight=unit(height);
+    pageFrame.style.padding=[margin?.top,margin?.right,margin?.bottom,margin?.left].map(v=>unit(points(v))).join(' ');
+    pageFrame.append(surface);stage.append(pageFrame);panel.append(heading,tabs,edit,ruler,stage);
+    container.append(panel);panel.addEventListener('close',()=>panel.remove(),{once:true});panel.showModal();
+    const first=area.children.find(child=>child.ref.formatId===initial)??area.children[0];
+    if(first)show(first);
+  }
   function contents(item: Outline): HTMLElement {
     const block=element('div');block.className='definition-block';block.dataset.kind=item.type;
     const props=item.node?.props;
     if(item.type==='area'){
       block.classList.add('definition-area');
       const areaControl=choose(item,'Area '+item.label,'definition-area-control');
+      if(draft.tableMeasurement&&!draft.readOnly&&!paperOnly&&item.label==='closing'){
+        areaControl.classList.add('closing-picker');areaControl.title='เปิด Format ใน Area '+item.label;
+        areaControl.addEventListener('click',()=>{closingPicker(item,block,areaControl.dataset.openFormat);delete areaControl.dataset.openFormat;});
+        block.append(areaControl);return block;
+      }
       areaControl.title='เลือกพื้นที่ '+item.label;
       const tools=element('div');tools.className='definition-area-tools';
       tools.append(areaControl);

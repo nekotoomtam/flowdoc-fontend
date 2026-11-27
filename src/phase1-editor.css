@@ -640,3 +640,12 @@ body:not(.library-paper):has(#editor)>.topbar{display:flex}
 .table-size-crop img{position:absolute;max-width:none}
 .table-size-ruler{position:absolute;left:0;width:9px;border:solid #197357;border-width:2px 0;box-sizing:border-box}
 .table-size-ruler:before{content:'';position:absolute;top:0;bottom:0;left:3px;border-left:2px solid #197357}
+#paper .area-format-dialog{box-sizing:border-box;width:min(920px,94vw);max-height:90vh;background:#f8faf9;color:#183c33;border:1px solid #b6c9c1;border-radius:10px;padding:16px;overflow:auto}
+.area-format-dialog::backdrop{background:#15251f70}
+.area-format-dialog header,.area-format-dialog nav{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.area-format-dialog header{justify-content:space-between}
+.area-format-dialog nav button[aria-pressed=true]{background:#235f50;color:white}
+.format-paper-stage{background:#e6ecea;overflow:auto;max-height:50vh;padding:12px}
+.format-paper-frame{background:white;box-sizing:border-box;box-shadow:0 1px 6px #0002;margin:auto}
+.format-paper-surface{outline:1px dashed #7b9e92;display:flow-root}
+.format-paper-ruler{font-size:13px}

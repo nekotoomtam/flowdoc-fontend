@@ -50,7 +50,12 @@ async function mountInvitations(){
   function button(label,action){
     const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=action;return b;
   }
-  dialog.append(title,content,status,button('ปิด',()=>dialog.close()));document.body.append(dialog);
+  const panelHeader=document.createElement('header');
+  const closePanel=button('×',()=>dialog.close());
+  closePanel.setAttribute('aria-label','ปิด');closePanel.title='ปิด';
+  panelHeader.append(title,closePanel);
+  content.className='company-content';
+  dialog.append(panelHeader,content,status);document.body.append(dialog);
   function open(label){
     title.textContent=label;content.replaceChildren();status.textContent='';
     picker.closest('details').open=false;dialog.classList.add('company-panel');dialog.showModal();
@@ -115,7 +120,7 @@ async function mountInvitations(){
       const form=document.createElement('form'),label=document.createElement('label'),input=document.createElement('input');
       label.textContent='ชื่อบริษัท';input.required=true;input.maxLength=80;label.append(input);
       const submit=document.createElement('button');submit.className='primary';submit.textContent='สร้างและเข้าพื้นที่';
-      form.append(label,submit);content.append(form);input.focus({preventScroll:true});
+      form.append(label,submit);content.append(button('‹ กลับไปที่บริษัทของฉัน',companies),form);input.focus({preventScroll:true});
       form.onsubmit=async e=>{e.preventDefault();const name=input.value.trim().normalize('NFC');
         if(await send(submit,'/api/companies','POST',{name}))location.assign(library+'&company='+encodeURIComponent(name));
       };
@@ -234,8 +239,9 @@ async function mountInvitations(){
         const fresh=r?.ok?(await r.json()).items.find(x=>x.company===company):null;
         content.replaceChildren();
         if(!fresh){status.textContent='โหลดแท็กไม่ได้';return;}
+        title.textContent='แท็กและสิทธิ์ · '+company;
         if(fresh.canCreateTag)content.append(button('สร้างแท็ก',()=>{
-          content.replaceChildren();status.textContent='';
+          title.textContent='สร้างแท็ก';content.replaceChildren(button('‹ กลับไปที่แท็ก',list));status.textContent='';
           const form=document.createElement('form'),label=document.createElement('label'),input=document.createElement('input');
           label.textContent='ชื่อแท็ก';input.required=true;input.maxLength=80;label.append(input);form.append(label);
           const choices=[];
@@ -602,21 +608,24 @@ function mountLibrarySidebar(logout,login,spaces){
     .current-workspace>small{padding:6px 10px}.current-workspace a,.current-workspace a:visited{display:flex;align-items:center;gap:9px;padding:8px 10px;color:var(--ink);text-decoration:none;border-radius:6px}
     .current-workspace a:hover,.current-workspace a[aria-current=page]{background:var(--selection);color:var(--action)}
     .space-option{display:flex;align-items:center}.space-option a{flex:1}.space-option button{font-size:13px;padding:4px 8px}
-    dialog.company-panel{width:min(440px,calc(100vw - 56px));box-sizing:border-box;max-height:82dvh;padding:22px;border:1px solid var(--line);box-shadow:0 18px 64px #132b292b}
-    .company-panel h2{font-size:21px;margin:0 0 16px}.company-panel h3{font-size:14px;color:var(--muted);margin:20px 0 4px}
-    .company-panel .member-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
-    .company-panel strong,.company-panel small{display:block}.company-panel strong{overflow-wrap:anywhere}.company-panel small{color:var(--muted)}
-    .company-panel form{display:grid;gap:14px;margin:16px 0;text-align:left}.company-panel label{display:grid;gap:5px}.company-panel input{width:100%;box-sizing:border-box}
-    .company-panel button{padding:7px 12px}.company-panel button.primary{background:var(--action);color:var(--on-header)}
-    .company-panel [role=status]:empty{display:none}.company-panel>button:last-child{display:block;margin:16px 0 0 auto}
-    dialog.company-panel[open]{display:flex;flex-direction:column;height:min(440px,82dvh);overflow:hidden}
-    .company-panel>div{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
-    .company-panel>h2,.company-panel>button{flex:none}
+    dialog.company-panel{width:min(860px,calc(100% - 48px));max-width:none;height:min(600px,84dvh);max-height:none;box-sizing:border-box;padding:0;border:1px solid var(--line);border-radius:16px;box-shadow:0 20px 72px #112d2933}
+    dialog.company-panel[open]{display:flex;flex-direction:column;overflow:hidden}
+    .company-panel>header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 26px;border-bottom:1px solid var(--line)}
+    .company-panel h2{font-size:21px;line-height:1.4;margin:0;overflow-wrap:anywhere}
+    .company-panel>header button{font:24px/1 sans-serif;width:42px;height:42px;flex:none;padding:0}
+    .company-content{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:22px 26px;scrollbar-gutter:stable}
+    .company-panel h3{font-size:15px;color:var(--muted);margin:22px 0 4px}
+    .company-panel .member-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 2px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+    .company-panel .member-row>div{min-width:0}.company-panel strong,.company-panel small{display:block}.company-panel small{color:var(--muted)}
+    .company-panel .member-row a{color:var(--action);display:block;flex:1;padding:6px 0;text-decoration:none}.company-panel .member-row a:hover{text-decoration:underline}
+    .company-panel form{display:grid;gap:18px;margin:20px 0;text-align:left;max-width:520px}.company-panel label{display:grid;gap:6px}.company-panel input{width:100%;box-sizing:border-box}.company-panel form button{justify-self:start}
+    .company-panel button{padding:8px 14px}.company-panel button.primary{background:var(--action);color:var(--on-header)}
+    .company-panel [role=status]{margin:0;padding:12px 26px;border-top:1px solid var(--line)}.company-panel [role=status]:empty{display:none}
+    @media(max-width:650px){dialog.company-panel{width:calc(100% - 16px);height:min(680px,calc(100dvh - 24px));border-radius:12px}.company-panel>header,.company-panel [role=status]{padding:12px 16px}.company-content{padding:16px;scrollbar-gutter:auto}.company-panel .member-row{flex-wrap:wrap}}
     #library-sidebar .company-navigation button{display:flex;gap:10px;align-items:center;width:100%;border:0;background:transparent;text-align:left;color:var(--ink);padding:9px 12px;white-space:nowrap}
     #library-sidebar .company-navigation button:hover{background:var(--selection)}
     .company-navigation small{margin-top:14px}.rail-closed .company-navigation span,.rail-closed .company-navigation small{display:none}
     .company-panel .tag-action-choice{display:flex;align-items:center;gap:8px}.company-panel .tag-action-choice input{width:auto}
-    dialog.company-panel:has(.capability-explorer){width:min(940px,calc(100vw - 32px));height:min(540px,88dvh)}
     .capability-explorer{display:grid;grid-template-columns:minmax(220px,2fr) minmax(0,3fr);gap:20px}
     .capability-tags .member-row{align-items:flex-start}.capability-tags .member-row>div{min-width:0}
     .capability-list button{display:block;text-align:left;color:var(--action);background:transparent;border:0;padding:5px 8px;margin-top:3px}

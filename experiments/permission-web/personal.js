@@ -1,6 +1,6 @@
 const library='/library.html?phase1=1';
 if(location.pathname==='/'){
-  if((await fetch('/api/personal/me')).ok)location.replace(library);
+  void fetch('/api/personal/me').then(r=>{if(r.ok)location.replace(library);}).catch(()=>{});
   document.querySelector('form').onsubmit=async e=>{
     e.preventDefault();
     const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});
@@ -9,20 +9,25 @@ if(location.pathname==='/'){
   };
 }else if(location.pathname==='/library.html'){
   // The catalog module captures its DOM controls before the shell rearranges them.
-  if(document.readyState==='complete')void mountCatalog();
-  else window.addEventListener('load',mountCatalog,{once:true});
+  const mount=()=>mountCatalog().catch(()=>{
+    const message=document.querySelector('#catalog-start p');
+    if(message){const retry=document.createElement('button');retry.textContent='ลองอีกครั้ง';retry.onclick=()=>location.reload();message.replaceChildren('เปิดคลังไม่สำเร็จ ',retry);}
+  });
+  if(document.readyState==='complete')void mount();
+  else window.addEventListener('DOMContentLoaded',mount,{once:true});
 }
 async function mountCatalog(){
-  if(!location.search.includes('phase1=1'))location.replace(library);
-  const me=await fetch('/api/personal/me');
-  if(!me.ok)location.replace('/');
-  else{
-    const user=await me.json();
+  {
+    const account=document.querySelector('meta[name="flowdoc-account"]');
+    const user=account?{login:decodeURIComponent(account.content)}:await (await fetch('/api/personal/me')).json();
     prepareCatalog(user.login);
     const logout=document.createElement('button');logout.textContent='ออกจากระบบ';
     logout.onclick=async()=>{const r=await fetch('/logout',{method:'POST'});if(r.ok||r.status===401)location.replace('/');};
     const response=await fetch('/api/workspaces');
+    if(response.status===401){location.replace('/');return;}
+    if(!response.ok)throw Error('Workspaces unavailable');
     mountLibrarySidebar(logout,user.login,response.ok?(await response.json()).items:[]);
+    document.querySelector('#catalog-start')?.remove();
     await mountInvitations();
     document.querySelector('#cards').addEventListener('click',e=>{
       const open=e.target.closest('.card-open');if(!open)return;

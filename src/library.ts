@@ -34,6 +34,7 @@ const paperIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 </svg>`;
 
 const phase1 = new URLSearchParams(location.search).get('phase1') === '1';
+const company = phase1 && new URLSearchParams(location.search).get('company');
 if (phase1) {
   document.querySelector<HTMLAnchorElement>('.brand')!.href='/library.html?phase1=1';
   document.querySelector('.badge')!.textContent = document.querySelector('meta[name="flowdoc-maersk-import-trial"]')
@@ -41,6 +42,7 @@ if (phase1) {
   document.querySelector('.hero p')!.textContent = 'เลือกแม่แบบเพื่อดูกระดาษและรุ่นที่เผยแพร่';
   const create = document.querySelector<HTMLButtonElement>('#create-draft')!;
   create.disabled=false;
+  if(company)create.hidden=true;
   create.onclick=()=>location.assign('/phase1-editor.html?new=1');
 }
 
@@ -450,6 +452,7 @@ function closeMenus(except?: HTMLDetailsElement) {
 function openEditor(item: TemplateSummary) {
   sessionStorage.setItem('flowdoc:open:'+item.templateId, String(performance.timeOrigin + performance.now()));
   const params=new URLSearchParams({id:item.templateId,from:location.hash.slice(1)||item.templateId});
+  if(company){params.delete('from');params.set('company',company);}
   location.assign('/phase1-editor.html?'+params);
 }
 
@@ -462,7 +465,7 @@ function card(item: TemplateSummary) {
   open.type = 'button';
   open.className = 'card-open';
   open.setAttribute('aria-label','เปิดรายละเอียด '+item.name);
-  open.onclick=()=>openDetails(item);
+  open.onclick=()=>company?openEditor(item):openDetails(item);
 
   const thumbnail = document.createElement('span');
   thumbnail.className = 'thumbnail';
@@ -526,7 +529,8 @@ function card(item: TemplateSummary) {
       toggle.focus();
     }
   };
-  element.append(open, menu);
+  element.append(open);
+  if(!company)element.append(menu);
   return element;
 }
 
@@ -557,7 +561,8 @@ async function load() {
   refresh.disabled = true;
   status.textContent = 'กำลังโหลดโครงเอกสาร…';
   try {
-    const response = await fetch(phase1 ? '/api/editor-phase1/catalog' : '/api/library', {signal: AbortSignal.timeout(12000)});
+    const response = await fetch(company ? '/api/companies/'+encodeURIComponent(company)+'/catalog' : phase1 ? '/api/editor-phase1/catalog' : '/api/library', {signal: AbortSignal.timeout(12000)});
+    if(company&&response.status===403){items=[];available=false;status.textContent='คุณยังไม่มีสิทธิ์ดูโครงในบริษัทนี้';return;}
     const body: {items?: unknown; error?: string} = await response.json();
     if (body.error === 'phase1_disabled') {
       status.textContent = 'ยังไม่ได้เปิดคลังทดสอบเฟส 1';

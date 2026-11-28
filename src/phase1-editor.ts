@@ -14,7 +14,7 @@ import type {Trial} from './editor-trial';
 import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
-type Draft = {readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
+type Draft = {canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;section:Section;format?:Format;children:Outline[];parent?:Outline;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
 type DrawPage = {
@@ -52,7 +52,11 @@ const resumablePreview=!sharedPreview&&new URLSearchParams(location.search).get(
 const fullTrialTransport=new URLSearchParams(location.search).get('previewTransport')==='full'||
   sessionStorage.getItem('flowdoc:full-trial-transport')==='1';
 let pendingPage:AbortController|undefined;
-const editorApi='/api/editor-phase1/drafts';
+const company=new URLSearchParams(location.search).get('company');
+const editorApi=company?'/api/companies/'+encodeURIComponent(company)+'/drafts':'/api/editor-phase1/drafts';
+if(company){
+  for(const id of ['editor-library-link','editor-brand'])q<HTMLAnchorElement>(id).href='/library.html?phase1=1&company='+encodeURIComponent(company);
+}
 const newMode=!sharedPreview&&new URLSearchParams(location.search).get('new')==='1';
 let templateId = new URLSearchParams(location.search).get('id');
 const fromTemplate=new URLSearchParams(location.search).get('from');
@@ -854,6 +858,23 @@ function showDraft(data: Draft, keep?: Ref) {
   refreshButtons();
   editor.hidden=showingPreview;
   document.body.dataset.revision=String(data.revision);
+  if(company){
+    const review=document.querySelector<HTMLButtonElement>('#review-company-draft')??document.createElement('button');
+    const notice=document.getElementById('company-review-status')??document.createElement('span');
+    notice.id='company-review-status';
+    notice.setAttribute('role','status');
+    review.id='review-company-draft';review.textContent='ยืนยันตรวจร่าง';review.className='primary';
+    review.disabled=!data.canReview;
+    review.onclick=async()=>{
+      review.disabled=true;
+      try{
+        const r=await fetch(endpoint+'/reviews',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:data.revision})});
+        notice.textContent=r.ok?'บันทึกการตรวจรุ่น '+data.revision+' แล้ว':r.status===403?'สิทธิ์ตรวจร่างถูกถอนแล้ว':r.status===409?'ร่างเปลี่ยนรุ่นแล้ว กรุณาเปิดใหม่':'บันทึกการตรวจไม่ได้';
+        review.disabled=r.status===403||r.status===409;
+      }catch{notice.textContent='ติดต่อ Service ไม่สำเร็จ ลองอีกครั้ง';review.disabled=false;}
+    };
+    if(!review.isConnected)q('editor-badge').after(review,notice);
+  }
 }
 const dialog=q<HTMLDialogElement>('structure-dialog'), actionForm=q<HTMLFormElement>('structure-form');
 type FormField={key:string;label:string;options?:[string,string][];value?:string;numeric?:boolean};

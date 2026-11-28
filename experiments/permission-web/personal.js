@@ -8,6 +8,11 @@ if(location.pathname==='/'){
     else document.querySelector('[role=status]').textContent=r.status===429?'กรุณาลองใหม่อีกครั้งในหนึ่งนาที':'เข้าสู่ระบบไม่สำเร็จ';
   };
 }else if(location.pathname==='/library.html'){
+  // The catalog module captures its DOM controls before the shell rearranges them.
+  if(document.readyState==='complete')void mountCatalog();
+  else window.addEventListener('load',mountCatalog,{once:true});
+}
+async function mountCatalog(){
   if(!location.search.includes('phase1=1'))location.replace(library);
   const me=await fetch('/api/personal/me');
   if(!me.ok)location.replace('/');
@@ -16,7 +21,8 @@ if(location.pathname==='/'){
     prepareCatalog(user.login);
     const logout=document.createElement('button');logout.textContent='ออกจากระบบ';
     logout.onclick=async()=>{const r=await fetch('/logout',{method:'POST'});if(r.ok||r.status===401)location.replace('/');};
-    mountLibrarySidebar(logout,user.login);
+    const response=await fetch('/api/workspaces');
+    mountLibrarySidebar(logout,user.login,response.ok?(await response.json()).items:[]);
     document.querySelector('#cards').addEventListener('click',e=>{
       const open=e.target.closest('.card-open');if(!open)return;
       const edit=Array.from(open.closest('article').querySelectorAll('button')).find(b=>b.textContent==='แก้ไข');
@@ -106,7 +112,7 @@ function prepareCatalog(login){
   sync();
 }
 
-function mountLibrarySidebar(logout,login){
+function mountLibrarySidebar(logout,login,spaces){
   const header=document.querySelector('.topbar');
   const brand=header.querySelector('.brand');
   const workspace=document.createElement('details'),spaceButton=document.createElement('summary');
@@ -114,8 +120,17 @@ function mountLibrarySidebar(logout,login){
   const current=document.createElement('div');
   current.className='current-workspace';
   const owner=document.createElement('small');owner.textContent='บัญชี '+login;
-  const selected=document.createElement('strong');selected.textContent='✓ พื้นที่ส่วนตัว';
-  current.append(owner,selected);workspace.append(spaceButton,current);
+  const company=new URLSearchParams(location.search).get('company');
+  spaceButton.replaceChildren(icon(company?'folder':'user'),company?'บริษัท '+company:'พื้นที่ส่วนตัว');
+  current.append(owner);
+  for(const item of spaces){
+    const link=document.createElement('a'),name=item.company?'บริษัท '+item.company:'พื้นที่ส่วนตัว';
+    link.href=item.company?library+'&company='+encodeURIComponent(item.company):library;
+    link.textContent=name;
+    if((item.company??null)===company)link.setAttribute('aria-current','page');
+    current.append(link);
+  }
+  workspace.append(spaceButton,current);
   document.addEventListener('click',event=>{if(!workspace.contains(event.target))workspace.open=false;});
   workspace.onkeydown=event=>{if(event.key==='Escape'){workspace.open=false;spaceButton.focus();}};
   brand.firstChild.textContent='';
@@ -167,7 +182,7 @@ function mountLibrarySidebar(logout,login){
   const sidebar=document.createElement('nav'),catalog=document.createElement('a');
   sidebar.id='library-sidebar';sidebar.setAttribute('aria-label','เมนูพื้นที่ทำงาน');
   const catalogName=document.createElement('span');catalogName.textContent='โครงเอกสาร';
-  catalog.href=library;catalog.append(icon('folder'),catalogName);catalog.setAttribute('aria-current','page');
+  catalog.href=location.pathname+location.search;catalog.append(icon('folder'),catalogName);catalog.setAttribute('aria-current','page');
   const navLabel=document.createElement('small');navLabel.textContent='พื้นที่ทำงาน';
   sidebar.append(navLabel,catalog,settings,account);
   const main=document.querySelector('main'),layout=document.createElement('div');

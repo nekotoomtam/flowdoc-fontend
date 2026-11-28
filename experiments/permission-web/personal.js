@@ -139,6 +139,24 @@ async function mountInvitations(){
     const label='สมาชิกบริษัท '+space.company,base='/api/companies/'+encodeURIComponent(space.company);
         const tagName=tag=>({reviewer:'ผู้ตรวจ',viewer:'ดูอย่างเดียว'})[tag]??tag;
     const heading=(text)=>{const el=document.createElement('h3');el.textContent=text;return el;};
+    function capabilityPreview(){
+      const preview=document.createElement('figure');
+      const image=document.createElement('img'),caption=document.createElement('figcaption'),place=document.createElement('strong'),purpose=document.createElement('p');
+      caption.append(place,purpose);preview.append(caption,image);preview.hidden=true;
+      const examples={
+        view:['Editor → อ่านอย่างเดียว','เมื่อมีเฉพาะสิทธิ์ดู ผู้รับแท็กเปิดอ่านโครงได้ ป้ายด้านบนระบุ “อ่านอย่างเดียว” และปุ่ม “บันทึกร่าง” จะกดไม่ได้'],
+        review:['Editor → ยืนยันตรวจร่าง','กดปุ่มในกรอบเพื่อบันทึกว่าตรวจร่างรุ่นที่กำลังเปิดอยู่แล้ว']
+      };
+      function show(action,label){
+        preview.hidden=false;
+        const example=Object.hasOwn(examples,action)?examples[action]:null;
+        place.textContent=example?example[0]:label;
+        purpose.textContent=example?example[1]:'ยังไม่มีภาพตัวอย่างของความสามารถนี้';
+        image.hidden=!example;
+        if(example){image.alt='ตัวอย่างในชุดทดลอง · '+example[0];image.src='/library-covers/permission-'+action+'.png';}
+      }
+      return {preview,show};
+    }
     function inviteForm(){
       title.textContent='เชิญสมาชิกเข้าบริษัท '+space.company;
       status.textContent='';
@@ -176,25 +194,15 @@ async function mountInvitations(){
             const edit=button('จัดการแท็ก',()=>{
               title.textContent='แท็กของ '+m.login;status.textContent='';
               content.replaceChildren(button('‹ กลับไปที่รายชื่อ',roster),heading('แท็กที่บริษัท '+space.company+' มอบให้'));
-              const explorer=document.createElement('div'),tags=document.createElement('div'),preview=document.createElement('figure');
+              const explorer=document.createElement('div'),tags=document.createElement('div');
+              const {preview,show}=capabilityPreview();
               explorer.className='capability-explorer';tags.className='capability-tags';
               explorer.append(tags,preview);content.append(explorer);
-              const image=document.createElement('img'),caption=document.createElement('figcaption'),place=document.createElement('strong'),purpose=document.createElement('p');
-              caption.append(place,purpose);preview.append(caption,image);preview.hidden=true;
-              const examples={
-                view:['Editor → อ่านอย่างเดียว','เมื่อมีเฉพาะสิทธิ์ดู ผู้รับแท็กเปิดอ่านโครงได้ ป้ายด้านบนระบุ “อ่านอย่างเดียว” และปุ่ม “บันทึกร่าง” จะกดไม่ได้'],
-                review:['Editor → ยืนยันตรวจร่าง','กดปุ่มในกรอบเพื่อบันทึกว่าตรวจร่างรุ่นที่กำลังเปิดอยู่แล้ว']
-              };
               let selected;
               function explain(control,action,label){
                 if(control===selected)return;
                 selected?.setAttribute('aria-pressed','false');selected=control;control.setAttribute('aria-pressed','true');
-                preview.hidden=false;
-                const example=Object.hasOwn(examples,action)?examples[action]:null;
-                place.textContent=example?example[0]:label;
-                purpose.textContent=example?example[1]:'ยังไม่มีภาพตัวอย่างของความสามารถนี้';
-                image.hidden=!example;
-                if(example){image.alt='ตัวอย่างในชุดทดลอง · '+example[0];image.src='/library-covers/permission-'+action+'.png';}
+                show(action,label);
               }
               for(const tag of latest.tags){
                 const active=m.tags.includes(tag),line=document.createElement('div'),name=document.createElement('strong');
@@ -244,10 +252,23 @@ async function mountInvitations(){
           title.textContent='สร้างแท็ก';content.replaceChildren(button('‹ กลับไปที่แท็ก',list));status.textContent='';
           const form=document.createElement('form'),label=document.createElement('label'),input=document.createElement('input');
           label.textContent='ชื่อแท็ก';input.required=true;input.maxLength=80;label.append(input);form.append(label);
+          form.className='tag-builder';
+          const explorer=document.createElement('div'),groups=document.createElement('div');
+          const {preview,show}=capabilityPreview();
+          explorer.className='capability-explorer';explorer.append(groups,preview);form.append(explorer);
           const choices=[];
-          for(const [key,name] of [['view','เปิดดูโครงเอกสาร'],['review','ยืนยันตรวจร่าง']]){
-            const l=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.value=key;
-            box.checked=box.disabled=key==='view';l.className='tag-action-choice';l.append(box,name);form.append(l);choices.push(box);
+          for(const [category,key,name,level] of [
+            ['คลังโครงเอกสาร','view','เปิดดูโครงเอกสาร','สิทธิ์พื้นฐาน · ทุกแท็กต้องมี'],
+            ['การตรวจร่าง','review','ยืนยันตรวจร่าง','สิทธิ์เพิ่มเติม']
+          ]){
+            const group=document.createElement('fieldset'),legend=document.createElement('legend');
+            const row=document.createElement('label'),box=document.createElement('input'),detail=document.createElement('span'),hint=document.createElement('small');
+            legend.textContent=category;box.type='checkbox';box.value=key;box.checked=box.disabled=key==='view';
+            detail.textContent=name;hint.textContent=level;detail.append(hint);row.className='tag-action-choice';row.append(box,detail);
+            group.append(legend,row);groups.append(group);choices.push(box);
+            const inspect=()=>show(key,name);
+            row.onpointerenter=inspect;row.onclick=inspect;box.onfocus=inspect;
+            if(box.disabled){row.tabIndex=0;row.onfocus=inspect;inspect();}
           }
           const submit=document.createElement('button');submit.textContent='บันทึกแท็ก';submit.className='primary';form.append(submit);content.append(form);input.focus();
           form.onsubmit=async e=>{e.preventDefault();if(await send(submit,base+'/tags','POST',{name:input.value,actions:choices.filter(c=>c.checked).map(c=>c.value)})){await list();status.textContent='สร้างแท็กแล้ว';}};
@@ -627,6 +648,13 @@ function mountLibrarySidebar(logout,login,spaces){
     .company-navigation small{margin-top:14px}.rail-closed .company-navigation span,.rail-closed .company-navigation small{display:none}
     .company-panel .tag-action-choice{display:flex;align-items:center;gap:8px}.company-panel .tag-action-choice input{width:auto}
     .capability-explorer{display:grid;grid-template-columns:minmax(220px,2fr) minmax(0,3fr);gap:20px}
+    .company-panel form.tag-builder{max-width:none}
+    .tag-builder>label{max-width:32rem}
+    .tag-builder fieldset{min-width:0;border:1px solid var(--line);border-radius:10px;margin:0 0 12px;padding:8px 12px 12px}
+    .tag-builder legend{color:var(--muted);font-size:.9rem;padding:0 4px}
+    .tag-builder .tag-action-choice{padding:8px;border-radius:6px;cursor:pointer}.tag-builder .tag-action-choice:hover,.tag-builder .tag-action-choice:focus-within{background:var(--selection)}
+    .tag-builder input[type=checkbox]{width:18px;height:18px;flex:none;accent-color:var(--action)}
+    @media(max-width:650px){.tag-builder .capability-explorer figure{position:static;grid-row:auto}}
     .capability-tags .member-row{align-items:flex-start}.capability-tags .member-row>div{min-width:0}
     .capability-list button{display:block;text-align:left;color:var(--action);background:transparent;border:0;padding:5px 8px;margin-top:3px}
     .capability-list button[aria-pressed=true]{background:var(--selection);box-shadow:inset 3px 0 var(--action)}

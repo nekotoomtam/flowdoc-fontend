@@ -257,25 +257,36 @@ async function mountInvitations(){
           const {preview,show}=capabilityPreview();
           explorer.className='capability-explorer';explorer.append(groups,preview);form.append(explorer);
           const choices=[];
-          for(const [category,key,name,level] of [
-            ['คลังโครงเอกสาร','view','เปิดดูโครงเอกสาร','สิทธิ์พื้นฐาน · ทุกแท็กต้องมี'],
-            ['การตรวจร่าง','review','ยืนยันตรวจร่าง','สิทธิ์เพิ่มเติม']
-          ]){
-            const group=document.createElement('fieldset'),legend=document.createElement('legend');
-            const row=document.createElement('label'),box=document.createElement('input'),detail=document.createElement('span'),hint=document.createElement('small');
-            legend.textContent=category;box.type='checkbox';box.value=key;box.checked=box.disabled=key==='view';
-            detail.textContent=name;hint.textContent=level;detail.append(hint);row.className='tag-action-choice';row.append(box,detail);
-            group.append(legend,row);groups.append(group);choices.push(box);
+          function branch(parent,name){
+            const section=document.createElement('details'),title=document.createElement('summary'),children=document.createElement('div');
+            section.open=true;title.textContent=name;section.append(title,children);parent.append(section);
+            return children;
+          }
+          groups.className='permission-tree';
+          const libraryPage=branch(groups,'คลังโครงเอกสาร');
+          function action(parent,key,name){
+            const row=document.createElement('label'),box=document.createElement('input');
+            box.type='checkbox';box.value=key;row.className='tag-action-choice';
+            row.append(box,name);parent.append(row);choices.push(box);
             const inspect=()=>show(key,name);
             row.onpointerenter=inspect;row.onclick=inspect;box.onfocus=inspect;
-            if(box.disabled){row.tabIndex=0;row.onfocus=inspect;inspect();}
           }
+          action(libraryPage,'view','ดูรายการและเปิดโครงเอกสาร');
+          const editorPage=branch(libraryPage,'Editor · รุ่นเอกสารที่เปิด');
+          action(editorPage,'review','ยืนยันตรวจร่าง');
+          const dependency=document.createElement('small');
+          dependency.textContent='การตรวจร่างต้องมีสิทธิ์เปิดโครงด้วย ซึ่งรับจากแท็กอื่นได้';editorPage.append(dependency);
+          const count=document.createElement('small');
+          count.setAttribute('role','status');groups.prepend(count);
+          const updateCount=()=>{count.textContent='เลือก '+choices.filter(box=>box.checked).length+' สิทธิ์';};
+          groups.addEventListener('change',updateCount);updateCount();
           const submit=document.createElement('button');submit.textContent='บันทึกแท็ก';submit.className='primary';form.append(submit);content.append(form);input.focus();
           form.onsubmit=async e=>{e.preventDefault();if(await send(submit,base+'/tags','POST',{name:input.value,actions:choices.filter(c=>c.checked).map(c=>c.value)})){await list();status.textContent='สร้างแท็กแล้ว';}};
         }));
         for(const tag of fresh.tags){
           const row=document.createElement('div'),name=document.createElement('strong'),actions=document.createElement('small');
           row.className='member-row';name.textContent=tagName(tag);actions.textContent=(fresh.tagActions[tag]??[]).map(a=>({view:'เปิดดูโครงเอกสาร',review:'ยืนยันตรวจร่าง',edit:'แก้ไขร่าง',publish:'เผยแพร่รุ่นเอกสาร'})[a]??a).join(' · ');
+          if(!actions.textContent)actions.textContent='ยังไม่มีสิทธิ์';
           row.append(name,actions);content.append(row);
         }
       }
@@ -650,8 +661,10 @@ function mountLibrarySidebar(logout,login,spaces){
     .capability-explorer{display:grid;grid-template-columns:minmax(220px,2fr) minmax(0,3fr);gap:20px}
     .company-panel form.tag-builder{max-width:none}
     .tag-builder>label{max-width:32rem}
-    .tag-builder fieldset{min-width:0;border:1px solid var(--line);border-radius:10px;margin:0 0 12px;padding:8px 12px 12px}
-    .tag-builder legend{color:var(--muted);font-size:.9rem;padding:0 4px}
+    .permission-tree{min-width:0}
+    .permission-tree summary{cursor:pointer;font-weight:650;padding:8px 0}
+    .permission-tree details>div{margin-inline-start:8px;padding-inline-start:13px;border-inline-start:1px solid var(--line)}
+    .permission-tree small{margin:4px 0 10px}.company-panel .permission-tree>[role=status]{border:0;padding:0}
     .tag-builder .tag-action-choice{padding:8px;border-radius:6px;cursor:pointer}.tag-builder .tag-action-choice:hover,.tag-builder .tag-action-choice:focus-within{background:var(--selection)}
     .tag-builder input[type=checkbox]{width:18px;height:18px;flex:none;accent-color:var(--action)}
     @media(max-width:650px){.tag-builder .capability-explorer figure{position:static;grid-row:auto}}

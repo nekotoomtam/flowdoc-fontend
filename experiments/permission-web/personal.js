@@ -239,6 +239,37 @@ async function mountInvitations(){
       }
       return latest;
     }
+    if(space.documentScopes&&space.canCreateTag){
+      async function documents(trash){
+        open(trash?'ถังขยะบริษัท '+company:'จัดการโครงเอกสาร');
+        content.append(button(trash?'กลับไปที่โครงเอกสาร':'ดูถังขยะ',()=>documents(!trash)));
+        const r=await fetch(base+'/document-trash').catch(()=>null);
+        if(!r?.ok){status.textContent='โหลดโครงเอกสารไม่ได้';return;}
+        const items=(await r.json()).items.filter(item=>Boolean(item.trashedAt)===trash);
+        if(!items.length)status.textContent=trash?'ถังขยะว่าง':'ยังไม่มีโครงเอกสาร';
+        for(const item of items){
+          const row=document.createElement('div'),info=document.createElement('div'),name=document.createElement('strong'),meta=document.createElement('small');
+          row.className='member-row';name.textContent=item.name;
+          meta.textContent='ร่างปัจจุบัน · '+item.versions+' เวอร์ชัน'+(trash?' · กู้ได้ถึง '+new Date(item.restoreUntil).toLocaleString('th-TH'):'');
+          info.append(name,meta);
+          const action=button(trash?'กู้คืน':'ย้ายไปถังขยะ',()=>{
+            open(trash?'กู้คืนทั้งโครง':'ย้ายทั้งโครงไปถังขยะ?');
+            const description=document.createElement('p');
+            description.textContent='“'+item.name+'” · บริษัท '+company+' · ร่างปัจจุบันและ '+item.versions+' เวอร์ชัน · '+(trash?'สิทธิ์รายใบต้องมอบใหม่ แท็กที่เลือกทุกโครงจะครอบคลุมอีกครั้ง':'ล้างสิทธิ์รายใบจากทุกแท็กทันที กู้คืนทั้งโครงได้ภายใน 30 วัน');
+            const cancel=button('ยกเลิก',()=>documents(trash));
+            const confirm=button(trash?'ยืนยันกู้คืน':'ยืนยันย้ายไปถังขยะ',async()=>{
+              confirm.disabled=true;cancel.disabled=true;
+              const res=await fetch(base+'/document-trash/'+encodeURIComponent(item.id)+'/'+(trash?'restore':'trash'),{method:'POST'}).catch(()=>null);
+              if(!res?.ok){status.textContent='ทำรายการไม่สำเร็จ กรุณากลับไปตรวจรายการล่าสุด';cancel.disabled=false;return;}
+              document.querySelector('#refresh')?.click();await documents(trash);
+            });
+            content.append(description,cancel,confirm);cancel.focus();
+          });
+          row.append(info,action);content.append(row);
+        }
+      }
+      navItem('จัดการโครงเอกสาร','folder',()=>documents(false));
+    }
     navItem('สมาชิกและคำเชิญ','user',()=>{open(label);void roster();});
     if(space.tags.length||space.canCreateTag)navItem('แท็กและสิทธิ์','list',async()=>{
       open('แท็กและสิทธิ์ · '+company);

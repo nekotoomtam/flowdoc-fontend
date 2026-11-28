@@ -147,7 +147,7 @@ async function mountInvitations(){
               const image=document.createElement('img'),caption=document.createElement('figcaption'),place=document.createElement('strong'),purpose=document.createElement('p');
               caption.append(place,purpose);preview.append(caption,image);preview.hidden=true;
               const examples={
-                view:['คลังบริษัท → เลือกโครงเอกสาร','เปิดรายการในกรอบเพื่ออ่านโครงที่บันทึกไว้'],
+                view:['Editor → อ่านอย่างเดียว','เมื่อมีเฉพาะสิทธิ์ดู ผู้รับแท็กเปิดอ่านโครงได้ ป้ายด้านบนระบุ “อ่านอย่างเดียว” และปุ่ม “บันทึกร่าง” จะกดไม่ได้'],
                 review:['Editor → ยืนยันตรวจร่าง','กดปุ่มในกรอบเพื่อบันทึกว่าตรวจร่างรุ่นที่กำลังเปิดอยู่แล้ว']
               };
               let selected;

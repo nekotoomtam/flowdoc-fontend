@@ -75,11 +75,22 @@ function mountLibrarySidebar(logout,login){
   document.addEventListener('click',e=>{if(!account.contains(e.target))account.open=false;});
   account.onkeydown=e=>{if(e.key==='Escape'){account.open=false;summary.focus();}};
   const toggle=document.createElement('button');
-  toggle.type='button';toggle.textContent='เมนู';toggle.className='library-menu-toggle';
+  toggle.type='button';toggle.textContent='☰';toggle.className='library-menu-toggle';
   toggle.setAttribute('aria-controls','library-sidebar');
   const brandRow=document.createElement('div');
   brandRow.className='library-brand-row';brandRow.append(brand,toggle);
-  header.replaceChildren(brandRow,workspace,account);
+  const settings=document.createElement('button'),dialog=document.createElement('dialog');
+  settings.type='button';settings.className='library-settings';settings.textContent='⚙';
+  settings.title='ตั้งค่าคลัง';settings.setAttribute('aria-label',settings.title);
+  settings.setAttribute('aria-haspopup','dialog');
+  dialog.className='library-preferences';dialog.setAttribute('aria-labelledby','preferences-title');
+  dialog.innerHTML='<h2 id="preferences-title">ตั้งค่าคลัง</h2><label>แถบซ้ายเมื่อเปิดคลัง<select><option value="auto">ตามขนาดหน้าจอ</option><option value="open">เปิดไว้</option><option value="closed">หุบไว้</option></select></label><form method="dialog"><button>เสร็จแล้ว</button></form>';
+  const preference=dialog.querySelector('select'),key='flowdoc.library.sidebar.'+login;
+  const saved=localStorage.getItem(key);
+  preference.value=['open','closed'].includes(saved)?saved:'auto';
+  settings.onclick=()=>dialog.showModal();
+  document.body.append(dialog);
+  header.replaceChildren(brandRow,workspace,settings,account);
 
   const sidebar=document.createElement('nav'),catalog=document.createElement('a');
   sidebar.id='library-sidebar';sidebar.setAttribute('aria-label','เมนูพื้นที่ทำงาน');
@@ -90,7 +101,12 @@ function mountLibrarySidebar(logout,login){
   const styles=document.createElement('style');
   styles.textContent=`
     .library-gallery{--rail:clamp(180px,16vw,240px)}
-    .library-gallery>.topbar{display:grid;grid-template-columns:var(--rail) 1fr auto;height:62px;padding:0;gap:0}
+    .library-gallery>.topbar{display:grid;grid-template-columns:var(--rail) 1fr auto auto;height:62px;padding:0;gap:0}
+    .topbar .library-menu-toggle,.topbar .library-settings{background:transparent;color:inherit;border:0;min-width:34px;padding:4px;font-size:20px;cursor:pointer}
+    .library-preferences{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:22px;width:min(320px,80vw)}
+    .library-preferences h2{margin:0 0 16px}.library-preferences select{display:block;width:100%;margin:6px 0 18px;padding:8px;font:inherit}.library-preferences form{text-align:right}
+    .library-preferences::backdrop{background:#102e2766}
+    .personal-library-layout.rail-closed{grid-template-columns:minmax(0,1fr)}
     .library-brand-row{padding:0 20px;display:flex;align-items:center;gap:8px}
     .topbar .badge{justify-self:start;margin-left:clamp(18px,3vw,42px);border:0;padding:0}
     .library-account{position:relative;margin-right:clamp(16px,3vw,42px);z-index:2}
@@ -106,9 +122,9 @@ function mountLibrarySidebar(logout,login){
     .personal-library-layout #refresh{margin-left:auto}
     .personal-library-layout .empty{display:grid;gap:6px;padding:clamp(32px,7vh,64px) 16px}
     .personal-library-layout .empty strong{color:var(--ink);font-size:20px}
-    .personal-library-layout [hidden],.library-menu-toggle{display:none}
+    .personal-library-layout [hidden]{display:none}
     @media(max-width:720px){
-      .library-gallery>.topbar{grid-template-columns:auto 1fr auto}
+      .library-gallery>.topbar{grid-template-columns:auto 1fr auto auto}
       .library-brand-row{padding:0 8px;gap:6px}.topbar .badge{margin-left:6px;font-size:12px}.library-account{margin-right:4px}
       .library-menu-toggle{display:block;font-size:12px;padding:4px}
       .personal-library-layout{display:block}
@@ -118,9 +134,15 @@ function mountLibrarySidebar(logout,login){
     }`;
   document.head.append(styles);
   const narrow=matchMedia('(max-width:720px)');
-  function setOpen(open){sidebar.hidden=!open;toggle.setAttribute('aria-expanded',String(open));}
+  function setOpen(open){
+    sidebar.hidden=!open;layout.classList.toggle('rail-closed',!open);
+    toggle.setAttribute('aria-expanded',String(open));
+    toggle.title=open?'หุบแถบซ้าย':'เปิดแถบซ้าย';toggle.setAttribute('aria-label',toggle.title);
+  }
+  function applyPreference(){setOpen(preference.value==='auto'?!narrow.matches:preference.value==='open');}
+  preference.onchange=()=>{localStorage.setItem(key,preference.value);applyPreference();};
   toggle.onclick=()=>setOpen(sidebar.hidden);
-  narrow.addEventListener('change',()=>setOpen(!narrow.matches));
+  narrow.addEventListener('change',applyPreference);
   sidebar.onkeydown=e=>{if(e.key==='Escape'&&narrow.matches){setOpen(false);toggle.focus();}};
-  setOpen(!narrow.matches);
+  applyPreference();
 }

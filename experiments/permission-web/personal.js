@@ -140,14 +140,15 @@ async function mountInvitations(){
       const image=document.createElement('img'),caption=document.createElement('figcaption'),place=document.createElement('strong'),purpose=document.createElement('p');
       caption.append(place,purpose);preview.append(caption,image);preview.hidden=true;
       const examples={
+        list:['คลังโครงเอกสาร → รายการ','โครงที่อนุญาตจะแสดงชื่อในคลังและผลค้นหา การเปิดเนื้อหาใช้สิทธิ์เปิดอ่านแยกต่างหาก'],
         view:['Editor → อ่านอย่างเดียว','เมื่อมีเฉพาะสิทธิ์ดู ผู้รับแท็กเปิดอ่านโครงได้ ป้ายด้านบนระบุ “อ่านอย่างเดียว” และปุ่ม “บันทึกร่าง” จะกดไม่ได้'],
         review:['Editor → ยืนยันตรวจร่าง','กดปุ่มในกรอบเพื่อบันทึกว่าตรวจร่างรุ่นที่กำลังเปิดอยู่แล้ว']
       };
       function show(action,label){
         preview.hidden=false;
         const example=action==='read'?examples.view:Object.hasOwn(examples,action)?examples[action]:null;
-        place.textContent=action==='list'?'คลังโครงเอกสาร':example?example[0]:label;
-        purpose.textContent=action==='list'?'กำหนดว่าโครงใดปรากฏในรายการและผลค้นหา':example?example[1]:'ยังไม่มีภาพตัวอย่างของความสามารถนี้';
+        place.textContent=example?example[0]:label;
+        purpose.textContent=example?example[1]:'ยังไม่มีภาพตัวอย่างของความสามารถนี้';
         image.hidden=!example;
         if(example){image.alt='ตัวอย่างในชุดทดลอง · '+example[0];image.src='/library-covers/permission-'+(action==='read'?'view':action)+'.png';}
       }
@@ -289,7 +290,7 @@ async function mountInvitations(){
           const explorer=document.createElement('div'),groups=document.createElement('div');
           const {preview,show}=capabilityPreview();
           explorer.className='capability-explorer';explorer.append(groups,preview);form.append(explorer);
-          show('view','เปิดดูโครงเอกสาร');
+          show(scoped?'list':'view',scoped?'ดูรายการในคลัง':'เปิดดูโครงเอกสาร');
           const choices=[];
           function branch(parent,name){
             const section=document.createElement('details'),title=document.createElement('summary'),children=document.createElement('div');
@@ -308,6 +309,8 @@ async function mountInvitations(){
           const selectors=[],applyRules=[];
           function scopedAction(parent,key,name){
             const items=branch(parent,name),saved=scoped.rules.find(r=>r.action===key);
+            const summary=items.previousElementSibling;
+            summary.onfocus=summary.onpointerenter=summary.onclick=()=>show(key,name);
             const checkbox=(text,checked)=>{
               const label=document.createElement('label'),box=document.createElement('input');
               label.className='tag-action-choice';box.type='checkbox';box.checked=checked;label.append(box,text);items.append(label);

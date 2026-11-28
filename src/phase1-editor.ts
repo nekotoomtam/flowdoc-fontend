@@ -2165,6 +2165,11 @@ q('save-structure').addEventListener('click',async()=>{
       body:JSON.stringify({definition:draft.definition,expectedRevision:draft.revision,idempotencyKey:creating?(createKey??=crypto.randomUUID()):crypto.randomUUID()}),
       signal:AbortSignal.timeout(20000)});
     const result=await response.json() as ServiceReply;
+    if(company&&(response.status===403||response.status===404)){
+      hasConflict=true;
+      status.textContent='บันทึกไม่ได้แล้ว สิทธิ์แก้ไขหรือสถานะของโครงเปลี่ยนไป การแก้บนหน้านี้ยังไม่ได้บันทึก';
+      return;
+    }
     if(response.status===409&&result.issues?.[0]?.code==='STALE_CURRENT'){
       hasConflict=true;conflict.hidden=false;q<HTMLDetailsElement>('advanced-details').open=true;status.textContent='มีฉบับใหม่กว่า · การแก้โครงในหน้านี้ยังอยู่';return;
     }

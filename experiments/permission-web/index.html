@@ -1,0 +1,7 @@
+<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>จัดการสิทธิ · FlowDoc</title><link rel="stylesheet" href="/app.css">
+<header><strong>FlowDoc</strong><span>จัดการสิทธิ</span><button hidden id="logout">ออกจากระบบ</button></header>
+<main><section id="loginPanel" hidden><h1>เข้าสู่ระบบ</h1><form id="loginForm"><label>ชื่อผู้ใช้<input name="login" autocomplete="username" required></label><label>รหัสผ่าน<input name="password" type="password" autocomplete="current-password" required></label><button>เข้าสู่ระบบ</button></form></section>
+<section hidden id="team"><p id="context"></p><h1 id="title"></h1><div id="list"></div>
+<form id="grant" hidden><h2>มอบแท็ก</h2><label>สมาชิก<select id="member"></select></label><label>แท็ก<select id="tags"></select></label><button id="give">มอบแท็ก</button></form></section>
+<p id="message" role="status"></p></main><script type="module" src="/app.js"></script></html>

@@ -62,7 +62,7 @@ async function mountInvitations(){
       if(!r.ok)throw Error(String(r.status));
       return r.status;
     }catch(error){
-      status.textContent=error.message==='404'?'ไม่พบบัญชีหรือยังไม่ได้รับคำเชิญเข้าบริษัท':error.message==='403'?'คุณไม่มีสิทธิ์ทำรายการนี้':'ติดต่อ Service ไม่สำเร็จ';
+      status.textContent=error.message==='404'?'ไม่พบบัญชีหรือยังไม่ได้รับคำเชิญเข้าบริษัท':error.message==='403'?'คุณไม่มีสิทธิ์ทำรายการนี้':error.message==='409'?'ชื่อนี้ถูกใช้แล้ว กรุณาเลือกชื่อใหม่':error.message==='400'?'ตรวจชื่ออีกครั้ง ใช้ตัวอักษรหรือตัวเลข ความยาวไม่เกิน 80 ตัว':'ติดต่อ Service ไม่สำเร็จ';
       return false;
     }finally{b.disabled=false;}
   }
@@ -100,7 +100,37 @@ async function mountInvitations(){
   window.addEventListener('focus',updateCount);void updateCount();
   const response=await fetch('/api/company-management').catch(()=>null);
   if(!response?.ok)return;
-  for(const space of (await response.json()).items){
+  const management=(await response.json()).items;
+  const nav=document.createElement('div');nav.className='company-navigation';
+  document.querySelector('#library-sidebar .library-settings').before(nav);
+  function navItem(label,symbol,fn){
+    const b=button(label,fn),text=document.createElement('span');text.textContent=label;b.replaceChildren(icon(symbol),text);
+    b.title=label;b.setAttribute('aria-label',label);nav.append(b);
+  }
+  function companies(){
+    open('บริษัทของฉัน');
+    const links=[...picker.querySelectorAll('a')].filter(a=>new URL(a.href).searchParams.has('company'));
+    const create=button('สร้างบริษัท',()=>{
+      title.textContent='สร้างบริษัท';content.replaceChildren();status.textContent='';
+      const form=document.createElement('form'),label=document.createElement('label'),input=document.createElement('input');
+      label.textContent='ชื่อบริษัท';input.required=true;input.maxLength=80;label.append(input);
+      const submit=document.createElement('button');submit.className='primary';submit.textContent='สร้างและเข้าพื้นที่';
+      form.append(label,submit);content.append(form);input.focus({preventScroll:true});
+      form.onsubmit=async e=>{e.preventDefault();const name=input.value.trim().normalize('NFC');
+        if(await send(submit,'/api/companies','POST',{name}))location.assign(library+'&company='+encodeURIComponent(name));
+      };
+    });
+    create.className='primary';content.append(create);
+    if(!links.length)status.textContent='ยังไม่มีบริษัท';
+    for(const link of links){const row=document.createElement('div');row.className='member-row';row.append(link.cloneNode(true));content.append(row);}
+  }
+  function showNavigation(){
+    nav.replaceChildren();
+    const company=new URLSearchParams(location.search).get('company');
+    if(!company){navItem('บริษัทของฉัน','folder',companies);return;}
+    const space=management.find(item=>item.company===company);
+    if(!space)return;
+    const sectionLabel=document.createElement('small');sectionLabel.textContent='จัดการบริษัท';nav.append(sectionLabel);
     const label='สมาชิกบริษัท '+space.company,base='/api/companies/'+encodeURIComponent(space.company);
         const tagName=tag=>({reviewer:'ผู้ตรวจ',viewer:'ดูอย่างเดียว'})[tag]??tag;
     const heading=(text)=>{const el=document.createElement('h3');el.textContent=text;return el;};
@@ -196,13 +226,36 @@ async function mountInvitations(){
       }
       return latest;
     }
-    const link=Array.from(picker.querySelectorAll('a')).find(a=>new URL(a.href).searchParams.get('company')===space.company);
-    if(link){
-      const group=document.createElement('div');group.className='space-option';link.replaceWith(group);
-      const manage=button('สมาชิก',()=>{open(label);void roster();});manage.setAttribute('aria-label',label);
-      group.append(link,manage);
-    }
+    navItem('สมาชิกและคำเชิญ','user',()=>{open(label);void roster();});
+    if(space.tags.length||space.canCreateTag)navItem('แท็กและสิทธิ์','list',async()=>{
+      open('แท็กและสิทธิ์ · '+company);
+      async function list(){
+        const r=await fetch('/api/company-management').catch(()=>null);
+        const fresh=r?.ok?(await r.json()).items.find(x=>x.company===company):null;
+        content.replaceChildren();
+        if(!fresh){status.textContent='โหลดแท็กไม่ได้';return;}
+        if(fresh.canCreateTag)content.append(button('สร้างแท็ก',()=>{
+          content.replaceChildren();status.textContent='';
+          const form=document.createElement('form'),label=document.createElement('label'),input=document.createElement('input');
+          label.textContent='ชื่อแท็ก';input.required=true;input.maxLength=80;label.append(input);form.append(label);
+          const choices=[];
+          for(const [key,name] of [['view','เปิดดูโครงเอกสาร'],['review','ยืนยันตรวจร่าง']]){
+            const l=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.value=key;
+            box.checked=box.disabled=key==='view';l.className='tag-action-choice';l.append(box,name);form.append(l);choices.push(box);
+          }
+          const submit=document.createElement('button');submit.textContent='บันทึกแท็ก';submit.className='primary';form.append(submit);content.append(form);input.focus();
+          form.onsubmit=async e=>{e.preventDefault();if(await send(submit,base+'/tags','POST',{name:input.value,actions:choices.filter(c=>c.checked).map(c=>c.value)})){await list();status.textContent='สร้างแท็กแล้ว';}};
+        }));
+        for(const tag of fresh.tags){
+          const row=document.createElement('div'),name=document.createElement('strong'),actions=document.createElement('small');
+          row.className='member-row';name.textContent=tagName(tag);actions.textContent=(fresh.tagActions[tag]??[]).map(a=>({view:'เปิดดูโครงเอกสาร',review:'ยืนยันตรวจร่าง',edit:'แก้ไขร่าง',publish:'เผยแพร่รุ่นเอกสาร'})[a]??a).join(' · ');
+          row.append(name,actions);content.append(row);
+        }
+      }
+      await list();
+    });
   }
+  window.addEventListener('flowdoc:workspace-change',showNavigation);showNavigation();
 }
 
 
@@ -559,6 +612,10 @@ function mountLibrarySidebar(logout,login,spaces){
     dialog.company-panel[open]{display:flex;flex-direction:column;height:min(440px,82dvh);overflow:hidden}
     .company-panel>div{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
     .company-panel>h2,.company-panel>button{flex:none}
+    #library-sidebar .company-navigation button{display:flex;gap:10px;align-items:center;width:100%;border:0;background:transparent;text-align:left;color:var(--ink);padding:9px 12px;white-space:nowrap}
+    #library-sidebar .company-navigation button:hover{background:var(--selection)}
+    .company-navigation small{margin-top:14px}.rail-closed .company-navigation span,.rail-closed .company-navigation small{display:none}
+    .company-panel .tag-action-choice{display:flex;align-items:center;gap:8px}.company-panel .tag-action-choice input{width:auto}
     dialog.company-panel:has(.capability-explorer){width:min(940px,calc(100vw - 32px));height:min(540px,88dvh)}
     .capability-explorer{display:grid;grid-template-columns:minmax(220px,2fr) minmax(0,3fr);gap:20px}
     .capability-tags .member-row{align-items:flex-start}.capability-tags .member-row>div{min-width:0}

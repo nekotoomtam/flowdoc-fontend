@@ -77,8 +77,13 @@ function mountLibrarySidebar(logout,login){
   brand.classList.add('library-wordmark');
   const account=document.createElement('details'),summary=document.createElement('summary');
   account.className='library-account';
-  summary.textContent='บัญชี '+login;
-  account.append(summary,logout);
+  summary.setAttribute('aria-label','บัญชี '+login);
+  summary.title='บัญชี '+login;
+  summary.textContent=Array.from(login)[0];
+  const accountPanel=document.createElement('div'),identity=document.createElement('strong');
+  identity.textContent='บัญชี '+login;
+  accountPanel.append(identity,logout);
+  account.append(summary,accountPanel);
   document.addEventListener('click',e=>{if(!account.contains(e.target))account.open=false;});
   account.onkeydown=e=>{if(e.key==='Escape'){account.open=false;summary.focus();}};
   const toggle=document.createElement('button');
@@ -88,10 +93,11 @@ function mountLibrarySidebar(logout,login){
   brandRow.className='library-brand-row';brandRow.append(brand,toggle);
   const settings=document.createElement('button'),dialog=document.createElement('dialog');
   settings.type='button';settings.className='library-settings';settings.textContent='⚙';
-  settings.title='ตั้งค่าคลัง';settings.setAttribute('aria-label',settings.title);
+  settings.title='ตั้งค่าการใช้งาน';settings.setAttribute('aria-label',settings.title);
   settings.setAttribute('aria-haspopup','dialog');
   dialog.className='library-preferences';dialog.setAttribute('aria-labelledby','preferences-title');
-  dialog.innerHTML='<h2 id="preferences-title">ตั้งค่าคลัง</h2><label>แถบซ้ายเมื่อเปิดคลัง<select><option value="auto">ตามขนาดหน้าจอ</option><option value="open">เปิดไว้</option><option value="closed">หุบไว้</option></select></label><form method="dialog"><button>เสร็จแล้ว</button></form>';
+  dialog.innerHTML='<h2 id="preferences-title">ตั้งค่าการใช้งาน</h2><p class="preference-scope"></p><label>แถบซ้ายเมื่อเข้าพื้นที่ทำงาน<select><option value="auto">ตามขนาดหน้าจอ</option><option value="open">เปิดไว้</option><option value="closed">หุบไว้</option></select></label><form method="dialog"><button>เสร็จแล้ว</button></form>';
+  dialog.querySelector('.preference-scope').textContent='การแสดงผลของบัญชี '+login+' ในเบราว์เซอร์นี้';
   const preference=dialog.querySelector('select'),key='flowdoc.library.sidebar.'+login;
   const saved=localStorage.getItem(key);
   preference.value=['open','closed'].includes(saved)?saved:'auto';
@@ -118,8 +124,12 @@ function mountLibrarySidebar(logout,login){
     .library-brand-row{padding:0 20px;display:flex;align-items:center;gap:8px}
     .topbar .badge{justify-self:start;margin-left:clamp(18px,3vw,42px);border:0;padding:0}
     .library-account{position:relative;margin-right:clamp(16px,3vw,42px);z-index:2}
-    .library-account summary{cursor:pointer;padding:8px}
-    .library-account button{position:absolute;right:0;top:100%;white-space:nowrap;box-shadow:0 4px 14px #102e2720}
+    .library-account summary{cursor:pointer;display:grid;place-items:center;box-sizing:border-box;width:40px;height:40px;font:600 16px system-ui;background:#ffffff16;border:1px solid #ffffff55}
+    .library-account summary::-webkit-details-marker{display:none}
+    .library-account>div{position:absolute;right:0;top:calc(100% + 8px);min-width:165px;padding:12px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 24px #102e2720}
+    .library-account strong{display:block;padding:0 4px 9px}
+    .library-account button{width:100%;white-space:nowrap;text-align:left}
+    .library-preferences .preference-scope{color:var(--muted);margin:-8px 0 20px}
     .personal-library-layout{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-height:calc(100dvh - 62px)}
     #library-sidebar{background:var(--surface);padding:20px 14px;border-right:1px solid var(--line)}
     #library-sidebar a{display:block;padding:10px 14px;border-radius:8px;background:var(--selection);color:var(--action);text-decoration:none;font-weight:bold}
@@ -148,7 +158,9 @@ function mountLibrarySidebar(logout,login){
     .library-brand-row{justify-content:space-between}
     .library-gallery .topbar button:is(.library-settings,.library-menu-toggle){border-radius:8px;min-height:40px;min-width:40px}
     .topbar button:is(.library-settings,.library-menu-toggle):hover,.library-account summary:hover{background:#ffffff20}
-    .library-account summary{border-radius:8px}
+    .library-account summary{border-radius:50%}
+    .library-brand-row{box-sizing:border-box;border-right:1px solid #ffffff28}
+    .topbar .badge{font-size:14px;font-weight:550}
     #library-sidebar{padding-top:30px}
     #library-sidebar small{display:block;padding:0 12px 12px;color:var(--muted);font-weight:600}
     #library-sidebar a{display:flex;align-items:center;gap:10px;box-shadow:inset 3px 0 var(--action)}

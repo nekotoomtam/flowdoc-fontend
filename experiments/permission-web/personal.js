@@ -13,7 +13,7 @@ if(location.pathname==='/'){
   if(!me.ok)location.replace('/');
   else{
     const user=await me.json();
-    prepareCatalog();
+    prepareCatalog(user.login);
     const logout=document.createElement('button');logout.textContent='ออกจากระบบ';
     logout.onclick=async()=>{const r=await fetch('/logout',{method:'POST'});if(r.ok||r.status===401)location.replace('/');};
     mountLibrarySidebar(logout,user.login);
@@ -27,7 +27,7 @@ if(location.pathname==='/'){
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 
 
-function prepareCatalog(){
+function prepareCatalog(login){
   const hero=document.querySelector('.hero');
   const heading=hero.querySelector('h1');
   heading.textContent='คลังโครงเอกสาร';
@@ -42,8 +42,24 @@ function prepareCatalog(){
   const search=document.querySelector('#search');
   search.placeholder='ค้นหาโครงเอกสาร';
   search.setAttribute('aria-label',search.placeholder);
-  toolbar.replaceChildren(search,document.querySelector('#count'),document.querySelector('#refresh'));
   const cards=document.querySelector('#cards');
+  const views=document.createElement('div');
+  views.className='catalog-views';
+  views.setAttribute('role','group');
+  views.setAttribute('aria-label','มุมมองคลัง');
+  const viewKey='flowdoc.library.view.'+login;
+  function setView(value){
+    cards.dataset.view=value;
+    for(const button of views.children)button.setAttribute('aria-pressed',String(button.value===value));
+  }
+  for(const [value,label] of [['list','รายการ'],['grid','การ์ด']]){
+    const button=document.createElement('button');
+    button.type='button';button.value=value;button.textContent=label;
+    button.onclick=()=>{setView(value);localStorage.setItem(viewKey,value);};
+    views.append(button);
+  }
+  setView(localStorage.getItem(viewKey)==='grid'?'grid':'list');
+  toolbar.replaceChildren(search,document.querySelector('#count'),views,document.querySelector('#refresh'));
   const status=document.querySelector('#status');
   function sync(){
     const empty=cards.querySelector('.empty');
@@ -114,7 +130,7 @@ function mountLibrarySidebar(logout,login){
   layout.className='personal-library-layout';main.before(layout);layout.append(sidebar,main);
   const styles=document.createElement('style');
   styles.textContent=`
-    .library-gallery{--rail:clamp(180px,16vw,240px)}
+    .library-gallery{--rail:clamp(180px,15vw,208px)}
     .library-gallery>.topbar{display:grid;grid-template-columns:var(--rail) 1fr auto auto;height:62px;padding:0;gap:0}
     .topbar .library-menu-toggle,.topbar .library-settings{background:transparent;color:inherit;border:0;min-width:34px;padding:4px;font-size:20px;cursor:pointer}
     .library-preferences{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:22px;width:min(320px,80vw)}
@@ -137,7 +153,9 @@ function mountLibrarySidebar(logout,login){
     .personal-library-layout .hero{display:flex;align-items:center;justify-content:space-between;flex-direction:row;gap:12px;margin:0 0 18px}
     .personal-library-layout h1{font-size:clamp(24px,2.5vw,38px);margin:0}
     .personal-library-layout .toolbar{display:flex;align-items:center;flex-direction:row;gap:8px;justify-content:flex-start}
-    .personal-library-layout #refresh{margin-left:auto}
+    .catalog-views{display:inline-flex;margin-left:auto;gap:2px;padding:3px;background:var(--workspace);border-radius:9px}
+    .catalog-views button{padding:5px 11px;background:transparent;border:1px solid transparent;border-radius:7px}
+    .catalog-views button[aria-pressed=true]{color:var(--action);border-color:var(--line);background:var(--surface);font-weight:bold}
     .personal-library-layout .empty{display:grid;gap:6px;padding:clamp(32px,7vh,64px) 16px}
     .personal-library-layout .empty strong{color:var(--ink);font-size:20px}
     .personal-library-layout [hidden]{display:none}
@@ -187,6 +205,17 @@ function mountLibrarySidebar(logout,login){
     .catalog-panel .card-link{grid-column:2;grid-row:1 / span 2;border:0;padding:0;margin:0;white-space:nowrap}
     .catalog-panel .menu{top:50%;right:16px;transform:translateY(-50%);z-index:1}
     .catalog-panel .card:has(.menu[open]){z-index:2}
+    .catalog-panel #cards[data-view=grid]{display:grid;padding:16px;gap:14px;grid-template-columns:repeat(auto-fill,minmax(min(215px,100%),1fr))}
+    #cards[data-view=grid] .card{border:1px solid var(--line);border-radius:10px}
+    #cards[data-view=grid] .card-open{display:block;height:100%;padding:0;border-radius:10px}
+    #cards[data-view=grid] .thumbnail{width:100%;height:158px;border-radius:9px 9px 0 0;padding:14px 0 0;align-items:start}
+    #cards[data-view=grid] .paper{width:90px;height:126px}
+    #cards[data-view=grid] .paper span{display:block;text-align:center;font-size:10px}
+    #cards[data-view=grid] .caption{display:flex;flex-direction:column;align-items:start;gap:3px;padding:12px 15px}
+    #cards[data-view=grid] .card-title{order:-1}
+    #cards[data-view=grid] .menu{top:8px;right:8px;transform:none}
+    #cards[data-view=grid] .empty{grid-column:1/-1}
+    @media(max-width:560px){.catalog-panel .toolbar{flex-wrap:wrap}.catalog-panel #search{flex:1;max-width:none;min-width:62%}.catalog-views{margin-left:0}.catalog-panel #refresh{margin-left:auto}}
     .catalog-panel .empty{border:0;background:none;text-align:center;justify-items:center}
     .catalog-panel .empty:before{content:'▤';display:grid;place-items:center;font-size:28px;width:56px;height:56px;background:var(--selection);color:var(--action);border-radius:14px;margin-bottom:8px}
     @media(max-width:720px){.personal-library-layout main{padding:24px 12px}.catalog-panel .toolbar{padding:12px;gap:6px}.catalog-panel .card-open{padding:14px 50px 14px 12px;gap:10px}.catalog-panel .card-link{display:none}.catalog-panel .caption{display:block}.catalog-panel .card-title{font-size:16px}.personal-library-layout .hero{flex-wrap:wrap}.library-brand-row{padding-right:0}}

@@ -14,6 +14,7 @@ type TemplateSummary = {
   revision: number | null;
   updatedAt: string;
   readOnly?: boolean;
+  canRead?: boolean;
   libraryVersions?:{versions:number[];pinned:number|null;canCompare:boolean};
   publishedVersions?:number[];
   issuerVersion?:number|null;
@@ -466,6 +467,7 @@ function card(item: TemplateSummary) {
   open.type = 'button';
   open.className = 'card-open';
   open.setAttribute('aria-label','เปิดรายละเอียด '+item.name);
+  open.disabled=Boolean(company)&&item.canRead===false;
   open.onclick=()=>company?openEditor(item):openDetails(item);
 
   const thumbnail = document.createElement('span');
@@ -514,7 +516,9 @@ function card(item: TemplateSummary) {
   actions.className = 'menu-actions';
   const view = text('button', phase1&&!item.readOnly?'รายละเอียดและรุ่นที่ใช้งาน':'เปิดดู');
   view.type = 'button';
-  view.onclick = () => { openDetails(item); menu.open = false; };
+  view.disabled=open.disabled;
+  if(view.disabled)view.title='ไม่มีสิทธิ์เปิดอ่านโครงนี้';
+  view.onclick = () => { if(company)openEditor(item);else openDetails(item); menu.open = false; };
   actions.append(view);
   for (const label of (phase1&&!item.readOnly?['แก้ไข']:[])) {
     const action = text('button', label);
@@ -530,8 +534,7 @@ function card(item: TemplateSummary) {
       toggle.focus();
     }
   };
-  element.append(open);
-  if(!company)element.append(menu);
+  element.append(open, menu);
   return element;
 }
 

@@ -1,7 +1,15 @@
 <!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>แก้แท็กผู้ตรวจ · FlowDoc</title><link rel="stylesheet" href="/app.css">
 <header><strong>FlowDoc</strong><nav><a href="/#home">หน้าหลัก</a></nav></header>
-<main><p>บริษัท P / แท็กสิทธิ</p><h1>แก้แท็กผู้ตรวจ</h1>
+<main class="permission-studio"><p>บริษัท P / แท็กสิทธิ</p><h1>แก้แท็กผู้ตรวจ</h1>
 <div class="tag-layout"><section><h2>ความสามารถของแท็ก</h2><p>แท็กกลางของบริษัท P</p><label class="check"><input type="checkbox" checked disabled> ดูโครง</label><label class="check"><input id="review" type="checkbox" disabled> ตรวจร่าง</label></section>
-<section aria-live="polite"><h2 id="heading">สิทธิปัจจุบัน</h2><div id="rows"></div></section></div>
+<section class="sim">
+<div class="sim-head"><h2>ตัวอย่างหน้าจอ</h2><label>ดูในมุมของ<select id="person"></select></label></div>
+<div id="screen" hidden>
+<div class="sim-bar"><strong>FlowDoc</strong><span id="scope"></span></div>
+<div class="sim-desk"><div class="sim-tools"><div><small>โครงเอกสาร / ร่างตัวอย่าง</small><h3>ใบส่งของ</h3></div><button type="button" id="openReview">ตรวจร่าง</button></div>
+<div class="paper"><div class="paper-head"><strong>ใบส่งของ</strong><span>DO–001</span></div><p>ผู้รับสินค้า　บริษัทตัวอย่าง</p><table><thead><tr><th>รายการ</th><th>จำนวน</th></tr></thead><tbody><tr><td>กล่องบรรจุสินค้า</td><td>12 กล่อง</td></tr></tbody></table></div>
+<div id="reviewPane" hidden><strong>ผลการตรวจร่าง</strong><div><button type="button" id="pass">ผ่าน</button> <button type="button" id="revise">ขอแก้ไข</button></div></div>
+<p id="trialResult" role="status"></p></div></div>
+<small id="source"></small></section></div>
 <p id="status" role="status"></p><button id="save" disabled>บันทึกการเปลี่ยนแปลง</button></main><script type="module" src="/tag-editor.js"></script></html>

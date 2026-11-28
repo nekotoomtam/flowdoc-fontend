@@ -185,12 +185,13 @@ async function mountInvitations(){
         content.append(heading((accepted?'สมาชิก':'รอตอบรับ')+' · '+members.length));
         for(const m of members){
           const row=document.createElement('div'),person=document.createElement('div'),name=document.createElement('strong'),sub=document.createElement('small');
-          row.className='member-row';name.textContent=m.login;sub.textContent=accepted?(m.tags.map(tagName).join(' · ')||'ยังไม่มีแท็กจากบริษัท'):'ส่งคำเชิญแล้ว';
+          row.className='member-row';name.textContent=m.login;sub.textContent=accepted?[...(m.isOwner?['เจ้าของบริษัท']:[]),...m.tags.map(tagName)].join(' · ')||'ยังไม่มีแท็กจากบริษัท':'ส่งคำเชิญแล้ว';
           person.append(name,sub);row.append(person);content.append(row);
           if(accepted&&latest.tags.length){
             const edit=button('จัดการแท็ก',()=>{
               title.textContent='แท็กของ '+m.login;status.textContent='';
               content.replaceChildren(button('‹ กลับไปที่รายชื่อ',roster),heading('แท็กที่บริษัท '+space.company+' มอบให้'));
+              if(m.isOwner){const note=document.createElement('p');note.textContent='สิทธิ์เจ้าของบริษัทคงอยู่แม้ถอนแท็กทั้งหมด';content.append(note);}
               const explorer=document.createElement('div'),tags=document.createElement('div');
               const {preview,show}=capabilityPreview();
               explorer.className='capability-explorer';tags.className='capability-tags';
@@ -206,7 +207,7 @@ async function mountInvitations(){
                 line.className='member-row';name.textContent=tagName(tag);
                 const info=document.createElement('div'),abilities=document.createElement('small');
                 const actions=latest.tagActions?.[tag];
-                const labels=new Map([['list','ดูรายการในคลัง'],['read','เปิดอ่านโครง'],['view','เปิดดูโครงเอกสาร'],['edit','แก้ไขร่าง'],['review','ยืนยันตรวจร่าง'],['publish','เผยแพร่รุ่นเอกสาร']]);
+                const labels=new Map([['list','ดูรายการในคลัง'],['read','เปิดอ่านโครง'],['view','เปิดดูโครงเอกสาร'],['edit','แก้และบันทึกร่าง'],['versions','ดูรุ่นที่เผยแพร่'],['review','ยืนยันตรวจร่าง'],['publish','เผยแพร่รุ่นเอกสาร']]);
                 const ordered=Array.isArray(actions)?[...labels.keys()].filter(a=>actions.includes(a)).concat(actions.filter(a=>!labels.has(a))):[];
                 abilities.className='capability-list';
                 if(!ordered.length)abilities.textContent=Array.isArray(actions)?'ยังไม่ได้กำหนดความสามารถ':'โหลดความสามารถของแท็กไม่ได้';
@@ -367,7 +368,7 @@ async function mountInvitations(){
         if(fresh.canCreateTag)content.append(button('สร้างแท็ก',()=>editTag(null)));
         for(const tag of fresh.tags){
           const row=document.createElement('div'),name=document.createElement('strong'),actions=document.createElement('small');
-          row.className='member-row';name.textContent=tagName(tag);actions.textContent=(fresh.tagActions[tag]??[]).map(a=>({list:'ดูรายการในคลัง',read:'เปิดอ่านโครง',view:'เปิดดูโครงเอกสาร',review:'ยืนยันตรวจร่าง',edit:'แก้ไขร่าง',publish:'เผยแพร่รุ่นเอกสาร'})[a]??a).join(' · ');
+          row.className='member-row';name.textContent=tagName(tag);actions.textContent=(fresh.tagActions[tag]??[]).map(a=>({list:'ดูรายการในคลัง',read:'เปิดอ่านโครง',view:'เปิดดูโครงเอกสาร',review:'ยืนยันตรวจร่าง',edit:'แก้และบันทึกร่าง',versions:'ดูรุ่นที่เผยแพร่',publish:'เผยแพร่รุ่นเอกสาร'})[a]??a).join(' · ');
           if(!actions.textContent)actions.textContent='ยังไม่มีสิทธิ์';
           row.append(name,actions);if(fresh.documentScopes&&fresh.canCreateTag){
             const controls=document.createElement('div');controls.className='tag-row-controls';
@@ -697,6 +698,7 @@ function mountLibrarySidebar(logout,login,spaces){
       .topbar:not(.rail-closed) .library-brand-row{padding-left:8px}
       .topbar:not(.rail-closed) .library-wordmark{font-size:20px;gap:6px}
     }
+    #create-draft[hidden]{display:none}
     .topbar .library-wordmark span{transition:opacity 140ms}
     .topbar.rail-closed .library-wordmark span{visibility:hidden;opacity:0}
     .workspace-row{display:flex;align-items:center;padding-left:4px;min-width:0}

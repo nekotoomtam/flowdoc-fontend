@@ -779,7 +779,7 @@ compareSaved.onclick=()=>{
   location.assign('/library.html?'+query+'#'+draftContext.parent);
 };
 async function readDraftContext(){
-  if(!templateId||paperOnly||sharedPreview)return;
+  if(!templateId||paperOnly||sharedPreview||company)return;
   try{
     const response=await fetch('/api/editor-phase1/catalog');
     if(!response.ok)return;
@@ -3013,8 +3013,15 @@ form.addEventListener('submit',async event=>{
   isSaving=true;refreshButtons();
   status.textContent='กำลังบันทึก…';
   try{
-    const response=await fetch(endpoint,{method:'PUT',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),
-      body:JSON.stringify({sectionId:item.id,label,expectedRevision:draft.revision,idempotencyKey:crypto.randomUUID()})});
+    const change=company?{definition:{...draft.definition,sections:draft.definition.sections.map(section=>
+      section.id===item.id?{...section,label}:section)}}:{sectionId:item.id,label};
+    const response=await fetch(company?endpoint+'/structure':endpoint,{method:'PUT',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),
+      body:JSON.stringify({...change,expectedRevision:draft.revision,idempotencyKey:crypto.randomUUID()})});
+    if(company&&(response.status===404||response.status===403)){
+      hasConflict=true;
+      status.textContent='ชื่อส่วนยังไม่ได้บันทึก สิทธิ์แก้ไขหรือสถานะของโครงเปลี่ยนไป';
+      return;
+    }
     const reply=await response.json() as ServiceReply;
     if(response.status===409&&reply.issues?.[0]?.code==='STALE_CURRENT'){
       hasConflict=true;conflict.hidden=false;q<HTMLDetailsElement>('advanced-details').open=true;
@@ -3034,6 +3041,30 @@ form.addEventListener('submit',async event=>{
     isSaving=false;refreshButtons();
   }
 });
+// The library revalidates embedded papers. A paper opened directly has no parent to do it.
+if(paperOnly&&company&&templateId&&window.top===window&&document.querySelector('meta[name="flowdoc-company-paper-access"]')){
+  const libraryUrl=new URL('/library.html',location.origin);
+  libraryUrl.search=new URLSearchParams({phase1:'1',company}).toString();
+  libraryUrl.hash=templateId;
+  let checking=false;
+  async function recheckPaper(){
+    if(checking||document.visibilityState!=='visible')return;
+    checking=true;
+    try{
+      const response=await fetch(endpoint+'/access',{signal:AbortSignal.timeout(8000)});
+      if(response.status===401){location.replace('/');return;}
+      if(response.ok){
+        const rights=await response.json();
+        if(paperVersion?rights.canViewVersions:rights.canRead)return;
+      }else if(response.status!==403&&response.status!==404)return;
+      location.replace(libraryUrl.href);
+    }catch{/* Retry on the next check if the lab is offline. */}
+    finally{checking=false;}
+  }
+  window.addEventListener('focus',recheckPaper);
+  document.addEventListener('visibilitychange',recheckPaper);
+  window.setInterval(recheckPaper,5000);
+}
 q('reload').addEventListener('click',()=>void load());
 previewTab.addEventListener('click',()=>changeMode('preview'));
 defineTab.addEventListener('click',()=>changeMode('define'));

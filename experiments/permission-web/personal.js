@@ -141,6 +141,26 @@ async function mountInvitations(){
             const edit=button('จัดการแท็ก',()=>{
               title.textContent='แท็กของ '+m.login;status.textContent='';
               content.replaceChildren(button('‹ กลับไปที่รายชื่อ',roster),heading('แท็กที่บริษัท '+space.company+' มอบให้'));
+              const explorer=document.createElement('div'),tags=document.createElement('div'),preview=document.createElement('figure');
+              explorer.className='capability-explorer';tags.className='capability-tags';
+              explorer.append(tags,preview);content.append(explorer);
+              const image=document.createElement('img'),caption=document.createElement('figcaption'),place=document.createElement('strong'),purpose=document.createElement('p');
+              caption.append(place,purpose);preview.append(caption,image);preview.hidden=true;
+              const examples={
+                view:['คลังบริษัท → เลือกโครงเอกสาร','เปิดรายการในกรอบเพื่ออ่านโครงที่บันทึกไว้'],
+                review:['Editor → ยืนยันตรวจร่าง','กดปุ่มในกรอบเพื่อบันทึกว่าตรวจร่างรุ่นที่กำลังเปิดอยู่แล้ว']
+              };
+              let selected;
+              function explain(control,action,label){
+                if(control===selected)return;
+                selected?.setAttribute('aria-pressed','false');selected=control;control.setAttribute('aria-pressed','true');
+                preview.hidden=false;
+                const example=Object.hasOwn(examples,action)?examples[action]:null;
+                place.textContent=example?example[0]:label;
+                purpose.textContent=example?example[1]:'ยังไม่มีภาพตัวอย่างของความสามารถนี้';
+                image.hidden=!example;
+                if(example){image.alt='ตัวอย่างในชุดทดลอง · '+example[0];image.src='/library-covers/permission-'+action+'.png';}
+              }
               for(const tag of latest.tags){
                 const active=m.tags.includes(tag),line=document.createElement('div'),name=document.createElement('strong');
                 line.className='member-row';name.textContent=tagName(tag);
@@ -148,8 +168,18 @@ async function mountInvitations(){
                 const actions=latest.tagActions?.[tag];
                 const labels=new Map([['view','เปิดดูโครงเอกสาร'],['edit','แก้ไขร่าง'],['review','ยืนยันตรวจร่าง'],['publish','เผยแพร่รุ่นเอกสาร']]);
                 const ordered=Array.isArray(actions)?[...labels.keys()].filter(a=>actions.includes(a)).concat(actions.filter(a=>!labels.has(a))):[];
-                abilities.textContent=ordered.length?ordered.map(a=>labels.get(a)??a).join(' · '):Array.isArray(actions)?'ยังไม่ได้กำหนดความสามารถ':'โหลดความสามารถของแท็กไม่ได้';
-                abilities.id='company-tag-ability-'+content.children.length;
+                abilities.className='capability-list';
+                if(!ordered.length)abilities.textContent=Array.isArray(actions)?'ยังไม่ได้กำหนดความสามารถ':'โหลดความสามารถของแท็กไม่ได้';
+                for(const action of ordered){
+                  const label=labels.get(action)??action;
+                  const control=button(label,()=>explain(control,action,label));
+                  control.setAttribute('aria-pressed','false');
+                  control.onpointerenter=e=>{if(e.pointerType==='mouse')explain(control,action,label);};
+                  control.onfocus=()=>explain(control,action,label);
+                  abilities.append(control);
+                  if(!selected)explain(control,action,label);
+                }
+                abilities.id='company-tag-ability-'+tags.children.length;
                 info.append(name,abilities);
                 const change=button(active?'ถอนแท็ก':'มอบแท็ก',async()=>{
                   if(await send(change,base+'/members/'+encodeURIComponent(m.login)+'/tags/'+encodeURIComponent(tag),active?'DELETE':'PUT')){
@@ -158,7 +188,7 @@ async function mountInvitations(){
                 });
                 change.disabled=!Array.isArray(actions);
                 change.setAttribute('aria-describedby',abilities.id);
-                change.setAttribute('aria-label',change.textContent+tagName(tag));line.append(info,change);content.append(line);
+                change.setAttribute('aria-label',change.textContent+tagName(tag));line.append(info,change);tags.append(line);
               }
             });edit.setAttribute('aria-label','จัดการแท็กของ '+m.login);row.append(edit);
           }
@@ -529,6 +559,15 @@ function mountLibrarySidebar(logout,login,spaces){
     dialog.company-panel[open]{display:flex;flex-direction:column;height:min(440px,82dvh);overflow:hidden}
     .company-panel>div{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
     .company-panel>h2,.company-panel>button{flex:none}
+    dialog.company-panel:has(.capability-explorer){width:min(940px,calc(100vw - 32px));height:min(540px,88dvh)}
+    .capability-explorer{display:grid;grid-template-columns:minmax(220px,2fr) minmax(0,3fr);gap:20px}
+    .capability-tags .member-row{align-items:flex-start}.capability-tags .member-row>div{min-width:0}
+    .capability-list button{display:block;text-align:left;color:var(--action);background:transparent;border:0;padding:5px 8px;margin-top:3px}
+    .capability-list button[aria-pressed=true]{background:var(--selection);box-shadow:inset 3px 0 var(--action)}
+    .capability-explorer figure{margin:0;padding:14px;background:var(--workspace);border:1px solid var(--line);border-radius:8px;align-self:start}
+    .capability-explorer figcaption p{margin:3px 0 12px}.capability-explorer img{display:block;width:100%;height:auto;border:1px solid var(--line);box-sizing:border-box}
+    .capability-explorer [hidden]{display:none}
+    @media(max-width:650px){.capability-explorer{grid-template-columns:1fr;gap:8px}.capability-explorer figure{grid-row:1;position:sticky;top:0;z-index:1}.capability-explorer img{max-height:140px;object-fit:contain}}
     .current-workspace small{color:var(--muted)}.current-workspace strong{color:var(--selection-text)}
     .library-gallery>.topbar{grid-template-columns:var(--rail) minmax(0,auto) minmax(0,1fr) auto}
     .library-gallery>.topbar.rail-closed{grid-template-columns:60px minmax(0,auto) minmax(0,1fr) auto}

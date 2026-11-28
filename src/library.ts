@@ -34,7 +34,8 @@ const paperIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 </svg>`;
 
 const phase1 = new URLSearchParams(location.search).get('phase1') === '1';
-const company = phase1 && new URLSearchParams(location.search).get('company');
+let company = phase1 && new URLSearchParams(location.search).get('company');
+let catalogRequest=0;
 if (phase1) {
   document.querySelector<HTMLAnchorElement>('.brand')!.href='/library.html?phase1=1';
   document.querySelector('.badge')!.textContent = document.querySelector('meta[name="flowdoc-maersk-import-trial"]')
@@ -555,15 +556,27 @@ function isSummary(value: unknown): value is TemplateSummary {
     (row.revision === null || (typeof row.revision === 'number' && Number.isSafeInteger(row.revision)));
 }
 
+function switchWorkspace(){
+  const next=phase1 && new URLSearchParams(location.search).get('company');
+  if(next===company)return;
+  company=next;loading=false;items=[];available=false;search.value='';
+  document.querySelector<HTMLButtonElement>('#create-draft')!.hidden=Boolean(company);
+  render();
+  void load();
+}
+window.addEventListener('flowdoc:workspace-change',switchWorkspace);
 async function load() {
   if (loading) return;
+  const request=++catalogRequest;
   loading = true;
   refresh.disabled = true;
   status.textContent = 'กำลังโหลดโครงเอกสาร…';
   try {
     const response = await fetch(company ? '/api/companies/'+encodeURIComponent(company)+'/catalog' : phase1 ? '/api/editor-phase1/catalog' : '/api/library', {signal: AbortSignal.timeout(12000)});
+    if(request!==catalogRequest)return;
     if(company&&response.status===403){items=[];available=false;status.textContent='คุณยังไม่มีสิทธิ์ดูโครงในบริษัทนี้';return;}
     const body: {items?: unknown; error?: string} = await response.json();
+    if(request!==catalogRequest)return;
     if (body.error === 'phase1_disabled') {
       status.textContent = 'ยังไม่ได้เปิดคลังทดสอบเฟส 1';
       return;
@@ -577,8 +590,10 @@ async function load() {
     available = true;
     status.textContent = '';
   } catch {
+    if(request!==catalogRequest)return;
     status.textContent = 'อ่านรายการจากฐานข้อมูลไม่ได้ ลองกดรีเฟรชอีกครั้ง';
   } finally {
+    if(request!==catalogRequest)return;
     loading = false;
     refresh.disabled = false;
     render();

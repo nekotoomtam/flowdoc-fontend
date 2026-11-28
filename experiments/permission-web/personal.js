@@ -48,14 +48,14 @@ async function mountInvitations(){
   dialog.append(title,content,status,button('ปิด',()=>dialog.close()));document.body.append(dialog);
   function open(label){
     title.textContent=label;content.replaceChildren();status.textContent='';
-    picker.closest('details').open=false;dialog.showModal();
+    picker.closest('details').open=false;dialog.classList.add('company-panel');dialog.showModal();
   }
   async function send(b,path,method,body){
     b.disabled=true;
     try{
       const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body??{})});
       if(!r.ok)throw Error(String(r.status));
-      return true;
+      return r.status;
     }catch(error){
       status.textContent=error.message==='404'?'ไม่พบบัญชีหรือยังไม่ได้รับคำเชิญเข้าบริษัท':error.message==='403'?'คุณไม่มีสิทธิ์ทำรายการนี้':'ติดต่อ Service ไม่สำเร็จ';
       return false;
@@ -97,7 +97,67 @@ async function mountInvitations(){
   if(!response?.ok)return;
   for(const space of (await response.json()).items){
     const label='สมาชิกบริษัท '+space.company,base='/api/companies/'+encodeURIComponent(space.company);
-    picker.append(button(label,()=>{
+        const tagName=tag=>({reviewer:'ผู้ตรวจ',viewer:'ดูอย่างเดียว'})[tag]??tag;
+    const heading=(text)=>{const el=document.createElement('h3');el.textContent=text;return el;};
+    function inviteForm(){
+      title.textContent='เชิญสมาชิกเข้าบริษัท '+space.company;
+      status.textContent='';
+      const form=document.createElement('form'),field=document.createElement('label'),login=document.createElement('input');
+      field.textContent='ชื่อบัญชี FlowDoc';login.required=true;login.placeholder='กรอกชื่อบัญชี';field.append(login);
+      const submit=document.createElement('button');submit.textContent='ส่งคำเชิญ';submit.className='primary';
+      form.append(field,submit);form.onsubmit=async e=>{
+        e.preventDefault();const name=login.value.trim();if(!name)return login.focus();
+        const result=await send(submit,base+'/invitations','POST',{login:name});
+        if(result){
+          const latest=await roster();
+          if(latest)status.textContent=result===201?'ส่งคำเชิญให้ '+name+' แล้ว':
+            latest.members.some(m=>m.login===name&&m.accepted)?name+' เป็นสมาชิกอยู่แล้ว':name+' มีคำเชิญรอตอบรับอยู่แล้ว';
+        }
+      };
+      content.replaceChildren(button('‹ กลับไปที่รายชื่อ',roster),form);login.focus();
+    }
+    async function roster(){
+      title.textContent=label;status.textContent='กำลังโหลดรายชื่อ…';
+      const r=await fetch('/api/company-management').catch(()=>null);
+      const latest=r?.ok?(await r.json()).items.find(x=>x.company===space.company):null;
+      content.replaceChildren();
+      if(!latest?.members){status.textContent='โหลดรายชื่อไม่ได้';content.append(button('ลองอีกครั้ง',roster));return;}
+      status.textContent='';
+      if(latest.canInvite){const invite=button('เชิญสมาชิก',inviteForm);invite.className='primary';content.append(invite);}
+      for(const accepted of [true,false]){
+        const members=latest.members.filter(m=>m.accepted===accepted);
+        if(!members.length)continue;
+        content.append(heading((accepted?'สมาชิก':'รอตอบรับ')+' · '+members.length));
+        for(const m of members){
+          const row=document.createElement('div'),person=document.createElement('div'),name=document.createElement('strong'),sub=document.createElement('small');
+          row.className='member-row';name.textContent=m.login;sub.textContent=accepted?(m.tags.map(tagName).join(' · ')||'ยังไม่มีแท็กจากบริษัท'):'ส่งคำเชิญแล้ว';
+          person.append(name,sub);row.append(person);content.append(row);
+          if(accepted&&latest.tags.length){
+            const edit=button('จัดการแท็ก',()=>{
+              title.textContent='แท็กของ '+m.login;status.textContent='';
+              content.replaceChildren(button('‹ กลับไปที่รายชื่อ',roster),heading('แท็กที่บริษัท '+space.company+' มอบให้'));
+              for(const tag of latest.tags){
+                const active=m.tags.includes(tag),line=document.createElement('div'),name=document.createElement('strong');
+                line.className='member-row';name.textContent=tagName(tag);
+                const change=button(active?'ถอนแท็ก':'มอบแท็ก',async()=>{
+                  if(await send(change,base+'/members/'+encodeURIComponent(m.login)+'/tags/'+encodeURIComponent(tag),active?'DELETE':'PUT')){
+                    await roster();status.textContent=(active?'ถอน':'มอบ')+'แท็ก'+tagName(tag)+' · '+m.login;
+                  }
+                });
+                change.setAttribute('aria-label',change.textContent+tagName(tag));line.append(name,change);content.append(line);
+              }
+            });edit.setAttribute('aria-label','จัดการแท็กของ '+m.login);row.append(edit);
+          }
+        }
+      }
+      return latest;
+    }
+    const link=Array.from(picker.querySelectorAll('a')).find(a=>new URL(a.href).searchParams.get('company')===space.company);
+    if(link){
+      const group=document.createElement('div');group.className='space-option';link.replaceWith(group);
+      const manage=button('สมาชิก',()=>{open(label);void roster();});manage.setAttribute('aria-label',label);
+      group.append(link,manage);
+    }ppend(button(label,()=>{
       open(label);
       const field=document.createElement('label'),login=document.createElement('input');
       field.textContent='ชื่อบัญชี';login.autocomplete='off';field.append(login);content.append(field);
@@ -217,7 +277,7 @@ function mountLibrarySidebar(logout,login,spaces){
   for(const item of spaces){
     const link=document.createElement('a'),name=item.company?'บริษัท '+item.company:'พื้นที่ส่วนตัว';
     link.href=item.company?library+'&company='+encodeURIComponent(item.company):library;
-    link.textContent=name;
+    link.replaceChildren(icon(item.company?'folder':'user'),document.createTextNode(name));
     if((item.company??null)===company)link.setAttribute('aria-current','page');
     current.append(link);
   }
@@ -443,7 +503,17 @@ function mountLibrarySidebar(logout,login,spaces){
     .workspace-picker summary::after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
     .current-workspace{position:absolute;left:0;top:100%;width:max-content;min-width:155px;display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)}
     .workspace-picker:not([open]) .current-workspace{display:none}
-    .current-workspace small{color:var(--muted)}.current-workspace strong{color:var(--selection-text)}
+    .    .workspace-picker .current-workspace{min-width:225px;padding:7px;gap:2px;box-shadow:0 10px 36px #1234}
+    .current-workspace>small{padding:6px 10px}.current-workspace a,.current-workspace a:visited{display:flex;align-items:center;gap:9px;padding:8px 10px;color:var(--ink);text-decoration:none;border-radius:6px}
+    .current-workspace a:hover,.current-workspace a[aria-current=page]{background:var(--selection);color:var(--action)}
+    .space-option{display:flex;align-items:center}.space-option a{flex:1}.space-option button{font-size:13px;padding:4px 8px}
+    dialog.company-panel{width:min(440px,calc(100vw - 56px));box-sizing:border-box;max-height:82dvh;padding:22px;border:1px solid var(--line);box-shadow:0 18px 64px #132b292b}
+    .company-panel h2{font-size:21px;margin:0 0 16px}.company-panel h3{font-size:14px;color:var(--muted);margin:20px 0 4px}
+    .company-panel .member-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+    .company-panel strong,.company-panel small{display:block}.company-panel strong{overflow-wrap:anywhere}.company-panel small{color:var(--muted)}
+    .company-panel form{display:grid;gap:14px;margin:16px 0;text-align:left}.company-panel label{display:grid;gap:5px}.company-panel input{width:100%;box-sizing:border-box}
+    .company-panel button{padding:7px 12px}.company-panel button.primary{background:var(--action);color:var(--on-header)}
+    .company-panel [role=status]:empty{display:none}.company-panel>button:last-child{display:block;margin:16px 0 0 auto}current-workspace small{color:var(--muted)}.current-workspace strong{color:var(--selection-text)}
     .library-gallery>.topbar{grid-template-columns:var(--rail) minmax(0,auto) minmax(0,1fr) auto}
     .library-gallery>.topbar.rail-closed{grid-template-columns:60px minmax(0,auto) minmax(0,1fr) auto}
     .notification-toggle{grid-column:4;grid-row:1;margin-right:12px}

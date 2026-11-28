@@ -27,6 +27,7 @@ function render(){
   if(!['self','home','team'].includes(page)||(page==='team'&&!me.manager)){
     returnHome();page='home';
   }
+  el('impactLink').hidden=!state.impactEditor;
   const managing=page==='team';
   const self=members.find(m=>m.actor===me.actor);
   el('home').hidden=page!=='home';el('nav').hidden=false;

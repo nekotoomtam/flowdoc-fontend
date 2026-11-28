@@ -256,6 +256,7 @@ async function mountInvitations(){
           const explorer=document.createElement('div'),groups=document.createElement('div');
           const {preview,show}=capabilityPreview();
           explorer.className='capability-explorer';explorer.append(groups,preview);form.append(explorer);
+          show('view','เปิดดูโครงเอกสาร');
           const choices=[];
           function branch(parent,name){
             const section=document.createElement('details'),title=document.createElement('summary'),children=document.createElement('div');
@@ -277,10 +278,11 @@ async function mountInvitations(){
           const dependency=document.createElement('small');
           dependency.textContent='การตรวจร่างต้องมีสิทธิ์เปิดโครงด้วย ซึ่งรับจากแท็กอื่นได้';editorPage.append(dependency);
           const count=document.createElement('small');
-          count.setAttribute('role','status');groups.prepend(count);
+          count.setAttribute('role','status');
           const updateCount=()=>{count.textContent='เลือก '+choices.filter(box=>box.checked).length+' สิทธิ์';};
           groups.addEventListener('change',updateCount);updateCount();
-          const submit=document.createElement('button');submit.textContent='บันทึกแท็ก';submit.className='primary';form.append(submit);content.append(form);input.focus();
+          const submit=document.createElement('button');submit.textContent='บันทึกแท็ก';submit.className='primary';
+          const footer=document.createElement('footer');footer.append(count,submit);form.append(footer);content.append(form);input.focus();
           form.onsubmit=async e=>{e.preventDefault();if(await send(submit,base+'/tags','POST',{name:input.value,actions:choices.filter(c=>c.checked).map(c=>c.value)})){await list();status.textContent='สร้างแท็กแล้ว';}};
         }));
         for(const tag of fresh.tags){
@@ -659,7 +661,17 @@ function mountLibrarySidebar(logout,login,spaces){
     .company-navigation small{margin-top:14px}.rail-closed .company-navigation span,.rail-closed .company-navigation small{display:none}
     .company-panel .tag-action-choice{display:flex;align-items:center;gap:8px}.company-panel .tag-action-choice input{width:auto}
     .capability-explorer{display:grid;grid-template-columns:minmax(220px,2fr) minmax(0,3fr);gap:20px}
-    .company-panel form.tag-builder{max-width:none}
+    .company-content:has(.tag-builder){display:flex;flex-direction:column;gap:10px;overflow:hidden;scrollbar-gutter:auto;padding-bottom:0}
+    .company-content:has(.tag-builder)>button{align-self:start}
+    .company-panel form.tag-builder{display:grid;grid-template-rows:auto minmax(0,1fr) auto;flex:1;min-height:0;margin:0;max-width:none;gap:10px}
+    .tag-builder .capability-explorer{min-height:0;grid-template-rows:minmax(0,1fr)}
+    .tag-builder .permission-tree{overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+    .tag-builder .capability-explorer figure{align-self:stretch;min-height:0;display:flex;flex-direction:column}
+    .tag-builder .capability-explorer img{min-height:0;flex:1;object-fit:contain;border:0}
+    .tag-builder footer{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding:10px 0}
+    .company-panel .tag-builder footer small{margin:0;padding:0;border:0}
+    @media(max-width:650px){.tag-builder .capability-explorer{grid-template-rows:minmax(0,1fr) 44%}.tag-builder .capability-explorer figure{padding:6px 10px}.tag-builder figcaption{font-size:13px;line-height:1.35}.tag-builder .capability-explorer figcaption p{margin:0}.tag-builder .capability-explorer img{max-height:none}}
+    @media(max-height:600px){.company-content:has(.tag-builder){gap:4px;padding-top:4px}.company-panel form.tag-builder{gap:4px}.tag-builder .capability-explorer figcaption p{display:none}}
     .tag-builder>label{max-width:32rem}
     .permission-tree{min-width:0}
     .permission-tree summary{cursor:pointer;font-weight:650;padding:8px 0}

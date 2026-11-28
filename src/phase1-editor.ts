@@ -865,6 +865,7 @@ function showDraft(data: Draft, keep?: Ref) {
     notice.setAttribute('role','status');
     review.id='review-company-draft';review.textContent='ยืนยันตรวจร่าง';review.className='primary';
     review.disabled=!data.canReview;
+    review.hidden=!data.canReview;
     review.onclick=async()=>{
       review.disabled=true;
       try{
@@ -2968,7 +2969,7 @@ function clearPreviewIssue(){
   q('preview-issue-slot').replaceChildren();
 }
 function issueContext():IssueContext|undefined{
-  if(sharedPreview||draft.readOnly||!templateId||!draft.docKey||isDirty())return;
+  if(company||sharedPreview||draft.readOnly||!templateId||!draft.docKey||isDirty())return;
   return {url:endpoint+'/issue',templateId,name:draft.name,docKey:draft.docKey,revision:draft.revision,fingerprint:draft.fingerprint,
     currentRun:()=>!pendingPreview&&trialForm&&trialVersion===templateId+'/'+draft.revision+'/'+draft.fingerprint
       &&!previewHasBlankMarkers&&preview?.previewId===issuePreviewId?issuePreviewId:undefined,

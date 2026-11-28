@@ -286,6 +286,7 @@ function definitionPaper(item:TemplateSummary,version?:number){
   frame.className='library-paper-frame';
   const params=new URLSearchParams({id:item.templateId,view:'paper'});
   if(version){params.set('version',String(version));params.set('fit','page');}
+  if(company)params.set('company',company);
   frame.src='/phase1-editor.html?'+params;
   return frame;
 }
@@ -353,7 +354,7 @@ function showTemplate(item:TemplateSummary){
     if(version&&item.issuerBaseline&&version!==item.issuerVersion){
       commands.push(button('ทาบก่อนใช้รุ่น '+version,()=>{const area=text('div','');panel.replaceChildren(summary,area);compareIssuer(area,item,version,restore);}));
     }
-    if(version&&item.revision!==null)commands.push(button('ทาบกับฉบับร่าง',()=>{
+    if(version&&item.revision!==null&&item.canRead!==false)commands.push(button('ทาบกับฉบับร่าง',()=>{
       const papers=text('div','','compare-papers');
       for(const tag of [version,undefined]){
         const side=text('section','');
@@ -363,7 +364,7 @@ function showTemplate(item:TemplateSummary){
       const screen=comparisonLayout('ทาบรุ่น '+version+' กับฉบับร่าง',restore,papers);panel.replaceChildren(summary,screen);screen.querySelector('button')?.focus();
     }));
     commands[0]?.classList.add('primary');
-    stage.replaceChildren(version&&phase1?publishedHeader(version,()=>showPublishedApi(stage,item,version,item.issuerVersion,restore),commands):paperHeader(version?'รุ่น '+version+' · อ่านอย่างเดียว':item.readOnly?'ต้นฉบับ':'ฉบับร่างปัจจุบัน',...commands));
+    stage.replaceChildren(version&&phase1&&!company?publishedHeader(version,()=>showPublishedApi(stage,item,version,item.issuerVersion,restore),commands):paperHeader(version?'รุ่น '+version+' · อ่านอย่างเดียว':item.readOnly?'ต้นฉบับ':'ฉบับร่างปัจจุบัน',...commands));
     if(phase1&&item.revision!==null)stage.append(definitionPaper(item,version));
     else stage.append(text('p',phase1?'ยังไม่มีโครงบนกระดาษ':'มุมมองนี้แสดงข้อมูลคลังเท่านั้น'));
   }
@@ -371,11 +372,11 @@ function showTemplate(item:TemplateSummary){
     const choice=version?versionChoice(version,item.issuerVersion,versions[0],()=>select(version)):button(label,()=>select());picks.set(version??0,choice);rail.append(choice);
   }
 
-  rail.append(text('h3','รุ่นที่เผยแพร่แล้ว'));
+  if(!company||item.publishedVersions)rail.append(text('h3','รุ่นที่เผยแพร่แล้ว'));
   for(const version of versions)addChoice('รุ่น '+version,version);
-  if(!versions.length)rail.append(text('small',item.publishedVersions?'ยังไม่มีรุ่นเผยแพร่':'ไม่มีข้อมูล'));
-  rail.append(text('h3',item.readOnly?'โครงเอกสาร':'ฉบับร่าง'));addChoice(item.readOnly?'ต้นฉบับ':'ฉบับร่างปัจจุบัน');
-  board.append(rail,stage);panel.replaceChildren(summary,board);select(versions[0]);
+  if(!versions.length&&(!company||item.publishedVersions))rail.append(text('small',item.publishedVersions?'ยังไม่มีรุ่นเผยแพร่':'ไม่มีข้อมูล'));
+  if(!company||item.canRead){rail.append(text('h3',item.readOnly?'โครงเอกสาร':'ฉบับร่าง'));addChoice(item.readOnly?'ต้นฉบับ':'ฉบับร่างปัจจุบัน');}
+  board.append(rail,stage);panel.replaceChildren(...(company?[board]:[summary,board]));if(!company||item.canRead||versions.length)select(company&&item.canRead?undefined:versions[0]);
 }
 function activeVersion(item:TemplateSummary){
   return item.issuerVersion??item.libraryVersions?.pinned??item.libraryVersions?.versions[0];
@@ -442,7 +443,7 @@ function openDetails(item: TemplateSummary) {
   if(copy&&active&&(item===copy||item.relatedDrafts?.some(link=>link.id===copy.templateId))){
     compareSavedDraft(item,copy,active);return;
   }
-  if(item.libraryVersions)void showBaseline(item);else showTemplate(item);
+  if(!company&&item.libraryVersions)void showBaseline(item);else showTemplate(item);
 }
 
 function closeMenus(except?: HTMLDetailsElement) {
@@ -467,8 +468,9 @@ function card(item: TemplateSummary) {
   open.type = 'button';
   open.className = 'card-open';
   open.setAttribute('aria-label','เปิดรายละเอียด '+item.name);
-  open.disabled=Boolean(company)&&item.canRead===false;
-  open.onclick=()=>company?openEditor(item):openDetails(item);
+  open.disabled=Boolean(company)&&item.canRead===false&&!item.publishedVersions;
+  const legacyCompany=Boolean(company)&&!Object.prototype.hasOwnProperty.call(item,'publishedVersions');
+  open.onclick=()=>legacyCompany?openEditor(item):openDetails(item);
 
   const thumbnail = document.createElement('span');
   thumbnail.className = 'thumbnail';
@@ -476,7 +478,7 @@ function card(item: TemplateSummary) {
   paper.className = 'paper';
   paper.innerHTML = paperIcon; // Constant icon. Database fields are rendered as text.
   paper.append(text('span', 'ยังไม่มีภาพตัวอย่าง'));
-  const cover=phase1&&covers.find(c=>c.templateId===item.templateId&&c.revision===item.revision);
+  const cover=phase1&&(!company||item.canRead)&&covers.find(c=>c.templateId===item.templateId&&c.revision===item.revision);
   if(cover){
     const image=new Image();
     image.alt='หน้าแรกของ '+item.name;
@@ -518,7 +520,7 @@ function card(item: TemplateSummary) {
   view.type = 'button';
   view.disabled=open.disabled;
   if(view.disabled)view.title='ไม่มีสิทธิ์เปิดอ่านโครงนี้';
-  view.onclick = () => { if(company)openEditor(item);else openDetails(item); menu.open = false; };
+  view.onclick = () => { if(legacyCompany)openEditor(item);else openDetails(item); menu.open = false; };
   actions.append(view);
   for (const label of (phase1&&!item.readOnly?['แก้ไข']:[])) {
     const action = text('button', label);

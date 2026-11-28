@@ -30,7 +30,7 @@ async function mountCatalog(){
     document.querySelector('#catalog-start')?.remove();
     await mountInvitations();
     document.querySelector('#cards').addEventListener('click',e=>{
-      const open=e.target.closest('.card-open');if(!open)return;
+      const open=e.target.closest('.card-open');if(!open||new URLSearchParams(location.search).has('company'))return;
       const edit=Array.from(open.closest('article').querySelectorAll('button')).find(b=>b.textContent==='แก้ไข');
       if(edit&&!edit.disabled){e.stopPropagation();edit.click();}
     },true);
@@ -335,6 +335,8 @@ async function mountInvitations(){
           const editorPage=branch(libraryPage,'Editor · รุ่นเอกสารที่เปิด');
           if(scoped){scopedAction(editorPage,'read','เปิดอ่านโครง');scopedAction(editorPage,'review','ยืนยันตรวจร่าง');}
           else action(editorPage,'review','ยืนยันตรวจร่าง');
+          if(scoped?.actions?.includes('edit'))scopedAction(editorPage,'edit','แก้และบันทึกร่าง');
+          if(scoped?.actions?.includes('versions'))scopedAction(libraryPage,'versions','ดูรุ่นที่เผยแพร่');
           const dependency=document.createElement('small');
           dependency.textContent='การตรวจร่างต้องมีสิทธิ์เปิดโครงด้วย ซึ่งรับจากแท็กอื่นได้';editorPage.append(dependency);
           const count=document.createElement('small');

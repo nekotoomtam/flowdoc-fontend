@@ -256,6 +256,13 @@ function mountLibrarySidebar(logout,login){
     .library-gallery>.topbar{grid-template-columns:var(--rail) minmax(0,1fr) auto auto;transition:grid-template-columns 200ms ease-out}
     .library-gallery>.topbar.rail-closed{grid-template-columns:60px minmax(0,1fr) auto auto}
     .topbar .library-brand-row{height:100%;padding:0 0 0 20px;overflow:hidden}
+    .topbar:not(.rail-closed) .library-brand-row{justify-content:flex-start;gap:4px}
+    .library-brand-row .library-menu-toggle{flex:none}
+    @media(max-width:720px){
+      .library-gallery{--rail:clamp(158px,41vw,180px)}
+      .topbar:not(.rail-closed) .library-brand-row{padding-left:8px}
+      .topbar:not(.rail-closed) .library-wordmark{font-size:20px;gap:6px}
+    }
     .topbar .library-wordmark span{transition:opacity 140ms}
     .topbar.rail-closed .library-wordmark span{visibility:hidden;opacity:0}
     .workspace-row{display:flex;align-items:center;padding-left:4px;min-width:0}
@@ -290,6 +297,10 @@ function mountLibrarySidebar(logout,login){
   `));
   const narrow=matchMedia('(max-width:720px)');
   function setOpen(open){
+    const keepFocus=document.activeElement===toggle;
+    if(open && toggle.parentNode!==brandRow)brandRow.append(toggle);
+    if(!open && toggle.parentNode!==workspaceRow)workspaceRow.prepend(toggle);
+    if(keepFocus)toggle.focus({preventScroll:true});
     header.classList.toggle('rail-closed',!open);
     layout.classList.toggle('rail-closed',!open);
     catalog.setAttribute('aria-label',catalogName.textContent);

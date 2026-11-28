@@ -144,12 +144,21 @@ async function mountInvitations(){
               for(const tag of latest.tags){
                 const active=m.tags.includes(tag),line=document.createElement('div'),name=document.createElement('strong');
                 line.className='member-row';name.textContent=tagName(tag);
+                const info=document.createElement('div'),abilities=document.createElement('small');
+                const actions=latest.tagActions?.[tag];
+                const labels=new Map([['view','เปิดดูโครงเอกสาร'],['edit','แก้ไขร่าง'],['review','ยืนยันตรวจร่าง'],['publish','เผยแพร่รุ่นเอกสาร']]);
+                const ordered=Array.isArray(actions)?[...labels.keys()].filter(a=>actions.includes(a)).concat(actions.filter(a=>!labels.has(a))):[];
+                abilities.textContent=ordered.length?ordered.map(a=>labels.get(a)??a).join(' · '):Array.isArray(actions)?'ยังไม่ได้กำหนดความสามารถ':'โหลดความสามารถของแท็กไม่ได้';
+                abilities.id='company-tag-ability-'+content.children.length;
+                info.append(name,abilities);
                 const change=button(active?'ถอนแท็ก':'มอบแท็ก',async()=>{
                   if(await send(change,base+'/members/'+encodeURIComponent(m.login)+'/tags/'+encodeURIComponent(tag),active?'DELETE':'PUT')){
                     await roster();status.textContent=(active?'ถอน':'มอบ')+'แท็ก'+tagName(tag)+' · '+m.login;
                   }
                 });
-                change.setAttribute('aria-label',change.textContent+tagName(tag));line.append(name,change);content.append(line);
+                change.disabled=!Array.isArray(actions);
+                change.setAttribute('aria-describedby',abilities.id);
+                change.setAttribute('aria-label',change.textContent+tagName(tag));line.append(info,change);content.append(line);
               }
             });edit.setAttribute('aria-label','จัดการแท็กของ '+m.login);row.append(edit);
           }

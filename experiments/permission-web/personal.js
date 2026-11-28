@@ -109,8 +109,15 @@ function prepareCatalog(login){
 function mountLibrarySidebar(logout,login){
   const header=document.querySelector('.topbar');
   const brand=header.querySelector('.brand');
-  const workspace=header.querySelector('.badge');
-  workspace.replaceChildren(icon('user'),'พื้นที่ส่วนตัว');
+  const workspace=document.createElement('details'),spaceButton=document.createElement('summary');
+  workspace.className='workspace-picker';spaceButton.append(icon('user'),'พื้นที่ส่วนตัว');
+  const current=document.createElement('div');
+  current.className='current-workspace';
+  const owner=document.createElement('small');owner.textContent='บัญชี '+login;
+  const selected=document.createElement('strong');selected.textContent='✓ พื้นที่ส่วนตัว';
+  current.append(owner,selected);workspace.append(spaceButton,current);
+  document.addEventListener('click',event=>{if(!workspace.contains(event.target))workspace.open=false;});
+  workspace.onkeydown=event=>{if(event.key==='Escape'){workspace.open=false;spaceButton.focus();}};
   brand.firstChild.textContent='';
   brand.classList.add('library-wordmark');
   const account=document.createElement('details'),summary=document.createElement('summary');
@@ -145,19 +152,24 @@ function mountLibrarySidebar(logout,login){
   const preference=dialog.querySelector('select'),key='flowdoc.library.sidebar.'+login;
   const saved=localStorage.getItem(key);
   preference.value=['open','closed'].includes(saved)?saved:'auto';
-  settings.append('ตั้งค่าการใช้งาน');
-  accountPanel.insertBefore(settings,logout);
+  const settingsLabel=document.createElement('span');settingsLabel.className='account-name';
+  settingsLabel.textContent='การแสดงผล';settings.append(settingsLabel);
+  settings.setAttribute('aria-label','การแสดงผล');settings.title='การแสดงผล';
   settings.onclick=()=>{account.open=false;dialog.showModal();};
-  dialog.addEventListener('close',()=>summary.focus({preventScroll:true}));
+  dialog.addEventListener('close',()=>settings.focus({preventScroll:true}));
   document.body.append(dialog);
-  header.replaceChildren(brandRow,workspaceRow);
+  const globalSearch=document.createElement('label'),input=document.createElement('input'),hint=document.createElement('small');
+  globalSearch.className='global-search';input.type='search';input.disabled=true;
+  input.placeholder='ค้นหาทั้งระบบ';input.setAttribute('aria-label','ค้นหาทั้งระบบ ยังไม่เปิดใช้งาน');
+  hint.textContent='ยังไม่เปิดใช้';globalSearch.append(icon('search'),input,hint);
+  header.replaceChildren(brandRow,workspaceRow,globalSearch);
 
   const sidebar=document.createElement('nav'),catalog=document.createElement('a');
   sidebar.id='library-sidebar';sidebar.setAttribute('aria-label','เมนูพื้นที่ทำงาน');
   const catalogName=document.createElement('span');catalogName.textContent='โครงเอกสาร';
   catalog.href=library;catalog.append(icon('folder'),catalogName);catalog.setAttribute('aria-current','page');
   const navLabel=document.createElement('small');navLabel.textContent='พื้นที่ทำงาน';
-  sidebar.append(navLabel,catalog,account);
+  sidebar.append(navLabel,catalog,settings,account);
   const main=document.querySelector('main'),layout=document.createElement('div');
   layout.className='personal-library-layout';main.before(layout);layout.append(sidebar,main);
   const styles=document.createElement('style');
@@ -317,6 +329,30 @@ function mountLibrarySidebar(logout,login){
     }
   `));
   const narrow=matchMedia('(max-width:720px)');
+  design.append(document.createTextNode(`
+    .topbar:not(.rail-closed) .library-brand-row{justify-content:space-between;padding-right:7px}
+    @media(min-width:721px) and (max-width:1250px){.topbar:not(.rail-closed) .library-brand-row{padding-left:14px}}
+    .workspace-picker{position:relative;color:var(--on-header)}
+    .workspace-picker summary{cursor:pointer;display:flex;align-items:center;gap:7px;padding:8px;border-radius:6px}
+    .workspace-picker summary::after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+    .current-workspace{position:absolute;left:0;top:100%;width:max-content;min-width:155px;display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)}
+    .workspace-picker:not([open]) .current-workspace{display:none}
+    .current-workspace small{color:var(--muted)}.current-workspace strong{color:var(--selection-text)}
+    .library-gallery>.topbar{grid-template-columns:var(--rail) minmax(0,auto) minmax(0,1fr)}
+    .library-gallery>.topbar.rail-closed{grid-template-columns:60px minmax(0,auto) minmax(0,1fr)}
+    .topbar .global-search{justify-self:center;display:flex;align-items:center;gap:9px;box-sizing:border-box;width:min(360px,95%);padding:6px 14px;background:var(--surface);color:var(--muted);border:1px solid var(--line);border-radius:999px;cursor:not-allowed}
+    .topbar .global-search input:disabled{min-width:0;width:100%;height:24px;margin:0;padding:0;background:transparent;color:var(--muted);border:0;opacity:1;cursor:not-allowed}
+    .global-search input::placeholder{color:var(--muted)}.global-search small{white-space:nowrap}
+    #library-sidebar .library-settings{margin-top:auto;display:flex;align-items:center;gap:10px;height:44px;padding:0 12px;color:var(--ink);background:transparent;border:0}
+    #library-sidebar .library-settings:hover{background:var(--selection)}
+    #library-sidebar .library-account{margin-top:4px}
+    @media(max-width:600px){
+      .library-gallery>.topbar{height:106px;grid-template-rows:56px 50px}
+      .topbar .global-search{grid-column:1/-1;justify-self:stretch;margin:0 12px;width:auto}
+      .personal-library-layout #library-sidebar{top:106px;height:calc(100dvh - 106px)}
+      .current-workspace{left:auto;right:0}
+      .workspace-picker{z-index:1}
+    }`));
   function setOpen(open){
     const keepFocus=document.activeElement===toggle;
     if(open && toggle.parentNode!==brandRow)brandRow.append(toggle);

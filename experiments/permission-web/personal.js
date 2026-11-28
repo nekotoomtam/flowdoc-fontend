@@ -128,7 +128,10 @@ function mountLibrarySidebar(logout,login){
   toggle.type='button';toggle.append(icon('panel'));toggle.className='library-menu-toggle';
   toggle.setAttribute('aria-controls','library-sidebar');
   const brandRow=document.createElement('div');
-  brandRow.className='library-brand-row';brandRow.append(brand,toggle);
+  brandRow.className='library-brand-row';brandRow.append(brand);
+  brand.setAttribute('aria-label','FlowDoc');brand.title='FlowDoc';
+  const workspaceRow=document.createElement('div');
+  workspaceRow.className='workspace-row';workspaceRow.append(toggle,workspace);
   const settings=document.createElement('button'),dialog=document.createElement('dialog');
   settings.type='button';settings.className='library-settings';settings.append(icon('settings'));
   settings.title='ตั้งค่าการใช้งาน';settings.setAttribute('aria-label',settings.title);
@@ -141,7 +144,7 @@ function mountLibrarySidebar(logout,login){
   preference.value=['open','closed'].includes(saved)?saved:'auto';
   settings.onclick=()=>dialog.showModal();
   document.body.append(dialog);
-  header.replaceChildren(brandRow,workspace,settings,account);
+  header.replaceChildren(brandRow,workspaceRow,settings,account);
 
   const sidebar=document.createElement('nav'),catalog=document.createElement('a');
   sidebar.id='library-sidebar';sidebar.setAttribute('aria-label','เมนูพื้นที่ทำงาน');
@@ -183,7 +186,7 @@ function mountLibrarySidebar(logout,login){
     .personal-library-layout .empty strong{color:var(--ink);font-size:20px}
     .personal-library-layout [hidden]{display:none}
     @media(max-width:720px){
-      .library-gallery>.topbar{grid-template-columns:auto 1fr auto auto}
+      .library-gallery{--rail:min(180px,41vw)}
       .library-brand-row{padding:0 8px;gap:6px}.topbar .badge{margin-left:6px;font-size:12px}.library-account{margin-right:4px}
       .library-menu-toggle{display:block;font-size:12px;padding:4px}
       .personal-library-layout,.personal-library-layout.rail-closed{position:relative;grid-template-columns:60px minmax(0,1fr)}
@@ -250,6 +253,14 @@ function mountLibrarySidebar(logout,login){
     .library-gallery{font-family:"Leelawadee UI",Tahoma,system-ui,sans-serif}
     .shell-icon{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
     .topbar :is(.library-menu-toggle,.library-settings,.badge),#create-draft,.catalog-views button,.catalog-panel #refresh{display:inline-flex;align-items:center;justify-content:center;gap:8px}
+    .library-gallery>.topbar{grid-template-columns:var(--rail) minmax(0,1fr) auto auto;transition:grid-template-columns 200ms ease-out}
+    .library-gallery>.topbar.rail-closed{grid-template-columns:60px minmax(0,1fr) auto auto}
+    .topbar .library-brand-row{height:100%;padding:0 0 0 20px;overflow:hidden}
+    .topbar .library-wordmark span{transition:opacity 140ms}
+    .topbar.rail-closed .library-wordmark span{visibility:hidden;opacity:0}
+    .workspace-row{display:flex;align-items:center;padding-left:4px;min-width:0}
+    .workspace-row .badge{margin:0;padding:0;font-size:clamp(11px,1.2vw,14px)}
+    @media(max-width:480px){.workspace-row .badge .shell-icon{display:none}}
     #library-sidebar a:before{content:none}
     .personal-library-layout{transition:grid-template-columns 200ms ease-out}
     #library-sidebar{min-width:0;box-sizing:border-box;padding:24px 8px;transition:width 200ms ease-out}
@@ -258,7 +269,7 @@ function mountLibrarySidebar(logout,login){
     .rail-closed #library-sidebar small,.rail-closed #library-sidebar a span{opacity:0}
     .rail-closed #library-sidebar a{position:relative;gap:0}
     .rail-closed #library-sidebar a:is(:hover,:focus-visible)::after{content:attr(aria-label);position:absolute;left:calc(100% + 7px);z-index:4;white-space:nowrap;background:var(--ink);color:var(--surface);padding:4px 9px;border-radius:5px;font-size:13px;pointer-events:none}
-    @media(prefers-reduced-motion:reduce){.personal-library-layout,#library-sidebar,#library-sidebar small,#library-sidebar a span{transition:none}}
+    @media(prefers-reduced-motion:reduce){.library-gallery>.topbar,.topbar .library-wordmark span,.personal-library-layout,#library-sidebar,#library-sidebar small,#library-sidebar a span{transition:none}}
     .personal-library-layout .hero h1{display:flex;align-items:center;gap:12px;font-size:clamp(24px,2.4vw,34px)}
     .hero #count{font-size:13px;font-weight:500;line-height:1.4;letter-spacing:0;color:var(--muted);white-space:nowrap}
     .personal-library-layout main{max-width:none;padding:32px clamp(20px,3vw,42px)}
@@ -271,13 +282,15 @@ function mountLibrarySidebar(logout,login){
     @media(max-width:600px){
       .personal-library-layout main{padding:22px 12px}
       .personal-library-layout .hero h1{gap:4px;flex-direction:column;align-items:start}
-      .catalog-panel .toolbar{display:grid;grid-template-columns:1fr auto}
+      .catalog-panel .toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto}
+      .catalog-panel .catalog-views button{padding-inline:6px;gap:4px}
       .catalog-panel .toolbar[hidden]{display:none}
       .catalog-find{width:100%;grid-column:1/-1}.catalog-views{justify-self:start;margin:0}
     }
   `));
   const narrow=matchMedia('(max-width:720px)');
   function setOpen(open){
+    header.classList.toggle('rail-closed',!open);
     layout.classList.toggle('rail-closed',!open);
     catalog.setAttribute('aria-label',catalogName.textContent);
     navLabel.setAttribute('aria-hidden',String(!open));

@@ -23,6 +23,7 @@ async function mountCatalog(){
     logout.onclick=async()=>{const r=await fetch('/logout',{method:'POST'});if(r.ok||r.status===401)location.replace('/');};
     const response=await fetch('/api/workspaces');
     mountLibrarySidebar(logout,user.login,response.ok?(await response.json()).items:[]);
+    await mountInvitations();
     document.querySelector('#cards').addEventListener('click',e=>{
       const open=e.target.closest('.card-open');if(!open)return;
       const edit=Array.from(open.closest('article').querySelectorAll('button')).find(b=>b.textContent==='แก้ไข');
@@ -32,9 +33,99 @@ async function mountCatalog(){
 }
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 
+async function mountInvitations(){
+  const header=document.querySelector('.topbar');
+  const picker=document.querySelector('.current-workspace');
+  const dialog=document.createElement('dialog');
+  dialog.className='library-preferences';
+  dialog.setAttribute('aria-labelledby','company-dialog-title');
+  const title=document.createElement('h2');title.id='company-dialog-title';
+  const content=document.createElement('div'),status=document.createElement('p');
+  status.setAttribute('role','status');
+  function button(label,action){
+    const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=action;return b;
+  }
+  dialog.append(title,content,status,button('ปิด',()=>dialog.close()));document.body.append(dialog);
+  function open(label){
+    title.textContent=label;content.replaceChildren();status.textContent='';
+    picker.closest('details').open=false;dialog.showModal();
+  }
+  async function send(b,path,method,body){
+    b.disabled=true;
+    try{
+      const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body??{})});
+      if(!r.ok)throw Error(String(r.status));
+      return true;
+    }catch(error){
+      status.textContent=error.message==='404'?'ไม่พบบัญชีหรือยังไม่ได้รับคำเชิญเข้าบริษัท':error.message==='403'?'คุณไม่มีสิทธิ์ทำรายการนี้':'ติดต่อ Service ไม่สำเร็จ';
+      return false;
+    }finally{b.disabled=false;}
+  }
+  const bell=button('การแจ้งเตือน',async()=>{
+    open('การแจ้งเตือน');
+    const r=await fetch('/api/invitations').catch(()=>null);
+    if(!r?.ok){status.textContent='โหลดคำเชิญไม่ได้';return;}
+    const {items}=await r.json();
+    if(!items.length)status.textContent='ยังไม่มีคำเชิญรอรับ';
+    for(const item of items){
+      const row=document.createElement('p');
+      row.append('บริษัท '+item.company+' เชิญคุณเข้าร่วมพื้นที่ ');
+      const accept=button('รับคำเชิญ',async()=>{
+        if(!await send(accept,'/api/invitations/'+encodeURIComponent(item.id)+'/accept','POST'))return;
+        const link=document.createElement('a');
+        link.href=library+'&company='+encodeURIComponent(item.company);link.textContent='ไปพื้นที่บริษัท '+item.company;
+        row.replaceChildren('เข้าร่วมแล้ว · ',link);
+        if(!Array.from(picker.querySelectorAll('a')).some(a=>a.href===link.href)){
+          const entry=link.cloneNode(true);entry.textContent='บริษัท '+item.company;picker.append(entry);
+        }
+        void updateCount();
+      });
+      row.append(accept);content.append(row);
+    }
+  });
+  bell.className='notification-toggle';bell.setAttribute('aria-haspopup','dialog');header.append(bell);
+  bell.setAttribute('aria-label','การแจ้งเตือน');bell.title='การแจ้งเตือน';bell.replaceChildren(icon('bell'));
+  async function updateCount(){
+    const r=await fetch('/api/invitations').catch(()=>null);
+    if(!r?.ok)return;
+    const n=(await r.json()).items.length;
+    bell.replaceChildren(icon('bell'));if(n)bell.append(String(n));
+    bell.title=n?'คำเชิญรอรับ '+n+' รายการ':'การแจ้งเตือน';
+  }
+  window.addEventListener('focus',updateCount);void updateCount();
+  const response=await fetch('/api/company-management').catch(()=>null);
+  if(!response?.ok)return;
+  for(const space of (await response.json()).items){
+    const label='สมาชิกบริษัท '+space.company,base='/api/companies/'+encodeURIComponent(space.company);
+    picker.append(button(label,()=>{
+      open(label);
+      const field=document.createElement('label'),login=document.createElement('input');
+      field.textContent='ชื่อบัญชี';login.autocomplete='off';field.append(login);content.append(field);
+      function target(){if(login.value.trim())return login.value.trim();login.focus();status.textContent='กรอกชื่อบัญชีก่อน';}
+      if(space.canInvite){
+        const invite=button('ส่งคำเชิญ',async()=>{
+          const name=target();if(name&&await send(invite,base+'/invitations','POST',{login:name}))status.textContent='ส่งคำเชิญหรือมีสมาชิกนี้อยู่แล้ว';
+        });content.append(invite);
+      }
+      if(space.tags.length){
+        const field=document.createElement('label'),select=document.createElement('select');field.textContent='แท็กของบริษัท';
+        for(const tag of space.tags)select.add(new Option(({reviewer:'ผู้ตรวจ',viewer:'ดูอย่างเดียว'})[tag]??tag,tag));
+        field.append(select);content.append(field);
+        for(const [label,method] of [['มอบแท็ก','PUT'],['ถอนแท็ก','DELETE']]){
+          const control=button(label,async()=>{
+            const name=target();if(name&&await send(control,base+'/members/'+encodeURIComponent(name)+'/tags/'+encodeURIComponent(select.value),method))status.textContent=label+'ให้ '+name+' แล้ว';
+          });content.append(control);
+        }
+      }
+      login.focus();
+    }));
+  }
+}
+
 
 function icon(name){
   const paths={
+    bell:'M5 16c2-2 2-4 2-7a5 5 0 0 1 10 0c0 3 0 5 2 7z M10 19a2 2 0 0 0 4 0',
     panel:'M3 5h18v14H3z M9 5v14',
     settings:'M10 3h4l.6 2.2 2 .9 2.1-.7 2 3.4-1.5 1.6v2.9l1.5 1.6-2 3.4-2.1-.7-2 .9L14 21h-4l-.6-2.5-2-.9-2.1.7-2-3.4 1.5-1.6v-2.9L3.3 8.8l2-3.4 2.1.7 2-.9z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
     folder:'M3 7V5h7l2 2h9v12H3z',
@@ -353,8 +444,9 @@ function mountLibrarySidebar(logout,login,spaces){
     .current-workspace{position:absolute;left:0;top:100%;width:max-content;min-width:155px;display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)}
     .workspace-picker:not([open]) .current-workspace{display:none}
     .current-workspace small{color:var(--muted)}.current-workspace strong{color:var(--selection-text)}
-    .library-gallery>.topbar{grid-template-columns:var(--rail) minmax(0,auto) minmax(0,1fr)}
-    .library-gallery>.topbar.rail-closed{grid-template-columns:60px minmax(0,auto) minmax(0,1fr)}
+    .library-gallery>.topbar{grid-template-columns:var(--rail) minmax(0,auto) minmax(0,1fr) auto}
+    .library-gallery>.topbar.rail-closed{grid-template-columns:60px minmax(0,auto) minmax(0,1fr) auto}
+    .notification-toggle{grid-column:4;grid-row:1;margin-right:12px}
     .topbar .global-search{justify-self:center;display:flex;align-items:center;gap:9px;box-sizing:border-box;width:min(360px,95%);padding:6px 14px;background:var(--surface);color:var(--muted);border:1px solid var(--line);border-radius:999px;cursor:not-allowed}
     .topbar .global-search input:disabled{min-width:0;width:100%;height:24px;margin:0;padding:0;background:transparent;color:var(--muted);border:0;opacity:1;cursor:not-allowed}
     .global-search input::placeholder{color:var(--muted)}.global-search small{white-space:nowrap}

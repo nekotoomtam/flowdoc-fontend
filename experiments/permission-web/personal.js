@@ -30,13 +30,14 @@ window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 function prepareCatalog(){
   const hero=document.querySelector('.hero');
   const heading=hero.querySelector('h1');
-  heading.textContent='โครงเอกสาร';
+  heading.textContent='คลังโครงเอกสาร';
   heading.id='personal-library-title';
   hero.querySelector('p').remove();
   const create=document.querySelector('#create-draft');
   create.textContent='＋ สร้างโครงเอกสาร';
   hero.append(create);
   const toolbar=document.querySelector('.toolbar');
+  toolbar.parentElement.classList.add('catalog-panel');
   toolbar.parentElement.setAttribute('aria-labelledby',heading.id);
   const search=document.querySelector('#search');
   search.placeholder='ค้นหาโครงเอกสาร';
@@ -56,6 +57,10 @@ function prepareCatalog(){
     }
     for(const card of cards.querySelectorAll('.card-open')){
       card.setAttribute('aria-label','เปิดโครงเอกสาร '+card.querySelector('.card-title').textContent);
+      const kind=card.querySelector('.card-kind'),meta=card.querySelector('.meta');
+      if(meta&&kind)meta.hidden=meta.textContent===kind.textContent;
+      const link=card.querySelector('.card-link');
+      if(link)link.textContent='เปิดโครง →';
     }
   }
   new MutationObserver(sync).observe(cards,{childList:true});
@@ -68,6 +73,8 @@ function mountLibrarySidebar(logout,login){
   const brand=header.querySelector('.brand');
   const workspace=header.querySelector('.badge');
   workspace.textContent='พื้นที่ส่วนตัว';
+  brand.firstChild.textContent='';
+  brand.classList.add('library-wordmark');
   const account=document.createElement('details'),summary=document.createElement('summary');
   account.className='library-account';
   summary.textContent='บัญชี '+login;
@@ -95,7 +102,8 @@ function mountLibrarySidebar(logout,login){
   const sidebar=document.createElement('nav'),catalog=document.createElement('a');
   sidebar.id='library-sidebar';sidebar.setAttribute('aria-label','เมนูพื้นที่ทำงาน');
   catalog.href=library;catalog.textContent='โครงเอกสาร';catalog.setAttribute('aria-current','page');
-  sidebar.append(catalog);
+  const navLabel=document.createElement('small');navLabel.textContent='พื้นที่ทำงาน';
+  sidebar.append(navLabel,catalog);
   const main=document.querySelector('main'),layout=document.createElement('div');
   layout.className='personal-library-layout';main.before(layout);layout.append(sidebar,main);
   const styles=document.createElement('style');
@@ -133,6 +141,45 @@ function mountLibrarySidebar(logout,login){
       .personal-library-layout .toolbar input{max-width:55%}
     }`;
   document.head.append(styles);
+  const design=document.createElement('style');
+  design.textContent=`
+    .library-gallery .library-wordmark{display:inline-flex;align-items:center;gap:9px;font:700 23px/1.1 system-ui,sans-serif;letter-spacing:-1px}
+    .library-wordmark:before,#library-sidebar a:before{content:'';width:16px;height:20px;box-sizing:border-box;border:2px solid currentColor;border-radius:3px;display:inline-block;background:linear-gradient(currentColor,currentColor) center 6px / 8px 2px no-repeat,linear-gradient(currentColor,currentColor) center 11px / 8px 2px no-repeat}
+    .library-brand-row{justify-content:space-between}
+    .library-gallery .topbar button:is(.library-settings,.library-menu-toggle){border-radius:8px;min-height:40px;min-width:40px}
+    .topbar button:is(.library-settings,.library-menu-toggle):hover,.library-account summary:hover{background:#ffffff20}
+    .library-account summary{border-radius:8px}
+    #library-sidebar{padding-top:30px}
+    #library-sidebar small{display:block;padding:0 12px 12px;color:var(--muted);font-weight:600}
+    #library-sidebar a{display:flex;align-items:center;gap:10px;box-shadow:inset 3px 0 var(--action)}
+    .personal-library-layout main{max-width:1400px;justify-self:center;padding:clamp(24px,4vw,60px)}
+    .personal-library-layout .hero{margin-bottom:24px;align-items:center}
+    .personal-library-layout .hero h1{font-size:clamp(26px,3vw,40px);line-height:1.25}
+    .catalog-panel{background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 4px 18px #163b3008}
+    .catalog-panel .toolbar{margin:0;padding:16px 20px;align-items:center}
+    .catalog-panel #search{width:min(310px,48%);min-width:0}
+    .catalog-panel #status:empty{display:none}
+    .catalog-panel #cards{display:block;margin:0}
+    .catalog-panel .card{border:0;border-radius:0;background:none}
+    .catalog-panel .card+.card{border-top:1px solid var(--line)}
+    .catalog-panel .card:hover{box-shadow:none;background:var(--workspace)}
+    .catalog-panel .card:last-child{border-radius:0 0 16px 16px}
+    .catalog-panel .card-open{display:flex;align-items:center;gap:16px;padding:16px 68px 16px 20px}
+    .catalog-panel .card .thumbnail{padding:0;border-radius:8px;width:46px;height:58px;flex:none;place-items:center;background:var(--selection)}
+    .catalog-panel .paper{width:30px;height:40px;border-radius:2px;color:var(--action)}
+    .catalog-panel .paper span{display:none}
+    .catalog-panel .paper svg{width:18px;height:18px}
+    .catalog-panel .caption{flex:1;min-width:0;min-height:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:14px}
+    .catalog-panel .card-title{grid-column:1;grid-row:1;font-size:18px;margin:0}
+    .catalog-panel .card-kind,.catalog-panel .meta{grid-column:1;font-size:13px;color:var(--muted)}
+    .catalog-panel .card-link{grid-column:2;grid-row:1 / span 2;border:0;padding:0;margin:0;white-space:nowrap}
+    .catalog-panel .menu{top:50%;right:16px;transform:translateY(-50%);z-index:1}
+    .catalog-panel .card:has(.menu[open]){z-index:2}
+    .catalog-panel .empty{border:0;background:none;text-align:center;justify-items:center}
+    .catalog-panel .empty:before{content:'▤';display:grid;place-items:center;font-size:28px;width:56px;height:56px;background:var(--selection);color:var(--action);border-radius:14px;margin-bottom:8px}
+    @media(max-width:720px){.personal-library-layout main{padding:24px 12px}.catalog-panel .toolbar{padding:12px;gap:6px}.catalog-panel .card-open{padding:14px 50px 14px 12px;gap:10px}.catalog-panel .card-link{display:none}.catalog-panel .caption{display:block}.catalog-panel .card-title{font-size:16px}.personal-library-layout .hero{flex-wrap:wrap}.library-brand-row{padding-right:0}}
+  `;
+  document.head.append(design);
   const narrow=matchMedia('(max-width:720px)');
   function setOpen(open){
     sidebar.hidden=!open;layout.classList.toggle('rail-closed',!open);

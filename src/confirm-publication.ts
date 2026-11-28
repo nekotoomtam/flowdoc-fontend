@@ -1,5 +1,5 @@
 /** Ask immediately before sending the request that can create an immutable version. */
-export function confirmPublication(name:string,version:number,pinned?:number|null){
+export function confirmPublication(name:string,version:number,pinned?:number|null,effect?:string){
   const dialog=document.createElement('dialog');
   dialog.className='publication-confirm';
   const form=document.createElement('form');form.method='dialog';
@@ -7,7 +7,7 @@ export function confirmPublication(name:string,version:number,pinned?:number|nul
   heading.textContent='เผยแพร่เป็นรุ่น '+version+'?';
   dialog.setAttribute('aria-labelledby',heading.id);
   const description=document.createElement('p');
-  description.textContent=name+' · หลังเผยแพร่แล้ว รุ่นนี้จะแก้ไขไม่ได้'+(pinned?' · ระบบรับงานยังใช้รุ่น '+pinned:'');
+  description.textContent=name+' · หลังเผยแพร่แล้ว รุ่นนี้จะแก้ไขไม่ได้'+(effect?' · '+effect:pinned?' · ระบบรับงานยังใช้รุ่น '+pinned:'');
   dialog.setAttribute('aria-describedby','confirm-publication-description');description.id='confirm-publication-description';
   const actions=document.createElement('div');actions.className='paper-commands';
   const cancel=document.createElement('button');cancel.value='cancel';cancel.textContent='ยกเลิก';cancel.autofocus=true;

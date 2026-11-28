@@ -3072,7 +3072,11 @@ previous.addEventListener('click',()=>void goPage(pageIndex-1));
 next.addEventListener('click',()=>void goPage(pageIndex+1));
 jump.addEventListener('change',()=>{if(jump.checkValidity()&&jump.value)void goPage(Number(jump.value)-1);});
 refreshPreview.addEventListener('click',()=>{cancelPreview();void loadPreview();});
-function historyReplaceDraft(id:string){window.history.replaceState(null,'','/phase1-editor.html?id='+encodeURIComponent(id));}
+function historyReplaceDraft(id:string){
+  const params=new URLSearchParams({id});
+  if(company)params.set('company',company);
+  window.history.replaceState(null,'','/phase1-editor.html?'+params);
+}
 if(sharedPreview){
   q('editor-brand').removeAttribute('href');
   q('editor-badge').textContent='Preview ที่แชร์';

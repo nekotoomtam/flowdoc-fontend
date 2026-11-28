@@ -37,6 +37,11 @@ const paperIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 const phase1 = new URLSearchParams(location.search).get('phase1') === '1';
 let company = phase1 && new URLSearchParams(location.search).get('company');
 let catalogRequest=0;
+let companyOwner=false;
+function setCompanyOwner(value:boolean){
+  companyOwner=value;
+  document.querySelector<HTMLButtonElement>('#create-draft')!.hidden=Boolean(company)&&!value;
+}
 if (phase1) {
   document.querySelector<HTMLAnchorElement>('.brand')!.href='/library.html?phase1=1';
   document.querySelector('.badge')!.textContent = document.querySelector('meta[name="flowdoc-maersk-import-trial"]')
@@ -45,7 +50,12 @@ if (phase1) {
   const create = document.querySelector<HTMLButtonElement>('#create-draft')!;
   create.disabled=false;
   if(company)create.hidden=true;
-  create.onclick=()=>location.assign('/phase1-editor.html?new=1');
+  create.onclick=()=>{
+    if(company&&!companyOwner)return;
+    const params=new URLSearchParams({new:'1'});
+    if(company)params.set('company',company);
+    location.assign('/phase1-editor.html?'+params);
+  };
 }
 
 let items: TemplateSummary[] = [];
@@ -334,6 +344,100 @@ function compareIssuer(stage:HTMLElement,item:TemplateSummary,version:number,bac
     }catch{if(view.isConnected)note.textContent='เปิดกระดาษไม่ได้ กรุณากลับไปลองอีกครั้ง';}
   })();
 }
+type CompanyBaseline={
+  latest:number;
+  pinned:number|null;
+  revision:number;
+  fingerprint:string;
+  consumer:{label:string};
+};
+
+function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:HTMLElement,frame:HTMLIFrameElement){
+  baselineRequest?.abort();
+  const controller=new AbortController(),signal=controller.signal;
+  baselineRequest=controller;
+  const url='/api/companies/'+encodeURIComponent(String(company))+'/drafts/'+encodeURIComponent(item.templateId);
+  const tools=stage.querySelector<HTMLElement>('.paper-commands')!;
+  const info=text('p','กำลังอ่านรุ่นสำหรับ API…');
+  info.id='company-release-status';info.setAttribute('role','status');frame.before(info);
+  let state:CompanyBaseline|undefined;
+  let paper:{revision:number;fingerprint:string}|undefined;
+  let busy=false,confirming=false;
+  const requestId=crypto.randomUUID();
+  const command=button(version?'เลือกให้ API ใช้รุ่น '+version:'เผยแพร่ร่าง',()=>void choose());
+  command.id=version?'baseline-apply':'baseline-publish';
+  tools.append(command);command.disabled=true;
+
+  function update(){
+    if(!state)return;
+    const current=state.pinned?'ปักรุ่น '+state.pinned:state.latest?'ตามรุ่นล่าสุด (รุ่น '+state.latest+')':'ยังไม่มีรุ่นเผยแพร่';
+    info.textContent=state.consumer.label+' · '+current;
+    const sameDraft=paper?.revision===state.revision&&paper.fingerprint===state.fingerprint;
+    if(!version){
+      command.textContent='เผยแพร่เป็นรุ่น '+(state.latest+1);
+      if(!paper)info.append(' · กำลังเปิดกระดาษร่าง');
+      else if(!sameDraft)info.append(' · ร่างเปลี่ยนแล้ว กรุณาเปิดรายละเอียดอีกครั้ง');
+    }
+    command.disabled=busy||confirming||(version?state.pinned===version:!sameDraft);
+  }
+  async function refresh(){
+    try{
+      const response=await fetch(url+'/baseline',{signal});
+      if(!response.ok)throw Error();
+      state=await response.json() as CompanyBaseline;
+      if(!signal.aborted)update();
+    }catch{
+      if(!signal.aborted){info.textContent='อ่านสถานะรุ่นไม่ได้ กรุณาเปิดรายละเอียดอีกครั้ง';command.disabled=true;}
+    }
+  }
+  async function choose(){
+    if(!state||command.disabled)return;
+    const seen=state;
+    confirming=true;command.disabled=true;
+    if(version){
+      const confirmation=text('div','','paper-commands');
+      const cancel=button('ยกเลิก',()=>{confirming=false;confirmation.remove();update();command.focus();});
+      const ok=button('ยืนยันใช้รุ่น '+version,()=>{confirmation.remove();void send(seen);});
+      ok.id='company-confirm-baseline';ok.classList.add('primary');
+      confirmation.append(text('span',seen.consumer.label+' · '+(seen.pinned?'จากรุ่น '+seen.pinned:'จากการตามรุ่นล่าสุด')+' เป็นรุ่น '+version),cancel,ok);
+      info.after(confirmation);cancel.focus();return;
+    }
+    if(!await confirmPublication(item.name,seen.latest+1,seen.pinned,seen.pinned?undefined:seen.consumer.label+' จะใช้รุ่น '+(seen.latest+1)+' เมื่อคำขอไม่ระบุรุ่น')){
+      confirming=false;update();return;
+    }
+    await send(seen);
+  }
+  async function send(seen:CompanyBaseline){
+    if(busy||signal.aborted||!command.isConnected)return;
+    confirming=false;busy=true;command.disabled=true;
+    try{
+      const response=await fetch(url+(version?'/baseline':'/publish-baseline'),{
+        method:version?'PUT':'POST',signal,headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(version?{version,latest:seen.latest,pinned:seen.pinned}:
+          {revision:seen.revision,fingerprint:seen.fingerprint,latest:seen.latest,requestId})
+      });
+      if(!response.ok){
+        info.textContent=response.status===409?'ร่างหรือรุ่นเปลี่ยนไป กรุณาเปิดรายละเอียดใหม่ก่อนยืนยันอีกครั้ง':
+          response.status===403?'บัญชีนี้ไม่มีสิทธิ์ทำรายการแล้ว':'บันทึกไม่สำเร็จ กรุณาเปิดรายละเอียดเพื่อตรวจสถานะ';
+        return;
+      }
+      if(version){await refresh();}
+      else{
+        detail.dataset.selectedVersion=String(seen.latest+1);
+        info.textContent='เผยแพร่รุ่น '+(seen.latest+1)+' แล้ว';
+        await load(true);
+      }
+    }catch{
+      if(!signal.aborted)info.textContent='ยืนยันผลไม่ได้ กรุณาเปิดรายละเอียดเพื่อตรวจสถานะ';
+    }finally{busy=false;}
+  }
+  window.addEventListener('message',event=>{
+    if(event.origin!==location.origin||event.source!==frame.contentWindow||event.data?.type!=='flowdoc-paper-ready')return;
+    paper={revision:event.data.revision,fingerprint:event.data.fingerprint};
+    update();
+  },{signal});
+  void refresh();
+}
 function showTemplate(item:TemplateSummary,selectedVersion?:number){
   const panel=document.querySelector<HTMLElement>('#baseline-controls')!;
   const board=text('div','','template-board'),rail=text('aside','','template-rail'),stage=text('section','','template-stage');
@@ -349,7 +453,7 @@ function showTemplate(item:TemplateSummary,selectedVersion?:number){
     clearIssuerPapers();
     for(const [key,choice] of picks)choice.setAttribute('aria-pressed',String(key===(version??0)));
     const commands:HTMLButtonElement[]=[];
-    const restore=()=>{panel.replaceChildren(summary,board);select(version);};
+    const restore=()=>{panel.replaceChildren(...(company?[board]:[summary,board]));select(version);};
     if(!version&&phase1&&!item.readOnly)commands.push(button('แก้ร่าง',()=>openEditor(item)));
     if(!version&&item.issuerVersion)commands.push(button('ทาบกับรุ่นที่ใช้อยู่',()=>compareSavedDraft(item,item,item.issuerVersion!)));
     if(version&&item.issuerBaseline&&version!==item.issuerVersion){
@@ -366,7 +470,10 @@ function showTemplate(item:TemplateSummary,selectedVersion?:number){
     }));
     commands[0]?.classList.add('primary');
     stage.replaceChildren(version&&phase1&&!company?publishedHeader(version,()=>showPublishedApi(stage,item,version,item.issuerVersion,restore),commands):paperHeader(version?'รุ่น '+version+' · อ่านอย่างเดียว':item.readOnly?'ต้นฉบับ':'ฉบับร่างปัจจุบัน',...commands));
-    if(phase1&&(version||item.revision!==null))stage.append(definitionPaper(item,version));
+    if(phase1&&(version||item.revision!==null)){
+      const frame=definitionPaper(item,version);stage.append(frame);
+      if(company&&companyOwner)showCompanyRelease(item,version,stage,frame);
+    }
     else stage.append(text('p',phase1?'ยังไม่มีโครงบนกระดาษ':'มุมมองนี้แสดงข้อมูลคลังเท่านั้น'));
   }
   function addChoice(label:string,version?:number){
@@ -579,7 +686,7 @@ function switchWorkspace(){
   if(next===company)return;
   if(detail.open)returnToLibrary();
   company=next;loading=false;items=[];available=false;search.value='';
-  document.querySelector<HTMLButtonElement>('#create-draft')!.hidden=Boolean(company);
+  setCompanyOwner(false);
   render();
   void load();
 }
@@ -617,12 +724,12 @@ async function load(quiet=false) {
     if(request!==catalogRequest)return;
     if(company&&response.status===401){location.replace('/');return;}
     if(company&&response.status===403){
-      items=[];available=false;redraw=true;
+      setCompanyOwner(false);items=[];available=false;redraw=true;
       refreshCompanyDetail();
       status.textContent='คุณยังไม่มีสิทธิ์ดูโครงในบริษัทนี้';
       return;
     }
-    const body: {items?: unknown; error?: string} = await response.json();
+    const body: {items?: unknown; error?: string; isOwner?: boolean} = await response.json();
     if(request!==catalogRequest)return;
     if (body.error === 'phase1_disabled') {
       status.textContent = 'ยังไม่ได้เปิดคลังทดสอบเฟส 1';
@@ -633,7 +740,9 @@ async function load(quiet=false) {
       return;
     }
     if (!response.ok || !Array.isArray(body.items) || !body.items.every(isSummary)) throw Error('Catalog unavailable');
-    const previous=detail.open?items.find(item=>item.templateId===location.hash.slice(1)):undefined;
+    const ownerChanged=companyOwner!==(body.isOwner===true);
+    if(company)setCompanyOwner(body.isOwner===true);
+    const previous=detail.open&&!ownerChanged?items.find(item=>item.templateId===location.hash.slice(1)):undefined;
     redraw=redraw||!available||JSON.stringify(items)!==JSON.stringify(body.items);
     items = body.items;
     available = true;

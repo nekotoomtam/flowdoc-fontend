@@ -338,13 +338,13 @@ async function mountInvitations(){
           count.setAttribute('role','status');
           const updateCount=()=>{count.textContent='เลือก '+(scoped?selectors.map(get=>get()).filter(r=>r.all||r.docs.length).length:choices.filter(box=>box.checked).length)+' สิทธิ์';};
           groups.addEventListener('change',updateCount);updateCount();
-          if(scoped&&!tag){
+          if(scoped){
             const fields=document.createElement('div'),source=document.createElement('label'),select=document.createElement('select');
             fields.className='tag-fields';source.textContent='ใช้สิทธิ์จากแท็กต้นแบบ';
-            select.add(new Option('เริ่มจากแท็กว่าง',''));
-            for(const key of fresh.tags)select.add(new Option(tagName(key),key));
+            select.add(new Option(tag?'คงสิทธิ์เดิมของแท็กนี้':'เริ่มจากแท็กว่าง',''));
+            for(const key of fresh.tags.filter(key=>key!==tag))select.add(new Option(tagName(key),key));
             select.onchange=()=>{
-              const rules=scoped.references.filter(r=>r.tag===select.value);
+              const rules=select.value?scoped.references.filter(r=>r.tag===select.value):scoped.rules;
               for(const apply of applyRules)apply(rules);
               updateCount();
             };
@@ -367,17 +367,22 @@ async function mountInvitations(){
           row.append(name,actions);if(fresh.documentScopes&&fresh.canCreateTag){
             const controls=document.createElement('div');controls.className='tag-row-controls';
             controls.append(button('แก้สิทธิ์',()=>editTag(tag)),button('ลบ',()=>{
-              open('ลบแท็ก “'+tagName(tag)+'”?');
-              const message=document.createElement('p');
-              message.textContent='สมาชิกจะเสียสิทธิ์ที่ได้รับจากแท็กนี้ทันที สิทธิ์จากแท็กอื่นยังคงอยู่';
-              const cancel=button('ยกเลิก',list);
-              const remove=button('ยืนยันลบแท็ก',async()=>{
-                remove.disabled=true;
+              const modal=document.createElement('dialog'),heading=document.createElement('h2'),message=document.createElement('p'),error=document.createElement('p');
+              modal.className='library-preferences tag-delete-confirm';heading.id='tag-delete-confirm-title';
+              modal.setAttribute('aria-labelledby',heading.id);heading.textContent='ยืนยันลบ “'+tagName(tag)+'”?';
+              message.textContent='บริษัท '+company+' · สมาชิกที่ถือแท็กนี้ '+fresh.members.filter(m=>m.tags.includes(tag)).length+' คน · การลบจะถอนสิทธิ์ที่ได้รับจากแท็กนี้ทันที';
+              error.setAttribute('role','status');
+              const cancel=button('ยกเลิก',()=>modal.close());
+              const confirm=button('ยืนยันลบแท็ก',async()=>{
+                confirm.disabled=cancel.disabled=true;
                 const r=await fetch(base+'/tag-scopes/'+encodeURIComponent(tag),{method:'DELETE'}).catch(()=>null);
-                if(!r?.ok){status.textContent=r?.status===409?'แท็กนี้ยังถูกใช้ในพื้นที่อื่น กรุณาตรวจการมอบสิทธิ์ก่อนลบ':'ลบแท็กไม่สำเร็จ';remove.disabled=false;return;}
-                await list();status.textContent='ลบแท็กแล้ว';
+                if(!r?.ok){error.textContent=r?.status===409?'แท็กนี้มีการมอบผ่านพื้นที่หรือทีมอื่น กรุณาตรวจการมอบสิทธิ์ก่อนลบ':'ลบแท็กไม่สำเร็จ กรุณาตรวจข้อมูลอีกครั้ง';confirm.disabled=cancel.disabled=false;return;}
+                modal.close();await list();status.textContent='ลบแท็กแล้ว';
               });
-              content.append(message,cancel,remove);cancel.focus();
+              modal.oncancel=e=>{if(confirm.disabled)e.preventDefault();};
+              modal.onclose=()=>modal.remove();
+              const footer=document.createElement('footer');footer.append(cancel,confirm);
+              modal.append(heading,message,error,footer);document.body.append(modal);modal.showModal();cancel.focus();
             }));row.append(controls);
           }content.append(row);
         }
@@ -765,6 +770,7 @@ function mountLibrarySidebar(logout,login,spaces){
     .company-panel .tag-builder footer small{margin:0;padding:0;border:0}
     @media(max-width:650px){.tag-builder .capability-explorer{grid-template-rows:minmax(0,1fr) 44%}.tag-builder .capability-explorer figure{padding:6px 10px}.tag-builder figcaption{font-size:13px;line-height:1.35}.tag-builder .capability-explorer figcaption p{margin:0}.tag-builder .capability-explorer img{max-height:none}}
     @media(max-height:600px){.company-content:has(.tag-builder){gap:4px;padding-top:4px}.company-panel form.tag-builder{gap:4px}.tag-builder .capability-explorer figcaption p{display:none}}
+    .tag-delete-confirm{box-sizing:border-box;width:min(420px,calc(100% - 24px));max-height:90dvh;overflow:auto}.tag-delete-confirm footer{display:flex;justify-content:flex-end;gap:8px}.tag-delete-confirm footer button:last-child{background:#942f33;color:white}
     .tag-row-controls{display:flex;gap:6px}.tag-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.company-panel .tag-fields select{width:100%;min-width:0;margin:0}
     .tag-builder>label{max-width:32rem}
     .permission-tree{min-width:0}

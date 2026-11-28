@@ -1,7 +1,21 @@
-<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>จัดการสิทธิ · FlowDoc</title><link rel="stylesheet" href="/app.css">
-<header><strong>FlowDoc</strong><span>จัดการสิทธิ</span><button hidden id="logout">ออกจากระบบ</button></header>
-<main><section id="loginPanel" hidden><h1>เข้าสู่ระบบ</h1><form id="loginForm"><label>ชื่อผู้ใช้<input name="login" autocomplete="username" required></label><label>รหัสผ่าน<input name="password" type="password" autocomplete="current-password" required></label><button>เข้าสู่ระบบ</button></form></section>
-<section hidden id="team"><p id="context"></p><h1 id="title"></h1><div id="list"></div>
-<form id="grant" hidden><h2>มอบแท็ก</h2><label>สมาชิก<select id="member"></select></label><label>แท็ก<select id="tags"></select></label><button id="give">มอบแท็ก</button></form></section>
-<p id="message" role="status"></p></main><script type="module" src="/app.js"></script></html>
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FlowDoc</title><link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header><strong>FlowDoc</strong><nav hidden id="nav" aria-label="เมนูหลัก"><a href="#home">หน้าหลัก</a><a href="#self">สิทธิของฉัน</a><a id="teamLink" href="#team">จัดการทีม</a></nav><button hidden id="logout">ออกจากระบบ</button></header>
+<main>
+  <section id="loginPanel" hidden><h1>เข้าสู่ระบบ</h1><form id="loginForm"><label>ชื่อผู้ใช้<input name="login" autocomplete="username" required></label><label>รหัสผ่าน<input name="password" type="password" autocomplete="current-password" required></label><button>เข้าสู่ระบบ</button></form></section>
+  <section id="home" hidden>
+    <h1>หน้าหลัก</h1><p id="welcome"></p>
+    <div class="workspace"><span>พื้นที่ทำงานปัจจุบัน</span><h2 id="company"></h2><p id="provider"></p></div>
+    <div class="choices"><a href="#self"><strong>สิทธิของฉัน</strong><span id="selfSummary"></span></a><a href="#team" id="manageCard"><strong>จัดการทีม</strong><span id="teamSummary"></span></a></div>
+  </section>
+  <section hidden id="team"><p id="context"></p><h1 id="title"></h1><div id="list"></div>
+    <form id="grant" hidden><h2>มอบแท็ก</h2><label>สมาชิก<select id="member"></select></label><label>แท็ก<select id="tags"></select></label><button id="give">มอบแท็ก</button></form>
+  </section>
+  <p id="message" role="status"></p>
+</main><script type="module" src="/app.js"></script>
+</body></html>

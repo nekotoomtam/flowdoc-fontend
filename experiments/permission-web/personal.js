@@ -117,7 +117,10 @@ function mountLibrarySidebar(logout,login){
   account.className='library-account';
   summary.setAttribute('aria-label','บัญชี '+login);
   summary.title='บัญชี '+login;
-  summary.textContent=Array.from(login)[0];
+  const avatar=document.createElement('span'),accountName=document.createElement('span');
+  avatar.className='account-avatar';avatar.textContent=Array.from(login)[0];
+  accountName.className='account-name';accountName.textContent='บัญชี '+login;
+  summary.append(avatar,accountName);
   const accountPanel=document.createElement('div'),identity=document.createElement('strong');
   identity.textContent='บัญชี '+login;
   accountPanel.append(identity,logout);
@@ -142,16 +145,19 @@ function mountLibrarySidebar(logout,login){
   const preference=dialog.querySelector('select'),key='flowdoc.library.sidebar.'+login;
   const saved=localStorage.getItem(key);
   preference.value=['open','closed'].includes(saved)?saved:'auto';
-  settings.onclick=()=>dialog.showModal();
+  settings.append('ตั้งค่าการใช้งาน');
+  accountPanel.insertBefore(settings,logout);
+  settings.onclick=()=>{account.open=false;dialog.showModal();};
+  dialog.addEventListener('close',()=>summary.focus({preventScroll:true}));
   document.body.append(dialog);
-  header.replaceChildren(brandRow,workspaceRow,settings,account);
+  header.replaceChildren(brandRow,workspaceRow);
 
   const sidebar=document.createElement('nav'),catalog=document.createElement('a');
   sidebar.id='library-sidebar';sidebar.setAttribute('aria-label','เมนูพื้นที่ทำงาน');
   const catalogName=document.createElement('span');catalogName.textContent='โครงเอกสาร';
   catalog.href=library;catalog.append(icon('folder'),catalogName);catalog.setAttribute('aria-current','page');
   const navLabel=document.createElement('small');navLabel.textContent='พื้นที่ทำงาน';
-  sidebar.append(navLabel,catalog);
+  sidebar.append(navLabel,catalog,account);
   const main=document.querySelector('main'),layout=document.createElement('div');
   layout.className='personal-library-layout';main.before(layout);layout.append(sidebar,main);
   const styles=document.createElement('style');
@@ -249,6 +255,21 @@ function mountLibrarySidebar(logout,login){
     @media(max-width:720px){.personal-library-layout main{padding:24px 12px}.catalog-panel .toolbar{padding:12px;gap:6px}.catalog-panel .card-open{padding:14px 50px 14px 12px;gap:10px}.catalog-panel .card-link{display:none}.catalog-panel .caption{display:block}.catalog-panel .card-title{font-size:16px}.personal-library-layout .hero{flex-wrap:wrap}.library-brand-row{padding-right:0}}
   `;
   document.head.append(design);
+  design.append(document.createTextNode(`
+    .library-gallery>.topbar{position:sticky;top:0;z-index:5}
+    .personal-library-layout #library-sidebar{display:flex;flex-direction:column;position:sticky;top:62px;align-self:start;height:calc(100dvh - 62px);padding-bottom:8px;z-index:3}
+    #library-sidebar .library-account{margin:auto 0 0;border-top:1px solid var(--line);padding-top:8px}
+    #library-sidebar .library-account summary{height:44px;width:100%;border:0;border-radius:8px;display:flex;align-items:center;gap:8px;padding:5px;background:transparent;color:var(--ink);font:inherit}
+    #library-sidebar .library-account summary:is(:hover,:focus-visible){background:var(--selection)}
+    .account-avatar{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--action);color:white;font-weight:650;flex:none}
+    .account-name{white-space:nowrap;overflow:hidden}
+    .rail-closed .account-name{display:none}
+    .personal-library-layout:not(.rail-closed) .library-account strong{display:none}
+    .personal-library-layout:not(.rail-closed) .library-account summary::after{content:'';width:6px;height:6px;margin-left:auto;margin-right:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(225deg)}
+    #library-sidebar .library-account>div{inset:auto auto calc(100% + 4px) 0;background:var(--surface);width:198px;box-sizing:border-box}
+    #library-sidebar .library-account button{display:flex;align-items:center;gap:8px;margin-top:4px;min-height:40px;border:0;background:transparent}
+    #library-sidebar .library-account button:is(:hover,:focus-visible){background:var(--selection)}
+  `));
   design.append(document.createTextNode(`
     .library-gallery{font-family:"Leelawadee UI",Tahoma,system-ui,sans-serif}
     .shell-icon{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}

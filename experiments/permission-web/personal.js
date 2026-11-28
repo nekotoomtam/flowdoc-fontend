@@ -86,7 +86,7 @@ async function mountInvitations(){
         link.href=library+'&company='+encodeURIComponent(item.company);link.textContent='ไปพื้นที่บริษัท '+item.company;
         row.replaceChildren('เข้าร่วมแล้ว · ',link);
         if(!Array.from(picker.querySelectorAll('a')).some(a=>a.href===link.href)){
-          const entry=link.cloneNode(true);entry.textContent='บริษัท '+item.company;picker.append(entry);
+          const entry=link.cloneNode(true);entry.textContent='บริษัท '+item.company;picker.insertBefore(entry,createSpace);
         }
         void updateCount();
       });
@@ -103,6 +103,19 @@ async function mountInvitations(){
     bell.title=n?'คำเชิญรอรับ '+n+' รายการ':'การแจ้งเตือน';
   }
   window.addEventListener('focus',updateCount);void updateCount();
+  const createSpace=button('สร้างพื้นที่บริษัท',()=>{
+    picker.closest('details').querySelector('summary').focus({preventScroll:true});
+    open('สร้างพื้นที่บริษัท');
+      const form=document.createElement('form'),label=document.createElement('label'),input=document.createElement('input');
+      label.textContent='ชื่อบริษัท';input.required=true;input.maxLength=80;label.append(input);
+      const submit=document.createElement('button');submit.className='primary';submit.textContent='สร้างและเข้าพื้นที่';
+      form.append(label,submit);content.append(form);input.focus({preventScroll:true});
+      form.onsubmit=async e=>{e.preventDefault();const name=input.value.trim().normalize('NFC');
+        if(await send(submit,'/api/companies','POST',{name}))location.assign(library+'&company='+encodeURIComponent(name));
+      };
+  });
+  createSpace.className='workspace-create';createSpace.prepend(icon('plus'));
+  createSpace.setAttribute('aria-haspopup','dialog');picker.append(createSpace);
   const response=await fetch('/api/company-management').catch(()=>null);
   if(!response?.ok)return;
   const management=(await response.json()).items;
@@ -112,27 +125,10 @@ async function mountInvitations(){
     const b=button(label,fn),text=document.createElement('span');text.textContent=label;b.replaceChildren(icon(symbol),text);
     b.title=label;b.setAttribute('aria-label',label);nav.append(b);
   }
-  function companies(){
-    open('บริษัทของฉัน');
-    const links=[...picker.querySelectorAll('a')].filter(a=>new URL(a.href).searchParams.has('company'));
-    const create=button('สร้างบริษัท',()=>{
-      title.textContent='สร้างบริษัท';content.replaceChildren();status.textContent='';
-      const form=document.createElement('form'),label=document.createElement('label'),input=document.createElement('input');
-      label.textContent='ชื่อบริษัท';input.required=true;input.maxLength=80;label.append(input);
-      const submit=document.createElement('button');submit.className='primary';submit.textContent='สร้างและเข้าพื้นที่';
-      form.append(label,submit);content.append(button('‹ กลับไปที่บริษัทของฉัน',companies),form);input.focus({preventScroll:true});
-      form.onsubmit=async e=>{e.preventDefault();const name=input.value.trim().normalize('NFC');
-        if(await send(submit,'/api/companies','POST',{name}))location.assign(library+'&company='+encodeURIComponent(name));
-      };
-    });
-    create.className='primary';content.append(create);
-    if(!links.length)status.textContent='ยังไม่มีบริษัท';
-    for(const link of links){const row=document.createElement('div');row.className='member-row';row.append(link.cloneNode(true));content.append(row);}
-  }
   function showNavigation(){
     nav.replaceChildren();
     const company=new URLSearchParams(location.search).get('company');
-    if(!company){navItem('บริษัทของฉัน','folder',companies);return;}
+    if(!company)return;
     const space=management.find(item=>item.company===company);
     if(!space)return;
     const sectionLabel=document.createElement('small');sectionLabel.textContent='จัดการบริษัท';nav.append(sectionLabel);
@@ -699,8 +695,11 @@ function mountLibrarySidebar(logout,login,spaces){
     .workspace-picker summary::after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
     .current-workspace{position:absolute;left:0;top:100%;width:max-content;min-width:155px;display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)}
     .workspace-picker:not([open]) .current-workspace{display:none}
-    .    .workspace-picker .current-workspace{min-width:225px;padding:7px;gap:2px;box-shadow:0 10px 36px #1234}
+    .workspace-picker .current-workspace{min-width:225px;padding:7px;gap:2px;box-shadow:0 10px 36px #1234}
     .current-workspace>small{padding:6px 10px}.current-workspace a,.current-workspace a:visited{display:flex;align-items:center;gap:9px;padding:8px 10px;color:var(--ink);text-decoration:none;border-radius:6px}
+    .workspace-picker .workspace-create{display:flex;align-items:center;gap:9px;margin-top:4px;padding:10px;border:0;border-top:1px solid var(--line);border-radius:0;background:var(--surface);color:var(--action);text-align:left;font:inherit}
+    .workspace-picker .workspace-create:hover,.workspace-picker .workspace-create:focus-visible{background:var(--selection)}
+    .workspace-picker .current-workspace{max-height:70dvh;overflow-y:auto}
     .current-workspace a:hover,.current-workspace a[aria-current=page]{background:var(--selection);color:var(--action)}
     .space-option{display:flex;align-items:center}.space-option a{flex:1}.space-option button{font-size:13px;padding:4px 8px}
     dialog.company-panel{width:min(860px,calc(100% - 48px));max-width:none;height:min(600px,84dvh);max-height:none;box-sizing:border-box;padding:0;border:1px solid var(--line);border-radius:16px;box-shadow:0 20px 72px #112d2933}
@@ -762,7 +761,7 @@ function mountLibrarySidebar(logout,login,spaces){
       .library-gallery>.topbar{height:106px;grid-template-rows:56px 50px}
       .topbar .global-search{grid-column:1/-1;justify-self:stretch;margin:0 12px;width:auto}
       .personal-library-layout #library-sidebar{top:106px;height:calc(100dvh - 106px)}
-      .current-workspace{left:auto;right:0}
+      .workspace-picker .current-workspace{position:fixed;left:8px;right:auto;top:55px;max-width:calc(100vw - 16px);box-sizing:border-box}
       .workspace-picker{z-index:1}
     }`));
   function setOpen(open){

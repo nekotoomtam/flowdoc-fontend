@@ -15,6 +15,7 @@ type TemplateSummary = {
   updatedAt: string;
   readOnly?: boolean;
   canRead?: boolean;
+  canPublish?: boolean;
   libraryVersions?:{versions:number[];pinned:number|null;canCompare:boolean};
   publishedVersions?:number[];
   issuerVersion?:number|null;
@@ -382,7 +383,7 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
   }
   async function refresh(){
     try{
-      const response=await fetch(url+'/baseline',{signal});
+      const response=await fetch(url+(companyOwner?'/baseline':'/publication-state'),{signal});
       if(!response.ok)throw Error();
       state=await response.json() as CompanyBaseline;
       if(!signal.aborted)update();
@@ -472,7 +473,7 @@ function showTemplate(item:TemplateSummary,selectedVersion?:number){
     stage.replaceChildren(version&&phase1&&!company?publishedHeader(version,()=>showPublishedApi(stage,item,version,item.issuerVersion,restore),commands):paperHeader(version?'รุ่น '+version+' · อ่านอย่างเดียว':item.readOnly?'ต้นฉบับ':'ฉบับร่างปัจจุบัน',...commands));
     if(phase1&&(version||item.revision!==null)){
       const frame=definitionPaper(item,version);stage.append(frame);
-      if(company&&companyOwner)showCompanyRelease(item,version,stage,frame);
+      if(company&&(companyOwner||(!version&&item.canPublish)))showCompanyRelease(item,version,stage,frame);
     }
     else stage.append(text('p',phase1?'ยังไม่มีโครงบนกระดาษ':'มุมมองนี้แสดงข้อมูลคลังเท่านั้น'));
   }

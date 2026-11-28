@@ -338,6 +338,7 @@ async function mountInvitations(){
           else action(editorPage,'review','ยืนยันตรวจร่าง');
           if(scoped?.actions?.includes('edit'))scopedAction(editorPage,'edit','แก้และบันทึกร่าง');
           if(scoped?.actions?.includes('versions'))scopedAction(libraryPage,'versions','ดูรุ่นที่เผยแพร่');
+          if(scoped?.actions?.includes('publish'))scopedAction(libraryPage,'publish','เผยแพร่รุ่นเอกสาร');
           const dependency=document.createElement('small');
           dependency.textContent='การตรวจร่างต้องมีสิทธิ์เปิดโครงด้วย ซึ่งรับจากแท็กอื่นได้';editorPage.append(dependency);
           const count=document.createElement('small');

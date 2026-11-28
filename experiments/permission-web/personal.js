@@ -305,7 +305,7 @@ async function mountInvitations(){
             const inspect=()=>show(key,name);
             row.onpointerenter=inspect;row.onclick=inspect;box.onfocus=inspect;
           }
-          const selectors=[];
+          const selectors=[],applyRules=[];
           function scopedAction(parent,key,name){
             const items=branch(parent,name),saved=scoped.rules.find(r=>r.action===key);
             const checkbox=(text,checked)=>{
@@ -319,6 +319,12 @@ async function mountInvitations(){
             const sync=()=>{all.indeterminate=!all.checked&&docs.some(d=>d.box.checked);};
             all.onchange=()=>{for(const d of docs)d.box.checked=all.checked;sync();};
             for(const d of docs)d.box.onchange=()=>{all.checked=false;sync();};
+            applyRules.push(rules=>{
+              const rule=rules.find(r=>r.action===key);
+              all.checked=Boolean(rule?.all);
+              for(const d of docs)d.box.checked=all.checked||Boolean(rule?.docs.includes(d.id));
+              sync();
+            });
             sync();selectors.push(()=>({action:key,all:all.checked,docs:all.checked?[]:docs.filter(d=>d.box.checked).map(d=>d.id)}));
           }
           if(scoped)scopedAction(libraryPage,'list','ดูรายการในคลัง');
@@ -332,6 +338,18 @@ async function mountInvitations(){
           count.setAttribute('role','status');
           const updateCount=()=>{count.textContent='เลือก '+(scoped?selectors.map(get=>get()).filter(r=>r.all||r.docs.length).length:choices.filter(box=>box.checked).length)+' สิทธิ์';};
           groups.addEventListener('change',updateCount);updateCount();
+          if(scoped&&!tag){
+            const fields=document.createElement('div'),source=document.createElement('label'),select=document.createElement('select');
+            fields.className='tag-fields';source.textContent='ใช้สิทธิ์จากแท็กต้นแบบ';
+            select.add(new Option('เริ่มจากแท็กว่าง',''));
+            for(const key of fresh.tags)select.add(new Option(tagName(key),key));
+            select.onchange=()=>{
+              const rules=scoped.references.filter(r=>r.tag===select.value);
+              for(const apply of applyRules)apply(rules);
+              updateCount();
+            };
+            source.append(select);form.prepend(fields);fields.append(label,source);
+          }
           const submit=document.createElement('button');submit.textContent='บันทึกแท็ก';submit.className='primary';
           const footer=document.createElement('footer');footer.append(count,submit);form.append(footer);content.append(form);input.focus();
           form.onsubmit=async e=>{
@@ -346,7 +364,22 @@ async function mountInvitations(){
           const row=document.createElement('div'),name=document.createElement('strong'),actions=document.createElement('small');
           row.className='member-row';name.textContent=tagName(tag);actions.textContent=(fresh.tagActions[tag]??[]).map(a=>({list:'ดูรายการในคลัง',read:'เปิดอ่านโครง',view:'เปิดดูโครงเอกสาร',review:'ยืนยันตรวจร่าง',edit:'แก้ไขร่าง',publish:'เผยแพร่รุ่นเอกสาร'})[a]??a).join(' · ');
           if(!actions.textContent)actions.textContent='ยังไม่มีสิทธิ์';
-          row.append(name,actions);if(fresh.documentScopes&&fresh.canCreateTag)row.append(button('แก้สิทธิ์',()=>editTag(tag)));content.append(row);
+          row.append(name,actions);if(fresh.documentScopes&&fresh.canCreateTag){
+            const controls=document.createElement('div');controls.className='tag-row-controls';
+            controls.append(button('แก้สิทธิ์',()=>editTag(tag)),button('ลบ',()=>{
+              open('ลบแท็ก “'+tagName(tag)+'”?');
+              const message=document.createElement('p');
+              message.textContent='สมาชิกจะเสียสิทธิ์ที่ได้รับจากแท็กนี้ทันที สิทธิ์จากแท็กอื่นยังคงอยู่';
+              const cancel=button('ยกเลิก',list);
+              const remove=button('ยืนยันลบแท็ก',async()=>{
+                remove.disabled=true;
+                const r=await fetch(base+'/tag-scopes/'+encodeURIComponent(tag),{method:'DELETE'}).catch(()=>null);
+                if(!r?.ok){status.textContent=r?.status===409?'แท็กนี้ยังถูกใช้ในพื้นที่อื่น กรุณาตรวจการมอบสิทธิ์ก่อนลบ':'ลบแท็กไม่สำเร็จ';remove.disabled=false;return;}
+                await list();status.textContent='ลบแท็กแล้ว';
+              });
+              content.append(message,cancel,remove);cancel.focus();
+            }));row.append(controls);
+          }content.append(row);
         }
       }
       await list();
@@ -732,6 +765,7 @@ function mountLibrarySidebar(logout,login,spaces){
     .company-panel .tag-builder footer small{margin:0;padding:0;border:0}
     @media(max-width:650px){.tag-builder .capability-explorer{grid-template-rows:minmax(0,1fr) 44%}.tag-builder .capability-explorer figure{padding:6px 10px}.tag-builder figcaption{font-size:13px;line-height:1.35}.tag-builder .capability-explorer figcaption p{margin:0}.tag-builder .capability-explorer img{max-height:none}}
     @media(max-height:600px){.company-content:has(.tag-builder){gap:4px;padding-top:4px}.company-panel form.tag-builder{gap:4px}.tag-builder .capability-explorer figcaption p{display:none}}
+    .tag-row-controls{display:flex;gap:6px}.tag-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.company-panel .tag-fields select{width:100%;min-width:0;margin:0}
     .tag-builder>label{max-width:32rem}
     .permission-tree{min-width:0}
     .permission-tree summary{cursor:pointer;font-weight:650;padding:8px 0}

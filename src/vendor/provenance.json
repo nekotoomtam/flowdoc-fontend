@@ -1,13 +1,13 @@
 {
-  "commit": "77b69bc974605284be8f67e741fb95609030aaba",
+  "commit": "392fb45758ff7e229707b365034a481f408b3400",
   "files": [
     {
-      "path": "src/layout/formatLayout.ts",
-      "sha256": "1080f7c68e720f91ed52677b468c535cdbac8583bb6d42d4c11c14cedee5900a"
+      "path": "src/composition/resolvedDocument.ts",
+      "sha256": "89c9a143811102af50ee3aeb60d9365dfc234bb3920f43aac654ce18164aff39"
     },
     {
-      "path": "src/composition/resolvedDocument.ts",
-      "sha256": "39d4c3342ea26e6268db97dbcdc83be72cc33a4590c1d5e6b6d679efb078269e"
+      "path": "src/composition/paperSize.ts",
+      "sha256": "97d0647dc51af99aed5d61484ecda269fe757fcffeb65895ffce6094fadb588f"
     },
     {
       "path": "src/template/checks.ts",
@@ -27,11 +27,11 @@
     },
     {
       "path": "src/layout/measureText.ts",
-      "sha256": "ab3bd78e20ac7b4cd70ab3b2c68df9316113c47291f7a4e5ebaa83636b9fd2c3"
+      "sha256": "60bff2ed71c8f51d3f26b4907befd86121fb46c780e19b5d9e96950e4a7e5bb9"
     },
     {
       "path": "src/layout/textFlow.ts",
-      "sha256": "da138cc7a03b462d6ac19d3577ebd56ad6a4dd98b76d6ee79e5f71165bc950cd"
+      "sha256": "2ef350223fdd415aa6d81705b19bc76b50c4d26931620361ff1d2f68ff653f29"
     },
     {
       "path": "src/composition/strokeStyle.ts",
@@ -39,7 +39,59 @@
     },
     {
       "path": "src/layout/line.ts",
-      "sha256": "700951e691dab5e6b297f2faec90712a3c76235e10188bffb51c71df6d39b0fa"
+      "sha256": "78ac3875adb0bc917a47a59ff8a55dae5ff79ce36acb81d89801551680209b18"
+    },
+    {
+      "path": "src/composition/columnRules.ts",
+      "sha256": "f3fd63072dded92debe2fd9891fb3d21252dbc001da99f43c5cc982caac03fcb"
+    },
+    {
+      "path": "src/layout/formatLayout.ts",
+      "sha256": "1080f7c68e720f91ed52677b468c535cdbac8583bb6d42d4c11c14cedee5900a"
+    },
+    {
+      "path": "src/data/prepareAreas.ts",
+      "sha256": "aac67f7644ff8590dc824536deb4ef2dc2b5b2021663520e35d6b4b592adf5d7"
+    },
+    {
+      "path": "src/data/numericValues.ts",
+      "sha256": "f0be1b25518924b3ac0cfca4de915d59b2b5c3098806476f6ea789525b1e9874"
+    },
+    {
+      "path": "src/data/computedValues.ts",
+      "sha256": "7ba748c2c46c93219db910ed311b84268d272316a07baf05801b116b18f237e2"
+    },
+    {
+      "path": "src/data/validateValues.ts",
+      "sha256": "ea6a81c7084d81d7bae61054b895f7a623184f1d1da64ba4330a84fc0f5f1cfc"
+    },
+    {
+      "path": "src/template/validateSchemas.ts",
+      "sha256": "9702c60124f832d3925e3154148d919508fcef22e75f253ca41ce09cf41d8340"
+    },
+    {
+      "path": "src/template/groupLabels.ts",
+      "sha256": "5c15c5b65d376d5f6233a741b5aa26850b347be0ed87657eea470a31ad14c058"
+    },
+    {
+      "path": "src/template/rowGroups.ts",
+      "sha256": "e46095470fd91c1ce10616abaec7fa848e7d532156d7dd68a7d0908200f6dde1"
+    },
+    {
+      "path": "src/composition/contents.ts",
+      "sha256": "5e6bd919c016748cba68a0f7d62110ac83a36e840f498396232499d240d392e3"
+    },
+    {
+      "path": "src/composition/tableGrid.ts",
+      "sha256": "6a74968905644cbfbea93dd602a63f4ac4971f1e1de81c55a0f2f09c7e28d1b5"
+    },
+    {
+      "path": "src/template/validateGraph.ts",
+      "sha256": "dcbe0a04808dbee90a138196bf9b53fe8ff63595f7121e13219bd5c39fd6bd33"
+    },
+    {
+      "path": "src/template/pageBands.ts",
+      "sha256": "61338b7a024fe088387ac7c1ce3dab877351822852787fa211e4bb5e092aecf0"
     },
     {
       "path": "src/template/pageNumbering.ts",
@@ -54,20 +106,16 @@
       "sha256": "73a8b52652279327ce490b2943e09c183feccb5c80a7d4ae7483e24988aa3f35"
     },
     {
-      "path": "src/layout/pageBands.ts",
-      "sha256": "78b4c6016f67c2654d27c6cbb61d2d28ff3bed9ca2bd2a966039ae7f5a1756aa"
+      "path": "src/composition/resolveInlineStyle.ts",
+      "sha256": "742a182abafb9319aaff33e3712bb1fbeeb95e246edef1b63bd287307dd02e6a"
     },
     {
-      "path": "src/layout/fixedTextBlock.ts",
-      "sha256": "ebbce0facd4d01d1b415791321684927d7b02b7d15efae56eeaf9c79544d2ec6"
-    },
-    {
-      "path": "src/composition/tableGrid.ts",
-      "sha256": "6a74968905644cbfbea93dd602a63f4ac4971f1e1de81c55a0f2f09c7e28d1b5"
+      "path": "src/layout/measureStyledCell.ts",
+      "sha256": "75e0f97e228c4e4aaafee0fd965605c780724fc5b6003498e23198cde70fe9cf"
     },
     {
       "path": "src/layout/measureCellContent.ts",
-      "sha256": "530e819851558f751ff3f7257686a10cf47389fd14a9a3e00bb8c9395a9ea8bc"
+      "sha256": "4d3e3d074325107bca22d04e5073c35e2c2affbd7fa7a434b7ac9d514245f487"
     },
     {
       "path": "src/layout/nativeTableProbe.ts",
@@ -75,15 +123,19 @@
     },
     {
       "path": "src/layout/cellTableFlow.ts",
-      "sha256": "5d04123dea9e8ff26bff9d7392c271f9b576257b6f715d0b6fa160c0eb9f2b8c"
+      "sha256": "5d351e939893c9ca7af1e97d9837714f8d7d8ba51ea3bb9beb0c3c7ad0fe0f83"
+    },
+    {
+      "path": "src/layout/pageBands.ts",
+      "sha256": "ed91d47b4db723b988111886b020fffc0a90f562e96a615ecd3fce490e6839f5"
+    },
+    {
+      "path": "src/layout/fixedTextBlock.ts",
+      "sha256": "ebbce0facd4d01d1b415791321684927d7b02b7d15efae56eeaf9c79544d2ec6"
     },
     {
       "path": "src/layout/tableStart.ts",
       "sha256": "ccc6888a0b953c8d8809dd933c901db6d3e35c828e32cb43bfddd051202abfc8"
-    },
-    {
-      "path": "src/composition/contents.ts",
-      "sha256": "5e6bd919c016748cba68a0f7d62110ac83a36e840f498396232499d240d392e3"
     },
     {
       "path": "src/layout/measureContents.ts",
@@ -91,7 +143,7 @@
     },
     {
       "path": "src/layout/documentFlow.ts",
-      "sha256": "46137ea05188611fb81de6d506223351d4fbce6e3c4d3a6e1e363e0158e8592d"
+      "sha256": "446c2519591203aad6b4b911353061c5c37f6514206f7cb40d877cd7cd62fff0"
     },
     {
       "path": "src/runtime/scriptSpans.ts",

@@ -133,8 +133,9 @@ try {
   if(process.env.FLOWDOC_RESUMABLE_PREVIEW==='1')resumePreview=await createResumePreview();
   assert.equal((await pool.query('SELECT current_database() AS db')).rows[0].db, database);
   const packageInfo = JSON.parse(await readFile('/candidate/package.json','utf8'));
-  assert.equal(packageInfo.version, '0.5.5');
-  assert.equal(rendererIdentity.version, '0.5.5');
+  assert.equal(packageInfo.version, '0.5.6');
+  assert.equal(rendererIdentity.version, '0.5.6');
+  assert.equal(rendererIdentity.sha256,'bcc34ba8a9ab617bc2c0cf1b997a16fd00e1241b97422845db06242f2a52dec0');
   const contract = await app.inject({method:'GET', url:'/authoring/contract',
     headers:{authorization:'Bearer '+token}});
   assert.deepEqual(take(contract.json()).nodeModelVersions, [20]);

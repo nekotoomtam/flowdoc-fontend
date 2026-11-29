@@ -49,6 +49,6 @@ export async function createLocalLayout(){
       doc.nodes[id].children=[{...doc.nodes[id].children[0],text}];
     }
     const draw=await documentFlow(doc,runtime,{});
-    return {layout:projectLayout(draw,doc.sourceMap,request),pageCount:draw.pages.length,engineMs:performance.now()-started,source:'Core 0.5.5 layout + rustybuzz 0.20.1 / ICU4X 2.2.0 WASM'};
+    return {layout:projectLayout(draw,doc.sourceMap,request),pageCount:draw.pages.length,engineMs:performance.now()-started,source:'Core 0.5.6 layout + rustybuzz 0.20.1 / ICU4X 2.2.0 WASM'};
   };
 }

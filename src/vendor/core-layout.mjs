@@ -1,42 +1,19 @@
-// ../flowdoc-core/src/layout/formatLayout.ts
-var FormatStop = class extends Error {
-  constructor(reason, pending, completedNodeIds = []) {
-    super(reason);
-    this.reason = reason;
-    this.pending = pending;
-    this.completedNodeIds = completedNodeIds;
-  }
-  reason;
-  pending;
-  completedNodeIds;
-};
-function formatCursor(d, nodeId, kind, extra = {}) {
-  const s = d.sourceMap[nodeId];
-  return { kind, nodeId, sourceNodeId: s?.sourceId ?? nodeId, ...s?.groupId ? { groupId: s.groupId, groupIndex: s.groupIndex } : {}, ...s?.itemIndex === void 0 ? {} : { itemIndex: s.itemIndex }, ...s?.repeatId ? { repeatId: s.repeatId } : {}, ...extra };
-}
-function formatIdentity(f) {
-  return { version: 1, areaId: f.areaId, areaEntryIndex: f.areaEntryIndex, areaFormatId: f.areaFormatId, format: f.format };
-}
-function formatWarning(f, code, details) {
-  const base = { code, path: `areaFormats.${f.areaFormatId}.sizing`, sectionId: f.sectionId, action: "skipped" };
-  const key = code === "FORMAT_CONTENT_OMITTED" ? "formatOmission" : code === "FORMAT_FRAME_NOT_SHOWN" ? "formatFrameOmission" : "formatImageOmission";
-  const message = code === "FORMAT_CONTENT_OMITTED" ? "Format instance exceeded its fixed frame; remaining content was not shown" : code === "FORMAT_FRAME_NOT_SHOWN" ? "Format instance frame did not fit the current page and was not shown" : "Image frame exceeded printable page height and was not shown";
-  return { ...base, message, [key]: { ...formatIdentity(f), ...details } };
-}
-function instanceForNode(d, id) {
-  const s = d.sourceMap[id];
-  return s?.areaId === void 0 ? void 0 : d.formatInstances?.find((f) => f.sectionId === s.sectionId && f.areaId === s.areaId && f.areaEntryIndex === s.areaEntryIndex && f.areaFormatId === s.areaFormatId);
-}
-
-// ../flowdoc-core/src/composition/resolvedDocument.ts
+// ../verify-core-tables/src/composition/resolvedDocument.ts
 function toPt(length) {
   return length.unit === "mm" ? length.value * 72 / 25.4 : length.value;
 }
 
-// ../flowdoc-core/src/composition/linkContract.ts
+// ../verify-core-tables/src/composition/paperSize.ts
+var dimensions = { A4: [210 * 72 / 25.4, 297 * 72 / 25.4], Letter: [612, 792] };
+function paperSizePt({ size, orientation }) {
+  const [short, long] = dimensions[size];
+  return orientation === "landscape" ? [long, short] : [short, long];
+}
+
+// ../verify-core-tables/src/composition/linkContract.ts
 var linkLabel = (value) => value.type === "url" ? value.value : value.text;
 
-// ../flowdoc-core/src/fonts/types.ts
+// ../verify-core-tables/src/fonts/types.ts
 var FontError = class extends Error {
   constructor(code, path = "/font") {
     super("Requested font could not be used");
@@ -47,7 +24,7 @@ var FontError = class extends Error {
   path;
 };
 
-// ../flowdoc-core/src/fonts/selection.ts
+// ../verify-core-tables/src/fonts/selection.ts
 function fontIdForStyle(style, runtime) {
   if (runtime?.fontId) return runtime.fontId(style);
   if ("font" in style) throw new FontError(style.font.kind === "unselected" ? "FONT_NOT_SELECTED" : "FONT_FACE_UNAVAILABLE");
@@ -59,7 +36,7 @@ async function tryPrefixFit() {
   return false;
 }
 
-// ../flowdoc-core/src/layout/measureText.ts
+// ../verify-core-tables/src/layout/measureText.ts
 async function measureText(node, style, available, runtime, firstLineWidth = available) {
   let lineWidth = firstLineWidth;
   let raw = "", rawSpans = [];
@@ -96,7 +73,7 @@ async function measureText(node, style, available, runtime, firstLineWidth = ava
     const actualHeight = Math.max(lineHeight, shaped.ascentPt + shaped.descentPt, probe?.heightPt ?? 0);
     const baseline = runtime.spacingProbe?.baselineOffsetPt?.(id, style, actualHeight, shaped);
     if (baseline !== void 0 && (!Number.isFinite(baseline) || baseline < 0 || baseline > actualHeight)) throw new LayoutError(id, "Invalid spacing probe baseline");
-    lines.push({ heightPt: actualHeight, occupiedWidthPt: extent(shaped), run: { nodeId: id, kind: "glyph-run", text: text3, fontId, fontSizePt: size, lineHeightPt: actualHeight, baselineOffsetPt: baseline ?? probe?.baselineOffsetPt ?? shaped.ascentPt + (actualHeight - shaped.ascentPt - shaped.descentPt) / 2, color: "000000", bounds: { xPt: -Math.min(0, shaped.inkLeftPt ?? 0), yPt: 0, widthPt: advance, heightPt: actualHeight }, glyphs: shaped.glyphs, ...spans.length ? { sourceStart, ...shaped.glyphInkBoundsPt ? { glyphInkBoundsPt: shaped.glyphInkBoundsPt } : {}, links: spans.filter((s) => s.start < sourceStart + text3.length && s.end > sourceStart) } : {} } });
+    lines.push({ heightPt: actualHeight, occupiedWidthPt: extent(shaped), run: { nodeId: id, kind: "glyph-run", text: text3, fontId, fontSizePt: size, lineHeightPt: actualHeight, baselineOffsetPt: baseline ?? probe?.baselineOffsetPt ?? shaped.ascentPt + (actualHeight - shaped.ascentPt - shaped.descentPt) / 2, color: style.color?.toUpperCase() ?? "000000", ...style.underline ? { underline: true } : {}, bounds: { xPt: -Math.min(0, shaped.inkLeftPt ?? 0), yPt: 0, widthPt: advance, heightPt: actualHeight }, glyphs: shaped.glyphs, ...spans.length ? { sourceStart, ...shaped.glyphInkBoundsPt ? { glyphInkBoundsPt: shaped.glyphInkBoundsPt } : {}, links: spans.filter((s) => s.start < sourceStart + text3.length && s.end > sourceStart) } : {} } });
     lineWidth = available;
   };
   const text2 = raw.replace(/\r\n?/g, "\n").replace(/\t/g, " ");
@@ -135,7 +112,7 @@ async function measureText(node, style, available, runtime, firstLineWidth = ava
   return lines;
 }
 
-// ../flowdoc-core/src/layout/textFlow.ts
+// ../verify-core-tables/src/layout/textFlow.ts
 var LayoutError = class extends Error {
   constructor(nodeId, message, sectionId, path) {
     super(message);
@@ -150,7 +127,7 @@ var LayoutError = class extends Error {
   reason;
 };
 
-// ../flowdoc-core/src/composition/strokeStyle.ts
+// ../verify-core-tables/src/composition/strokeStyle.ts
 var TABLE_BORDER_SIDES = ["top", "right", "bottom", "left", "insideHorizontal", "insideVertical", "headerBottom"];
 var widthPt = (l) => l.unit === "mm" ? l.value * 72 / 25.4 : l.value;
 var strokeEnvelope = (s) => s.widthPt * (s.style === "double" ? 3 : 1);
@@ -170,171 +147,76 @@ function tableStrokeEnvelope(t) {
   return Math.max(0, ...active.map((side) => resolveTableStroke(t, side)).filter((s) => s.style !== "none").map(strokeEnvelope));
 }
 
-// ../flowdoc-core/src/layout/line.ts
+// ../verify-core-tables/src/layout/line.ts
 function measureRule(n, available) {
   const width = n.props.width ? toPt(n.props.width) : available, thickness = n.props.thickness ? toPt(n.props.thickness) : 0.5, before = n.props.spaceBefore ? toPt(n.props.spaceBefore) : 0, after = n.props.spaceAfter ? toPt(n.props.spaceAfter) : 0;
   if (![width, thickness, before, after].every(Number.isFinite) || width <= 0 || thickness <= 0 || before < 0 || after < 0 || width > available + 1e-6) throw new LayoutError(n.id, "Invalid horizontal line geometry");
   const stroke = resolveLineStroke(n), envelope = strokeEnvelope(stroke);
   return { offset: n.props.align === "right" ? available - width : n.props.align === "center" ? (available - width) / 2 : 0, width, thickness: envelope, before, height: before + envelope + after, color: stroke.color, stroke };
 }
-
-// ../flowdoc-core/src/template/pageNumbering.ts
-function normalizeNumbering(s) {
-  const n = s.numbering ?? { mode: s.role === "cover" ? "exclude" : "continue" };
-  return { ...n, visibility: s.role === "cover" ? "hide" : n.visibility ?? "show", ...n.mode === "restart" ? { startAt: n.startAt ?? 1 } : {} };
+function ruleBorder(nodeId, rule, left, top) {
+  if (rule.stroke.style === "none") return;
+  const inset = rule.stroke.style === "dotted" ? rule.stroke.widthPt / 2 : 0;
+  if (inset && rule.width <= 2 * inset) throw new LayoutError(nodeId, "Stroke exceeds line width");
+  const y = top + rule.before + rule.thickness / 2;
+  return { nodeId, x1Pt: left + rule.offset + inset, x2Pt: left + rule.offset + rule.width - inset, y1Pt: y, y2Pt: y, ...strokePaintProps(rule.stroke) };
 }
 
-// ../flowdoc-core/src/layout/systemPageCounting.ts
-function assignSystemPageNumbers(document, draw) {
-  if (![18, 19, 20].includes(document.nodeModelVersion))
-    return;
-  const sections = new Map(document.sections.map((s) => [s.sectionId, s])), seen = /* @__PURE__ */ new Set();
-  let last = 0, total = 0;
-  for (const page of draw.pages) {
-    const s = sections.get(page.sectionId);
-    if (!s)
-      throw new LayoutError("page", "Unknown page Section", page.sectionId);
-    const n = normalizeNumbering(s), first = !seen.has(s.sectionId);
-    seen.add(s.sectionId);
-    let current = null;
-    if (n.mode !== "exclude") {
-      current = first && n.mode === "restart" ? n.startAt : last + 1;
-      if (!Number.isSafeInteger(current) || current < 1)
-        throw new LayoutError(s.rootIds[0] ?? "page", "Page number exceeds safe integer", s.sectionId, "numbering");
-      last = current;
-      total++;
-    }
-    page.pageNumbering = { current, total: 0, visibility: page.pageRole === "cover" || page.pageRole === "blank" ? "hide" : n.visibility };
-    page.countedPageNumber = current;
+// ../verify-core-tables/src/composition/columnRules.ts
+function columnRuleTable(section, document) {
+  const table = document.nodes[section.rootIds[0]];
+  return table?.type === "table" && table.props.extendVerticalBordersToBodyEnd ? table : void 0;
+}
+
+// ../verify-core-tables/src/layout/formatLayout.ts
+var FormatStop = class extends Error {
+  constructor(reason, pending, completedNodeIds = []) {
+    super(reason);
+    this.reason = reason;
+    this.pending = pending;
+    this.completedNodeIds = completedNodeIds;
   }
-  for (const page of draw.pages)
-    page.pageNumbering.total = total;
+  reason;
+  pending;
+  completedNodeIds;
+};
+function formatCursor(d, nodeId, kind, extra = {}) {
+  const s = d.sourceMap[nodeId];
+  return { kind, nodeId, sourceNodeId: s?.sourceId ?? nodeId, ...s?.groupId ? { groupId: s.groupId, groupIndex: s.groupIndex } : {}, ...s?.itemIndex === void 0 ? {} : { itemIndex: s.itemIndex }, ...s?.repeatId ? { repeatId: s.repeatId } : {}, ...extra };
+}
+function formatIdentity(f) {
+  return { version: 1, areaId: f.areaId, areaEntryIndex: f.areaEntryIndex, areaFormatId: f.areaFormatId, format: f.format };
+}
+function formatWarning(f, code, details) {
+  const base = { code, path: `areaFormats.${f.areaFormatId}.sizing`, sectionId: f.sectionId, action: "skipped" };
+  const key = code === "FORMAT_CONTENT_OMITTED" ? "formatOmission" : code === "FORMAT_FRAME_NOT_SHOWN" ? "formatFrameOmission" : "formatImageOmission";
+  const message = code === "FORMAT_CONTENT_OMITTED" ? "Format instance exceeded its fixed frame; remaining content was not shown" : code === "FORMAT_FRAME_NOT_SHOWN" ? "Format instance frame did not fit the current page and was not shown" : "Image frame exceeded printable page height and was not shown";
+  return { ...base, message, [key]: { ...formatIdentity(f), ...details } };
+}
+function instanceForNode(d, id) {
+  const s = d.sourceMap[id];
+  return s?.areaId === void 0 ? void 0 : d.formatInstances?.find((f) => f.sectionId === s.sectionId && f.areaId === s.areaId && f.areaEntryIndex === s.areaEntryIndex && f.areaFormatId === s.areaFormatId);
 }
 
-// ../flowdoc-core/src/layout/measurePageFieldText.ts
-async function measurePageFieldText(node, style, width, runtime) {
-  const commands = [], slots = [];
-  let x = 0, y = 0, serial = 0, pending = [];
-  const newline = () => {
-    x = 0;
-    y += style.lineHeightPt;
-  };
-  const flush = async () => {
-    if (!pending.length) return;
-    const chunk = { ...node, children: pending };
-    let lines;
-    if (width - x < 1e-6) newline();
-    try {
-      lines = await measureText(chunk, style, width, runtime, width - x);
-    } catch (e) {
-      if (x === 0 || !(e instanceof LayoutError) || !/whole grapheme/.test(e.message)) throw e;
-      newline();
-      lines = await measureText(chunk, style, width, runtime);
-    }
-    for (const [i, line] of lines.entries()) {
-      if (i) newline();
-      if (line.run) {
-        commands.push({ ...line.run, id: `field-static-${serial++}`, bounds: { ...line.run.bounds, xPt: x + line.run.bounds.xPt, yPt: y } });
-        x += line.occupiedWidthPt ?? line.run.bounds.xPt + line.run.bounds.widthPt;
-      }
-    }
-    pending = [];
-  };
-  for (const c of node.children) {
-    if (c.type === "system-page-field") {
-      await flush();
-      const w = toPt(c.width);
-      if (w > width + 1e-6) throw new LayoutError(node.id, "Page field slot exceeds band width", void 0, "children." + c.id);
-      if (x + w > width + 1e-6) newline();
-      slots.push({ nodeId: node.id, fieldId: c.id, field: c.field, xPt: x, yPt: y, widthPt: w, style });
-      x += w;
-    } else if (c.type === "line-break") {
-      await flush();
-      newline();
-    } else pending.push(c);
+// ../verify-core-tables/src/composition/contents.ts
+var contentsTitle = (node) => node.children.map((c) => c.type === "system-page-field" ? "" : c.type === "text" ? c.text : c.type === "line-break" ? " " : linkLabel(c)).join("").replace(/\s+/gu, " ").trim();
+function collectContents(document, sectionId) {
+  const roots = document.sections.filter((s) => s.role !== "cover" && (sectionId === void 0 || s.sectionId === sectionId)).flatMap((s) => s.rootIds);
+  const result = [], pending = [...roots].reverse();
+  while (pending.length) {
+    const id = pending.pop(), node = document.nodes[id];
+    if (node.type === "text-block" && node.props.toc) {
+      const title = contentsTitle(node);
+      if (!title) throw new LayoutError(id, "Contents heading is empty");
+      result.push({ nodeId: id, anchorId: node.props.anchorId, level: node.props.toc.level, title });
+    } else if (node.type === "table") pending.push(...[...node.rowIds].reverse());
+    else if (node.type === "table-row") pending.push(...[...node.cellIds].reverse());
+    else if (node.type === "table-cell") pending.push(...[...node.childIds].reverse());
   }
-  await flush();
-  return { heightPt: y + style.lineHeightPt, commands, slots };
+  return result;
 }
 
-// ../flowdoc-core/src/layout/pageBands.ts
-function selectPageBands(modes, role, index) {
-  const show = (mode = "all") => role === "body" && (mode === "all" || mode === "first" && index === 0 || mode === "continuation" && index > 0);
-  return { header: show(modes.headerMode), footer: show(modes.footerMode) };
-}
-async function measurePageBand(b, styles, widthPt2, runtime, images) {
-  const out = { borders: [], heightPt: 0, commands: [], images: [], pageFields: [], pageTexts: [], numberBlocks: /* @__PURE__ */ new Set() };
-  let serial = 0;
-  const stack = async (ids, x, y, width) => {
-    let at = y;
-    for (const id of ids) {
-      const n = b.nodes[id];
-      if (n.type === "columns") {
-        const gap = n.props.gap ? toPt(n.props.gap) : 0, remaining = width - gap * (n.columns.length - 1), weight = n.columns.reduce((s2, c) => s2 + c.weight, 0);
-        if (remaining <= 0 || !Number.isFinite(weight)) throw new LayoutError(id, "Columns exceed page band width");
-        let cx = x, high = 0;
-        for (const c of n.columns) {
-          const cw = remaining * c.weight / weight;
-          high = Math.max(high, await stack(c.childIds, cx, at, cw));
-          cx += cw + gap;
-        }
-        at += high;
-      } else if (n.type === "line") {
-        const m = measureRule(n, width);
-        if (m.stroke.style !== "none") {
-          const inset = m.stroke.style === "dotted" ? m.stroke.widthPt / 2 : 0;
-          if (inset && m.width <= inset * 2) throw new LayoutError(id, "Stroke exceeds page band line width");
-          out.borders.push({ nodeId: id, x1Pt: x + m.offset + inset, x2Pt: x + m.offset + m.width - inset, y1Pt: at + m.before + m.thickness / 2, y2Pt: at + m.before + m.thickness / 2, ...strokePaintProps(m.stroke) });
-        }
-        at += m.height;
-      } else if (n.type === "text-block" && n.props.pageFieldLayout === "compact") {
-        out.numberBlocks.add(n.id);
-        const style = styles[n.props.textStyleId];
-        out.pageTexts.push({ node: n, style, xPt: x, yPt: at, widthPt: width });
-        at += style.lineHeightPt;
-      } else if (n.type === "text-block" && n.children.some((c) => c.type === "system-page-field")) {
-        out.numberBlocks.add(n.id);
-        const m = await measurePageFieldText(n, styles[n.props.textStyleId], width, runtime);
-        for (const run of m.commands) out.commands.push({ ...run, id: `band-run-${serial++}`, bounds: { ...run.bounds, xPt: x + run.bounds.xPt, yPt: at + run.bounds.yPt } });
-        for (const slot of m.slots) out.pageFields.push({ ...slot, xPt: x + slot.xPt, yPt: at + slot.yPt });
-        at += m.heightPt;
-      } else if (n.type === "text-block") {
-        for (const line of await measureText(n, styles[n.props.textStyleId], width, runtime)) {
-          if (line.run) out.commands.push({ ...line.run, id: `band-run-${serial++}`, bounds: { ...line.run.bounds, xPt: x + line.run.bounds.xPt + (n.props.textAlign === "center" ? (width - (line.occupiedWidthPt ?? 0)) / 2 : n.props.textAlign === "right" ? width - (line.occupiedWidthPt ?? 0) : 0), yPt: at } });
-          at += line.heightPt;
-        }
-      } else {
-        const fw = toPt(n.props.width), fh = toPt(n.props.height);
-        if (fw > width + 1e-6) throw new LayoutError(id, "Image frame exceeds page band width");
-        const image = Object.hasOwn(images, n.props.resourceId) ? images[n.props.resourceId] : void 0;
-        if (image) {
-          const scale = Math.min(fw / image.width, fh / image.height), w = image.width * scale, h = image.height * scale, dx = n.props.align === "right" ? width - fw : n.props.align === "center" ? (width - fw) / 2 : 0;
-          out.images.push({ nodeId: id, resourceId: n.props.resourceId, xPt: x + dx + (fw - w) / 2, yPt: at + (fh - h) / 2, widthPt: w, heightPt: h });
-        }
-        at += fh;
-      }
-    }
-    return at - y;
-  };
-  const measured = await stack(b.rootIds, 0, 0, widthPt2), minimum = styles[b.baseTextStyleId].lineHeightPt, s = b.sizing;
-  out.heightPt = Math.max(measured, minimum, s?.mode === "content" && s.minHeight ? toPt(s.minHeight) : 0);
-  const ceiling = s?.mode === "fixed" ? toPt(s.height) : s?.mode === "content" && s.maxHeight ? toPt(s.maxHeight) : Infinity;
-  if (out.heightPt > ceiling + 1e-6) throw new LayoutError(b.rootIds[0] ?? "page-band", "Page band exceeds configured height");
-  if (s?.mode === "fixed") out.heightPt = ceiling;
-  return out;
-}
-
-// ../flowdoc-core/src/layout/fixedTextBlock.ts
-async function measureFixedTextBlock(node, style, widthPt2, runtime) {
-  const heightPt = toPt(node.props.height);
-  const lines = node.children.length ? await measureText(node, style, widthPt2, runtime) : [];
-  const used = lines.reduce((sum, line) => sum + line.heightPt, 0);
-  if (used > heightPt + 1e-6) throw new LayoutError(node.id, "Text exceeds reserved height");
-  const remaining = Math.max(0, heightPt - used);
-  return { lines, heightPt, offsetPt: node.props.verticalAlign === "bottom" ? remaining : node.props.verticalAlign === "center" ? remaining / 2 : 0 };
-}
-
-// ../flowdoc-core/src/composition/tableGrid.ts
+// ../verify-core-tables/src/composition/tableGrid.ts
 var TableGridError = class extends Error {
   constructor(nodeId, property) {
     super("Invalid table grid: " + property);
@@ -389,7 +271,205 @@ function resolveTableGrid(table, nodes) {
   return { rowIds: table.rowIds, columnCount: table.columns.length, explicit, cells };
 }
 
-// ../flowdoc-core/src/layout/measureCellContent.ts
+// ../verify-core-tables/src/template/pageBands.ts
+var hasBandTables = (band) => band?.rootIds.some((id) => band.nodes[id]?.type === "table") ?? false;
+function continuationBand(band) {
+  const excluded = new Set(band.firstPageOnly);
+  return excluded.size ? { ...band, rootIds: band.rootIds.filter((id) => !excluded.has(id)) } : band;
+}
+
+// ../verify-core-tables/src/template/pageNumbering.ts
+function normalizeNumbering(s) {
+  const n = s.numbering ?? { mode: s.role === "cover" ? "exclude" : "continue" };
+  return { ...n, visibility: s.role === "cover" ? "hide" : n.visibility ?? "show", ...n.mode === "restart" ? { startAt: n.startAt ?? 1 } : {} };
+}
+
+// ../verify-core-tables/src/layout/systemPageCounting.ts
+function assignSystemPageNumbers(document, draw) {
+  if (![18, 19, 20].includes(document.nodeModelVersion))
+    return;
+  const sections = new Map(document.sections.map((s) => [s.sectionId, s])), seen = /* @__PURE__ */ new Set();
+  let last = 0, total = 0;
+  for (const page of draw.pages) {
+    const s = sections.get(page.sectionId);
+    if (!s)
+      throw new LayoutError("page", "Unknown page Section", page.sectionId);
+    const n = normalizeNumbering(s), first = !seen.has(s.sectionId);
+    seen.add(s.sectionId);
+    let current = null;
+    if (n.mode !== "exclude") {
+      current = first && n.mode === "restart" ? n.startAt : last + 1;
+      if (!Number.isSafeInteger(current) || current < 1)
+        throw new LayoutError(s.rootIds[0] ?? "page", "Page number exceeds safe integer", s.sectionId, "numbering");
+      last = current;
+      total++;
+    }
+    page.pageNumbering = { current, total: 0, visibility: page.pageRole === "cover" || page.pageRole === "blank" ? "hide" : n.visibility };
+    page.countedPageNumber = current;
+  }
+  for (const page of draw.pages)
+    page.pageNumbering.total = total;
+}
+
+// ../verify-core-tables/src/layout/measurePageFieldText.ts
+async function measurePageFieldText(node, style, width, runtime) {
+  const commands = [], slots = [];
+  let x = 0, y = 0, serial = 0, pending = [];
+  const newline = () => {
+    x = 0;
+    y += style.lineHeightPt;
+  };
+  const flush = async () => {
+    if (!pending.length) return;
+    const chunk = { ...node, children: pending };
+    let lines;
+    if (width - x < 1e-6) newline();
+    try {
+      lines = await measureText(chunk, style, width, runtime, width - x);
+    } catch (e) {
+      if (x === 0 || !(e instanceof LayoutError) || !/whole grapheme/.test(e.message)) throw e;
+      newline();
+      lines = await measureText(chunk, style, width, runtime);
+    }
+    for (const [i, line] of lines.entries()) {
+      if (i) newline();
+      if (line.run) {
+        commands.push({ ...line.run, id: `field-static-${serial++}`, bounds: { ...line.run.bounds, xPt: x + line.run.bounds.xPt, yPt: y } });
+        x += line.occupiedWidthPt ?? line.run.bounds.xPt + line.run.bounds.widthPt;
+      }
+    }
+    pending = [];
+  };
+  for (const c of node.children) {
+    if (c.type === "system-page-field") {
+      await flush();
+      const w = toPt(c.width);
+      if (w > width + 1e-6) throw new LayoutError(node.id, "Page field slot exceeds band width", void 0, "children." + c.id);
+      if (x + w > width + 1e-6) newline();
+      slots.push({ nodeId: node.id, fieldId: c.id, field: c.field, xPt: x, yPt: y, widthPt: w, style });
+      x += w;
+    } else if (c.type === "line-break") {
+      await flush();
+      newline();
+    } else pending.push(c);
+  }
+  await flush();
+  return { heightPt: y + style.lineHeightPt, commands, slots };
+}
+
+// ../verify-core-tables/src/composition/resolveInlineStyle.ts
+function resolveInlineStyle(base, override, styles) {
+  let result = base;
+  const family = override?.familyStyleId && styles?.[override.familyStyleId];
+  if (family && "font" in base && "font" in family && base.font.kind === "library" && family.font.kind === "library") {
+    result = { ...base, font: { ...base.font, releaseId: family.font.releaseId } };
+  }
+  if (override?.color !== void 0) result = { ...result, color: override.color };
+  if (override?.underline !== void 0) result = { ...result, underline: override.underline };
+  if (override?.fontSizePt !== void 0) result = { ...result, fontSize: { unit: "pt", value: override.fontSizePt } };
+  if (override?.bold === void 0 && override?.italic === void 0) return result;
+  if ("font" in result) {
+    if (result.font.kind === "unselected") return result;
+    return { ...result, font: { ...result.font, weight: override.bold === void 0 ? result.font.weight : override.bold ? 700 : 400, style: override.italic === void 0 ? result.font.style : override.italic ? "italic" : "normal" } };
+  }
+  return { ...result, fontWeight: override.bold === void 0 ? result.fontWeight : override.bold ? "bold" : "normal", ...override.italic === void 0 ? {} : { fontStyle: override.italic ? "italic" : "normal" } };
+}
+
+// ../verify-core-tables/src/layout/measureStyledCell.ts
+async function measureStyledCell(node, styles, width, runtime) {
+  const base = node.props.textStyleId;
+  const effectiveStyles = /* @__PURE__ */ new Map();
+  const spans = [];
+  let text2 = "";
+  for (const child of node.children) {
+    if (child.type === "line-break") {
+      text2 += "\n";
+      continue;
+    }
+    if (child.type !== "text") throw new LayoutError(node.id, "Unsupported inline in styled cell");
+    const start = text2.length;
+    text2 += child.text.replace(/\r\n?/g, "\n").replace(/\t/g, " ");
+    const resolved = resolveInlineStyle(styles[child.textStyleId ?? base], child.styleOverride, styles);
+    const style = JSON.stringify(resolved);
+    effectiveStyles.set(style, resolved);
+    const color = resolved.color?.toUpperCase() ?? "000000";
+    const underline = resolved.underline ?? false;
+    const last = spans.at(-1);
+    if (last?.style === style && last.color === color && last.underline === underline && last.end === start) last.end = text2.length;
+    else spans.push({ start, end: text2.length, style, color, underline });
+  }
+  const boundaries = [...new Intl.Segmenter("th", { granularity: "grapheme" }).segment(text2)].map((g) => g.index);
+  boundaries.push(text2.length);
+  let index = 0;
+  for (const span of spans) {
+    while (boundaries[index] < span.start) index++;
+    span.start = boundaries[index];
+    while (boundaries[index] < span.end) index++;
+    span.end = boundaries[index];
+  }
+  const cache = /* @__PURE__ */ new Map();
+  async function line(start, end) {
+    let advance = 0, left = 0, right = 0, above = 0, below = 0;
+    const runs = [];
+    for (const span of spans) {
+      const a = Math.max(span.start, start), b = Math.min(span.end, end);
+      if (a >= b) continue;
+      const key = JSON.stringify([span.style, a, b]);
+      let piece = cache.get(key);
+      if (!piece) {
+        const part = { ...node, children: [{ id: node.id, type: "text", text: text2.slice(a, b) }] };
+        [piece] = await measureText(part, effectiveStyles.get(span.style), 1e8, runtime);
+        cache.set(key, piece);
+      }
+      const run = piece.run;
+      const shift = run.bounds.xPt;
+      left = Math.min(left, advance - shift);
+      right = Math.max(right, advance - shift + piece.occupiedWidthPt);
+      runs.push({ ...run, color: span.color, ...span.underline ? { underline: true } : {}, bounds: { ...run.bounds, xPt: advance } });
+      advance += run.bounds.widthPt;
+      const baseline = run.baselineOffsetPt;
+      above = Math.max(above, baseline);
+      below = Math.max(below, piece.heightPt - baseline);
+    }
+    const heightPt = runs.length ? above + below : styles[base].lineHeightPt;
+    for (const run of runs) {
+      run.bounds.xPt -= left;
+      run.bounds.heightPt = heightPt;
+      run.lineHeightPt = heightPt;
+      run.baselineOffsetPt = above;
+    }
+    return { runs, heightPt, occupiedWidthPt: right - left };
+  }
+  const result = [];
+  let offset = 0;
+  for (const paragraph of text2.split("\n")) {
+    if (!paragraph) result.push(await line(offset, offset));
+    const breaks = [.../* @__PURE__ */ new Set([...await runtime.breaks(paragraph), paragraph.length])].sort((a, b) => a - b);
+    let pos = 0;
+    while (pos < paragraph.length) {
+      let chosen = pos;
+      for (const boundary of breaks) {
+        if (boundary <= pos) continue;
+        if ((await line(offset + pos, offset + boundary)).occupiedWidthPt > width + 1e-6) break;
+        chosen = boundary;
+      }
+      if (chosen === pos) {
+        for (const g of new Intl.Segmenter("th", { granularity: "grapheme" }).segment(paragraph.slice(pos))) {
+          const boundary = pos + g.index + g.segment.length;
+          if ((await line(offset + pos, offset + boundary)).occupiedWidthPt > width + 1e-6) break;
+          chosen = boundary;
+        }
+      }
+      if (chosen === pos) throw new LayoutError(node.id, "A whole grapheme cannot fit the content width");
+      result.push(await line(offset + pos, offset + chosen));
+      pos = chosen;
+    }
+    offset += paragraph.length + 1;
+  }
+  return result;
+}
+
+// ../verify-core-tables/src/layout/measureCellContent.ts
 function resolveCellPadding(padding) {
   const side = (key) => padding?.[key] === void 0 ? 4 : toPt(padding[key]);
   return { top: side("top"), right: side("right"), bottom: side("bottom"), left: side("left") };
@@ -398,12 +478,20 @@ async function measureCellContent(d, childIds, contentWidth, runtime) {
   const items = [];
   for (const id of childIds) {
     const n = d.nodes[id];
-    if (n?.type === "text-block") for (const measured of await measureText(n, d.styles[n.props.textStyleId], contentWidth, runtime)) {
-      const remaining = contentWidth - (measured.occupiedWidthPt ?? 0), offset = n.props.textAlign === "center" ? remaining / 2 : n.props.textAlign === "right" ? remaining : 0;
-      const line = offset && measured.run ? { ...measured, run: { ...measured.run, bounds: { ...measured.run.bounds, xPt: measured.run.bounds.xPt + offset } } } : measured;
-      items.push({ kind: "text-line", nodeId: id, heightPt: line.heightPt, line });
-    }
-    else if (n?.type === "image") {
+    if (n?.type === "text-block") {
+      const inset = n.props.outline ? 2 : 0, width = contentWidth - 2 * inset;
+      if (inset && width <= 0) throw new LayoutError(id, "Text outline exceeds cell content width");
+      const lines = n.children.some((c) => c.type === "text" && (c.textStyleId || c.styleOverride)) ? await measureStyledCell(n, d.styles, width, runtime) : await measureText(n, d.styles[n.props.textStyleId], width, runtime);
+      for (const measured of lines) {
+        const remaining = width - (measured.occupiedWidthPt ?? 0), offset = inset + (n.props.textAlign === "center" ? remaining / 2 : n.props.textAlign === "right" ? remaining : 0);
+        if (offset && measured.runs) for (const run of measured.runs) run.bounds.xPt += offset;
+        const line = offset && measured.run ? { ...measured, run: { ...measured.run, bounds: { ...measured.run.bounds, xPt: measured.run.bounds.xPt + offset } } } : measured;
+        items.push({ kind: "text-line", nodeId: id, heightPt: line.heightPt, line });
+      }
+    } else if (n?.type === "line") {
+      const rule = measureRule(n, contentWidth);
+      items.push({ kind: "rule", nodeId: id, heightPt: rule.height, rule });
+    } else if (n?.type === "image") {
       const frameWidth = toPt(n.props.width), heightPt = toPt(n.props.height);
       if (frameWidth > contentWidth + 1e-6) throw new LayoutError(id, "Image frame exceeds cell content width");
       items.push({ kind: "image-frame", nodeId: id, heightPt, frameWidth, align: n.props.align ?? "left", resourceId: n.props.resourceId });
@@ -412,7 +500,7 @@ async function measureCellContent(d, childIds, contentWidth, runtime) {
   return items;
 }
 
-// ../flowdoc-core/src/layout/nativeTableProbe.ts
+// ../verify-core-tables/src/layout/nativeTableProbe.ts
 function nativeTableProbe(tableId, cell, runtime) {
   const box = runtime.spacingProbe?.nativeTableBox?.(tableId), padding = resolveCellPadding(cell.props.padding);
   if (box && (!Number.isFinite(box.borderPt) || box.borderPt < 0 || box.borderPt > 1)) throw new LayoutError(tableId, "Invalid native table border");
@@ -429,7 +517,7 @@ function nativeTableProbe(tableId, cell, runtime) {
   return { padding, item };
 }
 
-// ../flowdoc-core/src/layout/cellTableFlow.ts
+// ../verify-core-tables/src/layout/cellTableFlow.ts
 var eps = 1e-6;
 async function cellTableFlow(d, t, runtime, s) {
   const grid = resolveTableGrid(t, d.nodes), widths = t.columns.map((c) => toPt(c.width));
@@ -465,6 +553,17 @@ async function cellTableFlow(d, t, runtime, s) {
   }
   const headerCount = t.props.headerRowCount, headerCells = cells.filter((c) => c.row < headerCount);
   const body = cells.filter((c) => c.row >= headerCount).map((c) => ({ ...c, row: c.row - headerCount }));
+  const keptParagraphs = [];
+  for (const cell of body) {
+    for (let i = 0; i < cell.lines.length; ) {
+      const first2 = cell.lines[i++];
+      const block = d.nodes[first2.line.nodeId];
+      if (block?.type !== "text-block" || !block.props.keepTogether) continue;
+      let last = first2;
+      while (i < cell.lines.length && cell.lines[i].line.nodeId === block.id) last = cell.lines[i++];
+      if (last !== first2) keptParagraphs.push({ cell, first: first2, last });
+    }
+  }
   const labelsById = new Map(body.filter((c) => c.label).map((c) => [c.id, c]));
   const rowIds = t.rowIds.slice(headerCount);
   const rowPositions = new Map(rowIds.map((id, i) => [id, i]));
@@ -580,7 +679,7 @@ async function cellTableFlow(d, t, runtime, s) {
     const row = Math.min(rowIds.length - 1, Math.max(0, ys.findLastIndex((y) => y <= from + eps)));
     const cursors = unfinished.filter((c) => c.row <= row && c.row + c.rowSpan > row).map((c) => {
       const item = c.lines.find((l) => !l.drawn).line, extra = { tableId: t.id, rowId: rowIds[c.row], cellId: c.id };
-      return formatCursor(d, item.nodeId, item.kind === "image-frame" ? "image" : "text", { ...extra, ...item.kind === "text-line" ? { lineIndex: c.lines.filter((l) => l.line.nodeId === item.nodeId && l.drawn).length, ...item.line.run?.sourceStart === void 0 ? {} : { sourceOffset: item.line.run.sourceStart } } : {} });
+      return formatCursor(d, item.nodeId, item.kind === "image-frame" ? "image" : item.kind === "rule" ? "node" : "text", { ...extra, ...item.kind === "text-line" ? { lineIndex: c.lines.filter((l) => l.line.nodeId === item.nodeId && l.drawn).length, ...item.line.run?.sourceStart === void 0 ? {} : { sourceOffset: item.line.run.sourceStart } } : {} });
     });
     if (pendingLabel) {
       const c = pendingLabel;
@@ -683,6 +782,29 @@ async function cellTableFlow(d, t, runtime, s) {
     let paragraphCut = true;
     while (paragraphCut) {
       paragraphCut = false;
+      for (const { cell, first: firstItem, last } of keptParagraphs) {
+        if (firstItem.drawn) continue;
+        const base = g.ys[cell.row];
+        const start = base + firstItem.offset - cell.padding.top;
+        const end = base + last.offset + last.line.heightPt + cell.padding.bottom;
+        if (cut <= start + eps || cut >= end - eps) continue;
+        let before = Math.max(start, from);
+        let after = end;
+        for (let i = cell.row; i < cell.row + cell.rowSpan; i++) {
+          const row = d.nodes[rowIds[i]];
+          if (row?.type !== "table-row" || row.props.allowBreak) continue;
+          const top = g.ys[i], bottom = g.ys[i + 1];
+          if (before > top + eps && before < bottom - eps) before = Math.max(from, top);
+          if (after > top + eps && after < bottom - eps) after = bottom;
+        }
+        const nextHeader = t.props.repeatHeaderRows || first && before <= from + eps ? headerHeight : 0;
+        const freshCapacity = (s.nextCapacity ?? s.bottom - s.top) - nextHeader;
+        if (!s.bounded && (after - before > freshCapacity + eps || before <= from + eps && s.y <= s.top + eps && freshCapacity <= capacity + eps)) continue;
+        if (before < cut - eps) {
+          cut = before;
+          paragraphCut = true;
+        }
+      }
       for (const c of body) {
         const row = d.nodes[rowIds[c.row]];
         if (c.rowSpan !== 1 || c.label || row?.type !== "table-row" || !row.props.allowBreak) continue;
@@ -765,7 +887,131 @@ async function cellTableFlow(d, t, runtime, s) {
   if (body.some((c) => c.lines.some((l) => !l.drawn))) throw new LayoutError(t.id, "Merged table left pending content");
 }
 
-// ../flowdoc-core/src/layout/tableStart.ts
+// ../verify-core-tables/src/layout/pageBands.ts
+function selectPageBands(modes, role, index) {
+  const show = (mode = "all") => role === "body" && (mode === "all" || mode === "first" && index === 0 || mode === "continuation" && index > 0);
+  return { header: show(modes.headerMode), footer: show(modes.footerMode) };
+}
+async function measurePageBand(b, styles, widthPt2, runtime, images, pageHeightPt = 842) {
+  const out = { fills: [], borders: [], heightPt: 0, commands: [], images: [], pageFields: [], pageTexts: [], numberBlocks: /* @__PURE__ */ new Set() };
+  let serial = 0;
+  function emitImage(nodeId, resourceId, align, fw, fh, x, y, width) {
+    const image = Object.hasOwn(images, resourceId) ? images[resourceId] : void 0;
+    if (!image) return;
+    const scale = Math.min(fw / image.width, fh / image.height), w = image.width * scale, h = image.height * scale;
+    const dx = align === "right" ? width - fw : align === "center" ? (width - fw) / 2 : 0;
+    out.images.push({ nodeId, resourceId, xPt: x + dx + (fw - w) / 2, yPt: y + (fh - h) / 2, widthPt: w, heightPt: h });
+  }
+  const stack = async (ids, x, y, width) => {
+    let at = y;
+    for (const id of ids) {
+      const n = b.nodes[id];
+      if (n.type === "columns") {
+        const gap = n.props.gap ? toPt(n.props.gap) : 0, remaining = width - gap * (n.columns.length - 1), weight = n.columns.reduce((s2, c) => s2 + c.weight, 0);
+        if (remaining <= 0 || !Number.isFinite(weight)) throw new LayoutError(id, "Columns exceed page band width");
+        let cx = x, high = 0;
+        for (const c of n.columns) {
+          const cw = remaining * c.weight / weight;
+          high = Math.max(high, await stack(c.childIds, cx, at, cw));
+          cx += cw + gap;
+        }
+        at += high;
+      } else if (n.type === "line") {
+        const m = measureRule(n, width);
+        if (m.stroke.style !== "none") {
+          const inset = m.stroke.style === "dotted" ? m.stroke.widthPt / 2 : 0;
+          if (inset && m.width <= inset * 2) throw new LayoutError(id, "Stroke exceeds page band line width");
+          out.borders.push({ nodeId: id, x1Pt: x + m.offset + inset, x2Pt: x + m.offset + m.width - inset, y1Pt: at + m.before + m.thickness / 2, y2Pt: at + m.before + m.thickness / 2, ...strokePaintProps(m.stroke) });
+        }
+        at += m.height;
+      } else if (n.type === "text-block" && n.props.pageFieldLayout === "compact") {
+        out.numberBlocks.add(n.id);
+        const style = styles[n.props.textStyleId];
+        out.pageTexts.push({ node: n, style, xPt: x, yPt: at, widthPt: width });
+        at += style.lineHeightPt;
+      } else if (n.type === "text-block" && n.children.some((c) => c.type === "system-page-field")) {
+        out.numberBlocks.add(n.id);
+        const m = await measurePageFieldText(n, styles[n.props.textStyleId], width, runtime);
+        for (const run of m.commands) out.commands.push({ ...run, id: `band-run-${serial++}`, bounds: { ...run.bounds, xPt: x + run.bounds.xPt, yPt: at + run.bounds.yPt } });
+        for (const slot of m.slots) out.pageFields.push({ ...slot, xPt: x + slot.xPt, yPt: at + slot.yPt });
+        at += m.heightPt;
+      } else if (n.type === "text-block") {
+        for (const line of await measureText(n, styles[n.props.textStyleId], width, runtime)) {
+          if (line.run) out.commands.push({ ...line.run, id: `band-run-${serial++}`, bounds: { ...line.run.bounds, xPt: x + line.run.bounds.xPt + (n.props.textAlign === "center" ? (width - (line.occupiedWidthPt ?? 0)) / 2 : n.props.textAlign === "right" ? width - (line.occupiedWidthPt ?? 0) : 0), yPt: at } });
+          at += line.heightPt;
+        }
+      } else if (n.type === "table") {
+        const tableDocument = { nodes: b.nodes, styles, sourceMap: b.sourceMap };
+        const start = at;
+        const outlines = /* @__PURE__ */ new Map();
+        await cellTableFlow(tableDocument, n, runtime, {
+          top: start,
+          bottom: pageHeightPt,
+          left: x,
+          availableWidth: width,
+          get y() {
+            return at;
+          },
+          set y(value) {
+            at = value;
+          },
+          nextPage() {
+            throw new LayoutError(id, "Table exceeds available page band height");
+          },
+          fill(xPt, yPt, widthPt3, heightPt, color, nodeId) {
+            out.fills.push({ xPt, yPt, widthPt: widthPt3, heightPt, color, nodeId });
+          },
+          border(x1Pt, y1Pt, x2Pt, y2Pt, nodeId, stroke) {
+            if (stroke) out.borders.push({ x1Pt, y1Pt, x2Pt, y2Pt, nodeId, ...strokePaintProps(stroke) });
+          },
+          emitItem(item, left, y2, available) {
+            if (item.kind === "text-line") {
+              const node = b.nodes[item.nodeId];
+              if (node?.type === "text-block" && node.props.outline) {
+                const box = outlines.get(node.id), bottom = y2 + item.heightPt - 0.25;
+                if (box) box.bottom = bottom;
+                else outlines.set(node.id, { left: left + 0.25, right: left + available - 0.25, top: y2 + 0.25, bottom });
+              }
+              const run = item.line.run;
+              if (run) out.commands.push({ ...run, id: `band-run-${serial++}`, bounds: { ...run.bounds, xPt: left + run.bounds.xPt, yPt: y2 } });
+            } else if (item.kind === "rule") {
+              const border = ruleBorder(item.nodeId, item.rule, left, y2);
+              if (border) out.borders.push(border);
+            } else emitImage(item.nodeId, item.resourceId, item.align, item.frameWidth, item.heightPt, left, y2, available);
+          }
+        });
+        for (const [nodeId, { left, right, top, bottom }] of outlines) {
+          for (const [x1Pt, y1Pt, x2Pt, y2Pt] of [[left, top, right, top], [right, top, right, bottom], [left, bottom, right, bottom], [left, top, left, bottom]])
+            out.borders.push({ nodeId, x1Pt, y1Pt, x2Pt, y2Pt, ...strokePaintProps({ style: "single", widthPt: 0.5, color: "000000" }) });
+        }
+      } else if (n.type === "image") {
+        const fw = toPt(n.props.width), fh = toPt(n.props.height);
+        if (fw > width + 1e-6) throw new LayoutError(id, "Image frame exceeds page band width");
+        emitImage(id, n.props.resourceId, n.props.align, fw, fh, x, at, width);
+        at += fh;
+      } else throw new LayoutError(id, "Unsupported page band root");
+    }
+    return at - y;
+  };
+  const measured = await stack(b.rootIds, 0, 0, widthPt2), minimum = styles[b.baseTextStyleId].lineHeightPt, s = b.sizing;
+  out.heightPt = Math.max(measured, minimum, s?.mode === "content" && s.minHeight ? toPt(s.minHeight) : 0);
+  const ceiling = s?.mode === "fixed" ? toPt(s.height) : s?.mode === "content" && s.maxHeight ? toPt(s.maxHeight) : Infinity;
+  if (out.heightPt > ceiling + 1e-6) throw new LayoutError(b.rootIds[0] ?? "page-band", "Page band exceeds configured height");
+  if (s?.mode === "fixed") out.heightPt = ceiling;
+  return out;
+}
+
+// ../verify-core-tables/src/layout/fixedTextBlock.ts
+async function measureFixedTextBlock(node, style, widthPt2, runtime) {
+  const heightPt = toPt(node.props.height);
+  const lines = node.children.length ? await measureText(node, style, widthPt2, runtime) : [];
+  const used = lines.reduce((sum, line) => sum + line.heightPt, 0);
+  if (used > heightPt + 1e-6) throw new LayoutError(node.id, "Text exceeds reserved height");
+  const remaining = Math.max(0, heightPt - used);
+  return { lines, heightPt, offsetPt: node.props.verticalAlign === "bottom" ? remaining : node.props.verticalAlign === "center" ? remaining / 2 : 0 };
+}
+
+// ../verify-core-tables/src/layout/tableStart.ts
 async function tableStartHeight(d, t, runtime) {
   const grid = resolveTableGrid(t, d.nodes), widths = t.columns.map((c) => toPt(c.width));
   const count = Math.min(grid.rowIds.length, t.props.headerRowCount + 1), heights = Array.from({ length: count }, () => 0);
@@ -787,25 +1033,7 @@ async function tableStartHeight(d, t, runtime) {
   return heights.reduce((sum, h) => sum + h + stroke, 0);
 }
 
-// ../flowdoc-core/src/composition/contents.ts
-var contentsTitle = (node) => node.children.map((c) => c.type === "system-page-field" ? "" : c.type === "text" ? c.text : c.type === "line-break" ? " " : linkLabel(c)).join("").replace(/\s+/gu, " ").trim();
-function collectContents(document, sectionId) {
-  const roots = document.sections.filter((s) => s.role !== "cover" && (sectionId === void 0 || s.sectionId === sectionId)).flatMap((s) => s.rootIds);
-  const result = [], pending = [...roots].reverse();
-  while (pending.length) {
-    const id = pending.pop(), node = document.nodes[id];
-    if (node.type === "text-block" && node.props.toc) {
-      const title = contentsTitle(node);
-      if (!title) throw new LayoutError(id, "Contents heading is empty");
-      result.push({ nodeId: id, anchorId: node.props.anchorId, level: node.props.toc.level, title });
-    } else if (node.type === "table") pending.push(...[...node.rowIds].reverse());
-    else if (node.type === "table-row") pending.push(...[...node.cellIds].reverse());
-    else if (node.type === "table-cell") pending.push(...[...node.childIds].reverse());
-  }
-  return result;
-}
-
-// ../flowdoc-core/src/layout/measureContents.ts
+// ../verify-core-tables/src/layout/measureContents.ts
 var CONTENTS_INDENT_PT = 12;
 var CONTENTS_GAP_PT = 12;
 var CONTENTS_NUMBER_WIDTH_PT = 36;
@@ -821,7 +1049,7 @@ async function measureContents(node, entries, style, available, runtime) {
   return out;
 }
 
-// ../flowdoc-core/src/layout/documentFlow.ts
+// ../verify-core-tables/src/layout/documentFlow.ts
 var epsilon = 1e-6;
 async function documentFlow(d, runtime, images = {}, bounds) {
   const warnings = [];
@@ -832,12 +1060,13 @@ async function documentFlow(d, runtime, images = {}, bounds) {
     let widthPt2 = 0, heightPt = 0, left = 0, top = 0, bottom = 0, available = 0, innerTop = 0, innerBottom = 0;
     const limit = () => fixed?.end ?? bottom;
     let modes = {}, bands = {};
+    let continuationBands = {};
+    let bodySideBorders = false;
+    let columnRules;
     let activeBands = {};
     const bandCache = /* @__PURE__ */ new Map();
     const setPage = (page) => {
-      const [w, h] = page.orientation === "portrait" ? [210, 297] : [297, 210];
-      widthPt2 = w * 72 / 25.4;
-      heightPt = h * 72 / 25.4;
+      [widthPt2, heightPt] = paperSizePt(page);
       left = toPt(page.margin.left);
       top = toPt(page.margin.top);
       bottom = heightPt - toPt(page.margin.bottom);
@@ -877,7 +1106,9 @@ async function documentFlow(d, runtime, images = {}, bounds) {
       return p ? { left: toPt(p.left), width: widthPt2 - toPt(p.left) - toPt(p.right), edge: kind === "header" ? toPt(p.offset) : heightPt - toPt(p.offset) } : { left, width: available, edge: kind === "header" ? innerTop : innerBottom };
     };
     const geometry = (index) => {
-      const shown = selectPageBands(modes, pageRole, index), h = shown.header ? bands.header : void 0, f = shown.footer ? bands.footer : void 0;
+      const shown = selectPageBands(modes, pageRole, index);
+      const h = shown.header ? index === 0 ? bands.header : continuationBands.header : void 0;
+      const f = shown.footer ? index === 0 ? bands.footer : continuationBands.footer : void 0;
       const hy = bandRegion("header").edge, fy = bandRegion("footer").edge - (f?.heightPt ?? 0);
       for (const [kind, m, at] of [["header", h, hy], ["footer", f, fy]])
         if (m && (at < 0 || at + m.heightPt > heightPt + epsilon))
@@ -889,7 +1120,9 @@ async function documentFlow(d, runtime, images = {}, bounds) {
       const probeBottom = runtime.spacingProbe?.bodyBottomPt?.(sectionId);
       if (probeBottom !== void 0 && (!Number.isFinite(probeBottom) || probeBottom <= nt || probeBottom > heightPt)) throw new LayoutError(activeNode, "Invalid spacing probe body bottom");
       const nb = Math.min(f ? Math.min(innerBottom, fy - fg) : innerBottom, probeBottom ?? heightPt);
-      if (Math.max((h ? h.heightPt + hg : 0) + (f ? f.heightPt + fg : 0), nt - innerTop + innerBottom - nb) > (innerBottom - innerTop) * 0.4 + epsilon)
+      const withTables = !!(h && hasBandTables(activeBands.header) || f && hasBandTables(activeBands.footer));
+      if (nb <= nt + epsilon) throw new LayoutError(activeNode, "Page bands leave no body space", sectionId);
+      if (!withTables && Math.max((h ? h.heightPt + hg : 0) + (f ? f.heightPt + fg : 0), nt - innerTop + innerBottom - nb) > (innerBottom - innerTop) * 0.4 + epsilon)
         throw new LayoutError((h ? activeBands.header : activeBands.footer)?.rootIds[0] ?? activeNode, "Page bands exceed 40 percent of inner page height", sectionId, (h ? "header" : "footer") + ".sizing");
       return { top: nt, bottom: nb, h, f, hy, fy };
     };
@@ -905,9 +1138,38 @@ async function documentFlow(d, runtime, images = {}, bounds) {
       current = { ...{ pageRole }, widthPt: widthPt2, heightPt, backgroundColor: "FFFFFF", commands: [], ...sectionId === void 0 ? {} : { sectionId, sectionPageIndex: sectionPageIndex++ } };
       pages.push(current);
       y = top;
+      if (bodySideBorders && sectionId) {
+        const y1Pt = g.h ? g.hy + g.h.heightPt : g.top;
+        const y2Pt = g.f ? g.fy : g.bottom;
+        if (y2Pt > y1Pt) current.borders = [left, left + available].map((x) => ({
+          nodeId: sectionId,
+          x1Pt: x,
+          x2Pt: x,
+          y1Pt,
+          y2Pt,
+          widthPt: 0.5,
+          color: "000000"
+        }));
+      }
+      if (columnRules) {
+        const { table: table2, xs } = columnRules, stroke = resolveTableStroke(table2, "insideVertical");
+        current.borders ??= [];
+        for (const x of xs) current.borders.push({
+          nodeId: table2.id,
+          x1Pt: x,
+          x2Pt: x,
+          y1Pt: g.top,
+          y2Pt: g.bottom,
+          ...strokePaintProps(stroke)
+        });
+      }
       for (const [kind, m, at] of [["header", g.h, g.hy], ["footer", g.f, g.fy]]) {
         if (!m)
           continue;
+        if (m.fills.length) {
+          current.fills ??= [];
+          for (const f of m.fills) current.fills.push({ ...f, xPt: bandRegion(kind).left + f.xPt, yPt: at + f.yPt });
+        }
         if (m.borders.length) {
           current.borders ??= [];
           for (const b of m.borders)
@@ -936,14 +1198,14 @@ async function documentFlow(d, runtime, images = {}, bounds) {
         throw new LayoutError(id, "Item exceeds page content height");
     };
     const emitLine = (line, x, at) => {
-      if (line.run)
-        current.commands.push({ ...line.run, id: `run-${serial++}`, bounds: { ...line.run.bounds, xPt: x + line.run.bounds.xPt, yPt: at } });
+      for (const run of line.runs ?? (line.run ? [line.run] : []))
+        current.commands.push({ ...run, id: `run-${serial++}`, bounds: { ...run.bounds, xPt: x + run.bounds.xPt, yPt: at } });
     };
     const measureBlock = async (id, width) => {
       const n = d.nodes[id];
       if (n?.type !== "text-block")
         throw new LayoutError(id, "Expected a TextBlock");
-      return measureText(n, d.styles[n.props.textStyleId], width, runtime);
+      return n.children.some((child) => child.type === "text" && (child.textStyleId || child.styleOverride)) ? measureStyledCell(n, d.styles, width, runtime) : measureText(n, d.styles[n.props.textStyleId], width, runtime);
     };
     const table = async (t) => {
       const bounded = !!fixed;
@@ -990,6 +1252,11 @@ async function documentFlow(d, runtime, images = {}, bounds) {
               emitLine(item.line, x, at);
               return;
             }
+            if (item.kind === "rule") {
+              const border = ruleBorder(item.nodeId, item.rule, x, at);
+              if (border) (current.borders ??= []).push(border);
+              return;
+            }
             const image = Object.hasOwn(images, item.resourceId) ? images[item.resourceId] : void 0;
             if (!image)
               return;
@@ -1032,7 +1299,15 @@ async function documentFlow(d, runtime, images = {}, bounds) {
       innerBottom = bottom;
       modes = section;
       bands = {};
+      continuationBands = {};
       activeBands = section;
+      bodySideBorders = section.bodySideBorders === true;
+      const ruleTable = columnRuleTable(section, d);
+      columnRules = void 0;
+      if (ruleTable) {
+        let x = left;
+        columnRules = { table: ruleTable, xs: ruleTable.columns.slice(0, -1).map(({ width }) => x += toPt(width)) };
+      }
       if (pageRole === "body")
         for (const k of ["header", "footer"]) {
           const b = activeBands[k];
@@ -1041,19 +1316,24 @@ async function documentFlow(d, runtime, images = {}, bounds) {
           const region = bandRegion(k);
           if (region.width <= 0)
             throw new LayoutError(b.rootIds[0] ?? "page-band", "Page band has no available width", sectionId, k + ".placement");
-          const key = sectionId + ":" + k + ":" + region.width;
-          let m = bandCache.get(key);
-          if (!m) {
+          const measure = async (band, variant) => {
+            const key = `${sectionId}:${k}:${region.width}:${variant}`;
+            const cached = bandCache.get(key);
+            if (cached) return cached;
+            let m;
             try {
-              m = await measurePageBand(b, d.styles, region.width, runtime, images);
+              m = await measurePageBand(band, d.styles, region.width, runtime, images, heightPt);
             } catch (e) {
               if (e instanceof LayoutError)
                 throw new LayoutError(e.nodeId, e.message, sectionId, k + ".nodes." + e.nodeId + (e.path ? "." + e.path : ""));
               throw e;
             }
             bandCache.set(key, m);
-          }
-          bands[k] = m;
+            return m;
+          };
+          const continuation = continuationBand(b);
+          if (modes[`${k}Mode`] !== "continuation") bands[k] = await measure(b, "first");
+          if (modes[`${k}Mode`] !== "first") continuationBands[k] = continuation === b && bands[k] ? bands[k] : await measure(continuation, "continuation");
         }
       nextPage();
       let pendingBreak = false;
@@ -1117,7 +1397,9 @@ async function documentFlow(d, runtime, images = {}, bounds) {
           let lineIndex = 0;
           for (const line of await measureBlock(id, available)) {
             ensureHeight(line.heightPt, id, pending(id, "text", { lineIndex, ...line.run?.sourceStart === void 0 ? {} : { sourceOffset: line.run.sourceStart } }));
-            emitLine(line, left, y);
+            const remaining = available - (line.occupiedWidthPt ?? 0);
+            const offset = n.props.textAlign === "center" ? remaining / 2 : n.props.textAlign === "right" ? remaining : 0;
+            emitLine(line, left + offset, y);
             y += line.heightPt;
             lineIndex++;
           }
@@ -1282,7 +1564,7 @@ async function documentFlow(d, runtime, images = {}, bounds) {
   }
 }
 
-// ../flowdoc-core/src/runtime/scriptSpans.ts
+// ../verify-core-tables/src/runtime/scriptSpans.ts
 function scriptSpans(text2) {
   const whole = [{ text: text2, start: 0, end: text2.length }];
   if (!text2.isWellFormed() || /\p{Bidi_Control}/u.test(text2) || [...text2].some((ch) => !/[\p{Script_Extensions=Thai}\p{Script_Extensions=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(ch))) return whole;
@@ -1301,7 +1583,7 @@ function scriptSpans(text2) {
   return spans;
 }
 
-// ../flowdoc-core/src/runtime/cacheTextRuntime.ts
+// ../verify-core-tables/src/runtime/cacheTextRuntime.ts
 function cacheTextRuntime(base, limits = { maxBytes: 8 * 1024 * 1024, maxEntries: 8192 }) {
   const entries = /* @__PURE__ */ new Map();
   let bytes = 0, disposed = false;

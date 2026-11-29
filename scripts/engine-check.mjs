@@ -1,4 +1,4 @@
-// Read-only instrumentation of the release-equivalent Core 0.5.5 package.
+// Read-only instrumentation of the release-equivalent Core 0.5.6 package.
 import fs from 'node:fs';
 const root='/candidate/vendor/installed-core/package/dist/';
 const core=await import(root+'index.js');

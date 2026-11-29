@@ -2,8 +2,7 @@ import {spawn} from 'node:child_process';
 import readline from 'node:readline';
 
 const lab='/home/ubuntu/flowdoc-prosemirror-spike-20261107';
-const candidate='/home/ubuntu/flowdoc-audit-187957aecc2d/flowdoc-schema-freshapi-git055-complete-20261106/candidate';
-const image='sha256:07c71903922ef511587627683cb2a5041faa62273ee18da2cb52b434b5900388';
+const image='flowdoc-service:0.5.6';
 export function engineBridge() {
   let child,sequence=0;
   const pending=new Map();
@@ -14,7 +13,7 @@ export function engineBridge() {
   function start() {
     if(child)return;
     const proc=spawn('ssh.exe',['-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10','-i','C:/test/keyflow.key','ubuntu@129.221.205.23',
-      `sudo docker run --rm -i --network none --memory 1g --memory-swap 1g --cpus 2 --user 10001:10001 -v ${lab}:/spike:ro -v ${candidate}:/candidate:ro --entrypoint node ${image} /spike/scripts/engine-server.mjs`],{windowsHide:true});
+      `sudo docker run --rm -i --network none --memory 1g --memory-swap 1g --cpus 2 --user 10001:10001 -v ${lab}:/spike:ro --entrypoint node ${image} /spike/scripts/engine-server.mjs`],{windowsHide:true});
     child=proc;
     proc.stdin.on('error',e=>{if(child===proc)stop(e.message)});
     readline.createInterface({input:proc.stdout}).on('line',line=>{

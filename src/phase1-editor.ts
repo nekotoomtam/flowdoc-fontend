@@ -1551,7 +1551,7 @@ const refreshStylePanel=installTemplateStyles({
   fonts:()=>listFonts()
 });
 type FontOption={releaseId:string;familyName:string;version:number;faces:{weight:number;style:string}[]};
-let cellRulesEnabled=false;
+let cellRulesEnabled=!!document.querySelector('meta[name="flowdoc-cell-rules"]');
 let workingPreviewEnabled=!!document.querySelector('meta[name="flowdoc-working-preview"]');
 const workingPreview=()=>workingPreviewEnabled&&isDirty()&&!sharedPreview&&!draft.readOnly;
 const previewEndpoint=()=>templateId?endpoint:editorApi+'/unsaved';

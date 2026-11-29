@@ -481,7 +481,7 @@ function prepareCatalog(login){
       empty.replaceChildren(title,hint);
     }
     for(const card of cards.querySelectorAll('.card-open')){
-      card.setAttribute('aria-label','เปิดโครงเอกสาร '+card.querySelector('.card-title').textContent);
+      card.setAttribute('aria-label',(card.disabled?'เห็นเฉพาะรายการ ':'เปิดโครงเอกสาร ')+card.querySelector('.card-title').textContent);
       const kind=card.querySelector('.card-kind'),meta=card.querySelector('.meta');
       if(meta&&kind)meta.hidden=meta.textContent===kind.textContent;
       const link=card.querySelector('.card-link');

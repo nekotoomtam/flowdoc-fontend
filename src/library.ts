@@ -79,6 +79,9 @@ function updatedAt(item: TemplateSummary) {
 }
 
 function accessLabel(item: TemplateSummary) {
+  if (company && item.canRead===false) {
+    return Array.isArray(item.publishedVersions)?'ดูได้เฉพาะรุ่นที่เผยแพร่':'เห็นเฉพาะรายการ';
+  }
   if (item.readOnly) return 'อ่านอย่างเดียว';
   return item.revision === null ? 'ยังไม่มีนิยามโครง' : 'ฉบับร่าง';
 }
@@ -544,9 +547,9 @@ function compareSavedDraft(parent:TemplateSummary,copy:TemplateSummary,version:n
 function canOpenDetails(item:TemplateSummary){
   return !company||item.canRead!==false||Array.isArray(item.publishedVersions);
 }
-function openDetails(item: TemplateSummary, updating=false) {
+function openDetails(item: TemplateSummary, updating=false, initialVersion?:number) {
   if(!canOpenDetails(item))return;
-  const selected=updating?Number(detail.dataset.selectedVersion):undefined;
+  const selected=updating?Number(detail.dataset.selectedVersion):initialVersion;
   clearIssuerPapers();
   if(location.hash.slice(1)!==item.templateId)history.pushState(null,'','#'+item.templateId);
   document.querySelector('#detail-name')!.textContent = item.name;
@@ -630,7 +633,7 @@ function card(item: TemplateSummary) {
     }
   }
   caption.prepend(text('span',latest?'แม่แบบที่เผยแพร่':accessLabel(item),'card-kind'));
-  caption.append(text('span','เปิดแม่แบบ →','card-link'));
+  if(!open.disabled)caption.append(text('span','เปิดแม่แบบ →','card-link'));
   open.append(thumbnail, caption);
 
   const menu = document.createElement('details');
@@ -640,14 +643,16 @@ function card(item: TemplateSummary) {
   toggle.onclick = () => closeMenus(menu);
   const actions = document.createElement('div');
   actions.className = 'menu-actions';
-  const view = text('button', phase1&&!item.readOnly?'รายละเอียดและรุ่นที่ใช้งาน':'เปิดดู');
+  const scopedCompany=company && !legacyCompany;
+  const viewLabel=scopedCompany?(latest?'ดูรุ่นที่เผยแพร่':item.canRead?'ดูร่าง':'ดูรายการรุ่นที่เผยแพร่'):undefined;
+  const view = text('button', viewLabel??(phase1&&!item.readOnly?'รายละเอียดและรุ่นที่ใช้งาน':'เปิดดู'));
   view.type = 'button';
   view.disabled=open.disabled;
   if(view.disabled)view.title='ไม่มีสิทธิ์เปิดอ่านโครงนี้';
-  view.onclick = () => { if(legacyCompany)openEditor(item);else openDetails(item); menu.open = false; };
+  view.onclick = () => { if(legacyCompany)openEditor(item);else openDetails(item,false,scopedCompany?latest:undefined); menu.open = false; };
   actions.append(view);
   for (const label of (phase1&&!item.readOnly?['แก้ไข']:[])) {
-    const action = text('button', label);
+    const action = text('button', scopedCompany?'แก้ร่าง':label);
     action.type = 'button';
     action.disabled = !phase1 || item.readOnly === true || label !== 'แก้ไข';
     if (!action.disabled) action.onclick = () => openEditor(item);
@@ -660,7 +665,8 @@ function card(item: TemplateSummary) {
       toggle.focus();
     }
   };
-  element.append(open, menu);
+  element.append(open);
+  if(!open.disabled)element.append(menu);
   return element;
 }
 

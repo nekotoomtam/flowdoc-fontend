@@ -282,3 +282,13 @@ dialog{background:var(--surface)}
 .library-paper-surface[data-failed] .paper-loading-message{position:static;width:auto;height:auto;clip-path:none}
 .library-paper-surface[data-failed] .paper-retry{display:block}
 @media(prefers-reduced-motion:reduce){.paper-placeholder::after{animation:none}}
+
+.paper-stage-stack{position:relative;min-width:0}
+.paper-stage-stack>.incoming-paper{position:absolute;inset:0 0 auto;visibility:hidden;pointer-events:none}
+.template-rail button[data-loading]{cursor:progress;text-decoration:underline;text-underline-offset:.3em;text-decoration-style:dotted}
+
+#cards[aria-busy=true]:empty{min-height:11rem;border-block:1px solid var(--line);background:
+  repeating-linear-gradient(to bottom,transparent 0 3.6rem,var(--line) 3.6rem calc(3.6rem + 1px)),
+  linear-gradient(to right,var(--surface-subtle),var(--surface) 64%)}
+
+.paper-stage-stack>.leaving-paper{position:absolute;inset:0 0 auto;z-index:1;pointer-events:none}

@@ -67,7 +67,7 @@ const newMode=!sharedPreview&&new URLSearchParams(location.search).get('new')===
 let templateId = new URLSearchParams(location.search).get('id');
 const fromTemplate=new URLSearchParams(location.search).get('from');
 if(!sharedPreview&&!paperOnly&&fromTemplate&&/^[a-f0-9-]{36}$/.test(fromTemplate)){
-  const details=document.createElement('a');details.href='/library.html?phase1=1#'+fromTemplate;
+  const details=document.createElement('a');details.href=q<HTMLAnchorElement>('editor-library-link').href.split('#')[0]+'#'+fromTemplate;
   details.textContent='รายละเอียดแม่แบบ';
   q('editor-library-link').after(document.createTextNode('　/　'),details);
 }

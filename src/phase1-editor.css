@@ -404,11 +404,11 @@ body:has(#editor) .editor-title nav button[aria-pressed=true]{background:var(--s
    and tool rows, even when their labels wrap. */
 @media(min-width:801px){
   body:has(#editor:not([hidden]))>.topbar{display:none}
-  main:has(#editor:not([hidden])){padding-top:0}
-  main:has(#editor:not([hidden])) .editor-title{padding:5px 0;min-height:55px}
-  main:has(#editor:not([hidden])) .editor-title>div:first-child{display:flex;align-items:baseline;column-gap:10px;flex-wrap:wrap}
-  main:has(#editor:not([hidden])) .editor-title h1{margin:0}
-  main:has(#editor:not([hidden])) #revision{margin:0}
+  :is(main:has(#editor:not([hidden])),body[data-editor-opening] main){padding-top:0}
+  :is(main:has(#editor:not([hidden])),body[data-editor-opening] main) .editor-title{padding:5px 0;min-height:55px}
+  :is(main:has(#editor:not([hidden])),body[data-editor-opening] main) .editor-title>div:first-child{display:flex;align-items:baseline;column-gap:10px;flex-wrap:wrap}
+  :is(main:has(#editor:not([hidden])),body[data-editor-opening] main) .editor-title h1{margin:0}
+  :is(main:has(#editor:not([hidden])),body[data-editor-opening] main) #revision{margin:0}
   #editor .workspace{display:flex;flex-direction:column;height:max(330px,calc(100dvh - var(--workbench-top,72px) - 5px))}
   #editor .definition-viewport{flex:1;height:auto;min-height:0;padding:3px 8px 5px}
 }
@@ -466,7 +466,7 @@ body:has(#editor) .editor-title nav button[aria-pressed=true]{background:var(--s
 .inspector-scroll #binding-inspector{border:0;border-radius:0;padding:9px 12px}
 .inspector-scroll #binding-name,.inspector-scroll #binding-return{display:inline-block;max-width:100%;margin:2px 3px 0 0;font-size:13px}
 @media(min-width:801px){
-  main:has(#editor:not([hidden])){padding-bottom:5px}
+  :is(main:has(#editor:not([hidden])),body[data-editor-opening] main){padding-bottom:5px}
   #editor{height:calc(100dvh - var(--workbench-top,72px) - 5px);min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
   #editor>.panel,#editor>.selection-inspector{box-sizing:border-box;height:100%;min-height:0;align-self:stretch}
   #editor>.panel:first-child{display:flex;flex-direction:column}
@@ -666,8 +666,7 @@ body[data-editor-opening] #editor[hidden] .region-loading{display:grid;align-con
 body[data-editor-opening] #editor[hidden] .sheet-loading{box-sizing:border-box;width:95%;aspect-ratio:210/297;margin:10px auto;background:var(--surface);padding:12% 9%;border:1px solid var(--line)}
 .sheet-loading i:first-child{width:32%}
 .sheet-loading i:nth-child(2){width:88%;height:1px}
-body[data-editor-opening] #editor[hidden] .selection-inspector>:not(.region-loading):not(#inspector-switch),
-body[data-editor-opening] #editor[hidden] #paper{display:none}
+body[data-editor-opening] #editor[hidden] .selection-inspector>:not(.region-loading):not(#inspector-switch){display:none}
 body[data-editor-opening] #editor[hidden] #inspector-switch{order:-1}
 body[data-editor-opening] #editor[hidden] :is(.paper-controls,.structure-tools,nav button){opacity:.45}
 @media(max-width:500px){body[data-editor-opening]:not(.library-paper) #editor[hidden]{display:flex!important}}
@@ -679,4 +678,34 @@ body[data-editor-opening] #editor[hidden] :is(.paper-controls,.structure-tools,n
 @media(prefers-reduced-motion:no-preference){
   .region-loading i{background-image:linear-gradient(105deg,transparent 32%,color-mix(in srgb,var(--surface) 42%,transparent) 50%,transparent 68%);background-repeat:no-repeat;background-size:65% 100%;background-position:-190% center;animation:region-sweep 1.9s ease-in-out .2s infinite}
   @keyframes region-sweep{to{background-position:300% center}}
+}
+
+body[data-editor-opening] #editor[hidden] #paper{--sheet-pt:1px}
+body[data-editor-opening] #editor[hidden] .sheet-loading{
+  width:calc(595.276 * var(--sheet-pt));height:calc(841.89 * var(--sheet-pt));margin:0 auto
+}
+.section-loading-tab{display:block;width:6rem;height:32px}
+body[data-editor-opening] #editor[hidden] #tag-tools{display:flex!important;visibility:hidden}
+body[data-editor-opening] #editor[hidden] #format-field-picker{display:inline-block!important}
+@media(max-width:800px){
+  body:not(.library-paper) .editor-title{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+  .editor-title #title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .editor-title #revision{min-height:1.5em;margin:0}
+  #editor>.selection-inspector{height:clamp(320px,49vh,520px);overflow:auto}
+  #editor>.panel:first-child{height:clamp(260px,48vh,520px);overflow:auto}
+}
+
+@media(min-width:801px){
+  body:not(.library-paper):is([data-editor-opening],:has(#editor:not([hidden]))){
+    height:100dvh;display:flex;flex-direction:column
+  }
+  body:not(.library-paper):is([data-editor-opening],:has(#editor:not([hidden])))>main{
+    flex:1;min-height:0;width:100%;box-sizing:border-box;display:flex;flex-direction:column
+  }
+  body:not(.library-paper) #editor{flex:1;min-height:0;height:auto}
+  body:not(.library-paper) #editor .workspace{height:100%;min-height:0}
+  .section-loading-tab{height:32px}
+}
+@media(max-width:800px){
+  .editor-title #revision{line-height:1.5;min-height:1.5em}
 }

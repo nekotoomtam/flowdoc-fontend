@@ -940,6 +940,7 @@ async function load(quiet=false) {
       setCompanyOwner(false);items=[];available=false;redraw=true;
       refreshCompanyDetail();
       status.textContent='คุณยังไม่มีสิทธิ์ดูโครงในบริษัทนี้';
+      window.dispatchEvent(new CustomEvent('flowdoc:workspace-unavailable',{detail:company}));
       return;
     }
     const body: {items?: unknown; error?: string; isOwner?: boolean; canCreate?:boolean; canImport?:boolean} = await response.json();
@@ -979,7 +980,7 @@ function recheckCompany(){
 }
 window.addEventListener('focus',recheckCompany);
 document.addEventListener('visibilitychange',recheckCompany);
-window.setInterval(()=>{if(detail.open)recheckCompany();},5000);
+window.setInterval(()=>{if(company)recheckCompany();},5000);
 
 document.addEventListener('click', event => {
   if (event.target instanceof Element && !event.target.closest('.menu')) closeMenus();

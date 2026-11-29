@@ -129,9 +129,16 @@ async function mountInvitations(){
     const b=button(label,fn),text=document.createElement('span');text.textContent=label;b.replaceChildren(icon(symbol),text);
     b.title=label;b.setAttribute('aria-label',label);nav.append(b);
   }
+  let teamCustomer;
   function showNavigation(){
     nav.replaceChildren();
     const company=new URLSearchParams(location.search).get('company');
+    if(teamCustomer&&(!company||teamCustomer===company)){
+      navItem('แท็กที่ทีมมอบ','list',async()=>{
+        try{const {showTeamTags}=await import('/team-tag-removal.js');await showTeamTags({open,content,status,button});}
+        catch{open('แท็กที่ทีมมอบ');status.textContent='โหลดรายการไม่ได้ กรุณาลองอีกครั้ง';}
+      });
+    }
     if(!company)return;
     const space=management.find(item=>item.company===company);
     if(!space)return;
@@ -168,7 +175,71 @@ async function mountInvitations(){
       if(css)element.className=css;
       return element;
     }
-    async function inspectAccess(presetLogin='',presetTag=''){
+    function sourceText(source){
+      if(source.kind==='owner')return 'เจ้าของบริษัท '+space.company;
+      if(source.kind==='creator')return 'ผู้สร้างโครงที่ยังมีสิทธิ์สร้างในบริษัท';
+      return tagName(source.tag)+' · '+(source.kind==='team'?'ทีม ':'บริษัท ')+source.issuer;
+    }
+    function companyImpactPanel(impact){
+      const panel=node('section','','access-impact');
+      panel.setAttribute('aria-label','ผลกระทบทั้งบริษัท');
+      panel.append(heading('ผลกระทบทั้งบริษัท · '+impact.documentCount+' โครง'));
+      const {groups,create}=impact;
+      function group(label,docs,hidden){
+        if(!docs.length&&!hidden)return;
+        const section=node('div');
+        section.append(node('strong',label));
+        const list=node('ul');
+        for(const d of docs){
+          if(!d.remainingSources){
+            list.append(node('li',d.name+' · '+d.actions.map(action=>accessLabels[action]??action).join(' · ')));
+            continue;
+          }
+          const item=node('li',d.name),bySource=new Map();
+          for(const action of d.actions){
+            const label=[...new Set(d.remainingSources[action].map(source=>sourceText(source)+
+              (source.via==='edit'&&action==='read'?' (จากสิทธิ์แก้ร่าง)':'')))].join(' / ');
+            if(!bySource.has(label))bySource.set(label,[]);
+            bySource.get(label).push(accessLabels[action]??action);
+          }
+          const details=node('ul');
+          for(const [source,labels] of bySource)details.append(node('li',labels.join(' · ')+' — '+source));
+          item.append(details);list.append(item);
+        }
+        if(hidden)list.append(node('li','อีก '+hidden+' โครงนอกคลังที่คุณเห็น'));
+        section.append(list);panel.append(section);
+      }
+      group('จะเสียสิทธิ์',groups.lost,groups.hiddenLostCount);
+      group('ยังมีสิทธิ์จากทางอื่น',groups.retained,groups.hiddenRetainedCount);
+      if(groups.unchangedCount)panel.append(node('span','ไม่มีสิทธิ์ที่เปลี่ยน '+groups.unchangedCount+' โครง'));
+      if(!impact.documentCount)panel.append(node('span','บริษัทยังไม่มีโครงเอกสาร'));
+      if(create.before)panel.append(node('span',create.after?'ยังสร้างโครงใหม่ได้':'จะเสียสิทธิ์สร้างโครงใหม่'));
+      return panel;
+    }
+    async function confirmDirectTag(login,tag,message=''){
+      title.textContent='ตรวจผลก่อนถอนแท็ก';
+      const box=node('section','','member-access');
+      content.replaceChildren(button('‹ กลับไปที่รายชื่อ',roster),box);
+      status.textContent=message||'กำลังตรวจสิทธิ์…';
+      const path=base+'/members/'+encodeURIComponent(login)+'/tags/'+encodeURIComponent(tag);
+      const res=await fetch(path+'/removal-impact').catch(()=>null);
+      if(!box.isConnected)return;
+      if(!res?.ok){status.textContent='อ่านผลกระทบไม่ได้ กรุณากลับไปตรวจรายชื่อ';return;}
+      const result=await res.json();
+      if(!box.isConnected)return;
+      status.textContent=message;
+      box.append(node('h3',login+' · '+tagName(tag)),companyImpactPanel(result));
+      const confirm=button('ยืนยันถอนแท็ก'+tagName(tag),async()=>{
+        confirm.disabled=true;
+        const reply=await fetch(path,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({impactToken:result.impactToken})}).catch(()=>null);
+        if(!box.isConnected)return;
+        if(reply?.status===409){await confirmDirectTag(login,tag,'สิทธิ์เปลี่ยนแล้ว กรุณาตรวจผลใหม่ก่อนยืนยัน');return;}
+        if(!reply?.ok){status.textContent='ตรวจผลการถอนไม่ได้ กรุณากลับไปตรวจรายชื่อ';return;}
+        await roster();status.textContent='ถอนแท็ก'+tagName(tag)+' จาก '+login+' แล้ว';
+      });
+      confirm.disabled=!result.impactToken;box.append(confirm);
+    }
+    async function inspectAccess(){
       title.textContent='ตรวจสิทธิ์รายโครง';
       status.textContent='';
       const view=node('section','','member-access');
@@ -181,14 +252,6 @@ async function mountInvitations(){
       const {members,docs}=await directory.json();
       if(!members.length||!docs.length){
         view.textContent=members.length?'ยังไม่มีโครงเอกสารในบริษัทนี้':'ยังไม่มีสมาชิกที่ตรวจสิทธิ์ได้';
-        if(presetTag&&members.some(m=>m.login===presetLogin)){
-          const confirm=button('ยืนยันถอนแท็ก'+tagName(presetTag),async()=>{
-            if(await send(confirm,base+'/members/'+encodeURIComponent(presetLogin)+'/tags/'+encodeURIComponent(presetTag),'DELETE')){
-              await roster();status.textContent='ถอนแท็ก'+tagName(presetTag)+' จาก '+presetLogin+' แล้ว';
-            }
-          });
-          view.append(node('p','ถอนแท็กนี้จาก '+presetLogin+' ในบริษัท '+space.company),confirm);
-        }
         return;
       }
       const fields=node('div','','access-selectors'),body=node('div','','access-body');
@@ -200,17 +263,11 @@ async function mountInvitations(){
       }
       const member=select('สมาชิก',members.map(m=>[m.login,m.login]),'เลือกสมาชิก');
       const doc=select('โครงเอกสาร',docs.map(d=>[d.name,d.id]),'เลือกโครงเอกสาร');
-      if(presetLogin)member.value=presetLogin;
       if(members.length===1)member.selectedIndex=1;
       if(docs.length===1)doc.selectedIndex=1;
       view.replaceChildren(fields,body);
       let request=0;
-      let removal=presetTag?{kind:'direct',issuer:space.company,tag:presetTag}:null;
-      function sourceText(source){
-        if(source.kind==='owner')return 'เจ้าของบริษัท '+space.company;
-        if(source.kind==='creator')return 'ผู้สร้างโครงที่ยังมีสิทธิ์สร้างในบริษัท';
-        return tagName(source.tag)+' · '+(source.kind==='team'?'ทีม ':'บริษัท ')+source.issuer;
-      }
+      let removal=null;
       function renderAction(row,was){
         const line=node('div','','access-row');
         const status=row.allowed?(was?'คงสิทธิ์':'ได้สิทธิ์'):(was?'เสียสิทธิ์':'ไม่มีสิทธิ์');
@@ -260,6 +317,7 @@ async function mountInvitations(){
           const summary=node('div','','access-impact');
           summary.append(node('strong',lost.length?'จะเสียสิทธิ์ '+lost.map(r=>accessLabels[r.action]??r.action).join(' · '):'สิทธิ์ในโครงนี้คงเดิม'),
             node('span','หลังถอน '+memberLogin+' ยังมี '+remaining.length+' สิทธิ์ใน '+state.document.name));
+          if(state.companyImpact)body.append(companyImpactPanel(state.companyImpact));
           body.append(summary);
           const rest=rights.filter(row=>!row.allowed&&!previous.get(row.action));
           for(const row of [...lost,...remaining,...rest])list.append(renderAction(row,previous.get(row.action)));
@@ -272,7 +330,7 @@ async function mountInvitations(){
           const grant=state.removals.find(item=>item.kind===removal.kind&&item.issuer===removal.issuer&&item.tag===removal.tag);
           if(grant?.canApply&&removal.kind==='direct'&&space.isOwner){
             const tag=removal.tag;
-            const note=node('p','การถอนแท็ก'+tagName(tag)+' มีผลกับทุกโครงของ '+memberLogin+' ในบริษัท '+space.company+' หน้านี้แสดงผลเฉพาะ '+state.document.name,'access-scope');
+            const note=node('p','การถอนแท็ก'+tagName(tag)+' มีผลกับทุกโครงของ '+memberLogin+' ในบริษัท '+space.company,'access-scope');
             const apply=button('ยืนยันถอนแท็ก'+tagName(tag),async()=>{
               picker.disabled=member.disabled=doc.disabled=apply.disabled=true;
               const response=await fetch(personPath+'/tags/'+encodeURIComponent(tag),{
@@ -323,6 +381,8 @@ async function mountInvitations(){
       status.textContent='';
       if(latest.canInvite){const invite=button('เชิญสมาชิก',inviteForm);invite.className='primary';content.append(invite);}
       if(space.documentScopes&&space.isOwner)content.append(button('ตรวจสิทธิ์รายโครง',()=>void inspectAccess()));
+      const controls=latest.isOwner&&space.documentScopes?await import('/company-offboarding.js'):null;
+      const offboard=args=>controls.offboardingControl({company:space.company,base,title,content,status,button,back:roster,...args});
       for(const accepted of [true,false]){
         const members=latest.members.filter(m=>m.accepted===accepted);
         if(!members.length)continue;
@@ -331,6 +391,7 @@ async function mountInvitations(){
           const row=document.createElement('div'),person=document.createElement('div'),name=document.createElement('strong'),sub=document.createElement('small');
           row.className='member-row';name.textContent=m.login;sub.textContent=accepted?[...(m.isOwner?['เจ้าของบริษัท']:[]),...m.tags.map(tagName)].join(' · ')||'ยังไม่มีแท็กจากบริษัท':'ส่งคำเชิญแล้ว';
           person.append(name,sub);row.append(person);content.append(row);
+          if(controls&&!m.isOwner)row.append(offboard({person:m}));
           if(accepted&&latest.tags.length){
             const edit=button('จัดการแท็ก',()=>{
               title.textContent='แท็กของ '+m.login;status.textContent='';
@@ -367,8 +428,11 @@ async function mountInvitations(){
                 abilities.id='company-tag-ability-'+tags.children.length;
                 info.append(name,abilities);
                 const change=button(active?'ถอนแท็ก':'มอบแท็ก',async()=>{
-                  if(active&&space.documentScopes&&space.isOwner){await inspectAccess(m.login,tag);return;}
-                  if(await send(change,base+'/members/'+encodeURIComponent(m.login)+'/tags/'+encodeURIComponent(tag),active?'DELETE':'PUT')){
+                  if(active){
+                    await confirmDirectTag(m.login,tag);
+                    return;
+                  }
+                  if(await send(change,base+'/members/'+encodeURIComponent(m.login)+'/tags/'+encodeURIComponent(tag),'PUT')){
                     await roster();status.textContent=(active?'ถอน':'มอบ')+'แท็ก'+tagName(tag)+' · '+m.login;
                   }
                 });
@@ -379,6 +443,12 @@ async function mountInvitations(){
             });edit.setAttribute('aria-label','จัดการแท็กของ '+m.login);row.append(edit);
           }
         }
+      }
+      if(controls){
+        const teams=await fetch(base+'/offboarding/teams').catch(()=>null);
+        if(!teams?.ok){status.textContent='โหลดทีมที่ได้รับมอบหมายไม่ได้';return latest;}
+        const {teams:items}=await teams.json();
+        if(items.length){content.append(heading('ทีมที่บริษัทมอบหมาย'));for(const team of items)content.append(offboard({team}));}
       }
       return latest;
     }
@@ -414,6 +484,13 @@ async function mountInvitations(){
       navItem('จัดการโครงเอกสาร','folder',()=>documents(false));
     }
     navItem('สมาชิกและคำเชิญ','user',()=>{open(label);void roster();});
+    if(space.documentScopes&&space.isOwner){
+      navItem('ประวัติสิทธิ์','list',async()=>{
+        open('ประวัติสิทธิ์ · บริษัท '+space.company);
+        try{const {showHistory}=await import('/permission-history.mjs');await showHistory(content,base);}
+        catch{status.textContent='เปิดประวัติไม่ได้ กรุณาลองอีกครั้ง';}
+      });
+    }
     if(space.tags.length||space.canCreateTag)navItem('แท็กและสิทธิ์','list',async()=>{
       open('แท็กและสิทธิ์ · '+company);
       async function list(){
@@ -550,6 +627,9 @@ async function mountInvitations(){
     });
   }
   window.addEventListener('flowdoc:workspace-change',showNavigation);showNavigation();
+  fetch('/management/assigned-tags').then(async r=>{
+    if(r.ok){teamCustomer=(await r.json()).customer;showNavigation();}
+  }).catch(()=>{});
 }
 
 
@@ -653,6 +733,16 @@ function mountLibrarySidebar(logout,login,spaces){
     if((item.company??null)===company)link.setAttribute('aria-current','page');
     current.append(link);
   }
+  window.addEventListener('flowdoc:workspace-unavailable',e=>{
+    for(const link of current.querySelectorAll('a')){
+      if(new URL(link.href).searchParams.get('company')===e.detail)link.remove();
+    }
+    if(e.detail===new URLSearchParams(location.search).get('company')){
+      document.querySelector('.company-navigation')?.replaceChildren();
+      const management=document.querySelector('dialog[aria-labelledby="company-dialog-title"]');
+      if(management?.open)management.close();
+    }
+  });
   workspace.append(spaceButton,current);
   document.addEventListener('click',event=>{if(!workspace.contains(event.target))workspace.open=false;});
   workspace.onkeydown=event=>{if(event.key==='Escape'){workspace.open=false;spaceButton.focus();}};
@@ -927,6 +1017,13 @@ function mountLibrarySidebar(logout,login,spaces){
     #library-sidebar .company-navigation button:hover{background:var(--selection)}
     .company-navigation small{margin-top:14px}.rail-closed .company-navigation span,.rail-closed .company-navigation small{display:none}
     .company-panel .tag-action-choice{display:flex;align-items:center;gap:8px}.company-panel .tag-action-choice input{width:auto}
+    .permission-history details{border-bottom:1px solid var(--line);padding:10px 0}
+    .permission-history summary{cursor:pointer;display:list-item}
+    .permission-history summary strong{display:inline}
+    .permission-history summary small{margin:4px 0 0 18px}
+    .audit-changes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px}
+    .audit-changes ul{padding-inline-start:20px;overflow-wrap:anywhere}
+    .audit-changes h4{margin:10px 0 0}
     .member-access{display:grid;gap:12px}
     .access-impact{margin:10px 0;padding:9px 12px;border-left:3px solid var(--action);background:var(--workspace)}
     .access-impact span{display:block;color:var(--muted);font-size:14px;margin-top:3px}

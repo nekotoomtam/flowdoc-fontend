@@ -395,6 +395,29 @@ function paragraphFamilies(){
   }
   return choices;
 }
+// Read access can disappear while typing. Recover from local input events only;
+// inferring additions from a reordered or edited document can expose saved text.
+const localParagraphInput=new Map<string,{ref:Ref;text:string;next:number}[]>();
+function trackParagraphInput(host:HTMLElement,ref:Ref){
+  if(!company)return;
+  const key=refKey(ref);
+  function remember(value:string|null,join:boolean){
+    if(!value)return;
+    const chunks=localParagraphInput.get(key)??[];
+    const pos=liveLine?.view.state.selection.from??-1;
+    const previous=chunks[chunks.length-1];
+    if(join&&previous?.next===pos){previous.text+=value;previous.next=pos+value.length;}
+    else chunks.push({ref,text:value,next:join?pos+value.length:-1});
+    localParagraphInput.set(key,chunks);
+  }
+  host.addEventListener('beforeinput',event=>{
+    if(event.isTrusted&&!event.isComposing&&['insertText','insertReplacementText'].includes(event.inputType))remember(event.data,true);
+  },true);
+  host.addEventListener('paste',event=>{
+    if(event.isTrusted)remember(event.clipboardData?.getData('text/plain')??null,false);
+  },true);
+  host.addEventListener('compositionend',event=>{if(event.isTrusted)remember(event.data,false);},true);
+}
 function activateParagraph(item:Outline,block:HTMLElement){
   if(isSaving||hasConflict||draft.readOnly||sampleView)return;
   if(liveHost&&block.contains(liveHost))return;
@@ -402,7 +425,7 @@ function activateParagraph(item:Outline,block:HTMLElement){
   select(item,false);
   const host=element('div');host.className='word-input tree-paper-line';
   for(const child of block.children)(child as HTMLElement).hidden=true;
-  block.append(host);liveHost=host;liveRef=item.ref;
+  block.append(host);liveHost=host;liveRef=item.ref;trackParagraphInput(host,item.ref);
   const bold=q<HTMLButtonElement>('tag-bold');
   const old=[bold.onclick,bold.onmousedown,tagSize.onchange,tagSize.onkeydown] as const;
   const color=q<HTMLInputElement>('tag-color'),underline=q<HTMLButtonElement>('tag-underline');
@@ -2858,7 +2881,7 @@ q('undo-structure').addEventListener('click',()=>{
 q('discard-structure').addEventListener('click',()=>{
   if(isSaving||hasConflict||!savedDefinition)return;
   ask('ยกเลิกการแก้โครงทั้งหมด',[],()=>{
-    history.length=0;showDraft({...draft,definition:savedDefinition!},selection?.ref);
+    localParagraphInput.clear();history.length=0;showDraft({...draft,definition:savedDefinition!},selection?.ref);
     status.textContent='กลับไปใช้โครงที่บันทึกล่าสุดแล้ว';
   },'การแก้ในหน้านี้จะถูกทิ้ง');
 });
@@ -2892,9 +2915,30 @@ q('copy-recovery').onclick=async()=>{
   try{await navigator.clipboard.writeText(field.value);q('recovery-result').textContent='คัดลอกข้อความแล้ว';}
   catch{field.focus();field.select();q('recovery-result').textContent='เลือกข้อความไว้แล้ว ใช้คำสั่งคัดลอกของเครื่อง';}
 };
+let readLost=false;
+function closeRevokedDraft(){
+  if(readLost)return;
+  readLost=true;
+  const recovery=q('draft-recovery');
+  const changed:string[]=[];
+  for(const chunks of localParagraphInput.values()){
+    const node=outlines.get(refKey(chunks[0].ref))?.node;
+    const value=node?.children?.map(part=>part.type==='line-break'?'\n':part.type==='field-ref'?'{{'+part.key+'}}':part.text??'').join('');
+    if(value)for(const chunk of chunks)if(value.includes(chunk.text))changed.push(chunk.text);
+  }
+  localParagraphInput.clear();
+  q<HTMLTextAreaElement>('recovery-text').value=changed.join('\n\n');
+  q('recovery-label').hidden=q('copy-recovery').hidden=!changed.length;
+  recovery.querySelector('[role=alert]')!.textContent=changed.length?'สิทธิ์เปิดโครงนี้สิ้นสุดลง เก็บข้อความที่แก้ก่อนออกจากหน้านี้':'สิทธิ์เปิดโครงนี้สิ้นสุดลง';
+  const home=document.createElement('a');home.href='/library.html?phase1=1';home.textContent='กลับคลังส่วนตัว';
+  recovery.append(home);recovery.hidden=false;
+  document.querySelectorAll('dialog[open]').forEach(dialog=>(dialog as HTMLDialogElement).close());
+  document.body.replaceChildren(recovery);document.title='สิทธิ์เปิดโครงสิ้นสุดลง · FlowDoc';
+  history.length=0;
+}
 let checkingAccess=false;
 async function checkEditingAccess(){
-  if(!company||paperOnly||sharedPreview||!templateId||!draft||document.hidden||isSaving||hasConflict||checkingAccess)return;
+  if(!company||paperOnly||sharedPreview||!templateId||!draft||document.hidden||isSaving||readLost||checkingAccess)return;
   checkingAccess=true;
   const checkedDraft=draft;
   try{
@@ -2902,12 +2946,13 @@ async function checkEditingAccess(){
     const denied=response.status===403||response.status===404;
     if(!denied&&!response.ok)return;
     const rights:{canRead:boolean;canReview:boolean;readOnly:boolean}|undefined=denied?undefined:await response.json();
-    if(checkedDraft!==draft||isSaving||hasConflict)return;
+    if(checkedDraft!==draft||isSaving)return;
     if(!rights?.canRead){
-      if(isDirty())stopCompanyEditing();
+      if(isDirty()||accessLost)closeRevokedDraft();
       else location.replace('/library.html?'+new URLSearchParams({phase1:'1',company}));
       return;
     }
+    if(hasConflict)return;
     if(rights.readOnly!==!!draft.readOnly){
       if(isDirty()&&rights.readOnly)stopCompanyEditing();
       else if(!isDirty())location.reload();
@@ -2955,7 +3000,7 @@ q('save-structure').addEventListener('click',async()=>{
       templateId=result.value.templateId;endpoint=editorApi+'/'+encodeURIComponent(templateId);
       historyReplaceDraft(templateId);
     }
-    history.length=0;savedDefinition=result.value.definition;cancelPreview();
+    localParagraphInput.clear();history.length=0;savedDefinition=result.value.definition;cancelPreview();
     await readSectionBackgrounds().catch(()=>{sectionBackgroundEnabled=false;sectionBackgrounds={};});
     showDraft({...result.value,excelPreview:result.value.excelPreview??draft.excelPreview,importSample:draft.importSample,importImages:draft.importImages},keep);
     status.textContent='บันทึกร่างแล้ว · ครั้งที่ '+draft.revision;
@@ -2996,7 +3041,7 @@ async function load() {
   try{
     const data=await readDraft();
     cancelPreview();
-    hasConflict=false;history.length=0;savedDefinition=data.definition;conflict.hidden=true;
+    hasConflict=false;localParagraphInput.clear();history.length=0;savedDefinition=data.definition;conflict.hidden=true;
     if(sharedPreview){
       templateId=data.templateId;draft=data;title.textContent=data.name;
       changeMode('preview');return;

@@ -19,7 +19,7 @@ import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructur
 import {tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
-type Draft = {excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
+type Draft = {excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;section:Section;format?:Format;children:Outline[];parent?:Outline;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
 type DrawPage = {
@@ -1330,7 +1330,7 @@ function refreshButtons(){
   const dirty=isDirty();
   const reviewButton=document.querySelector<HTMLButtonElement>('#review-company-draft');
   if(reviewButton){
-    reviewButton.disabled=!draft.canReview||dirty||isSaving||hasConflict||reviewButton.dataset.locked==='true';
+    reviewButton.disabled=draft.reviewBlocked===true||!draft.canReview||dirty||isSaving||hasConflict||reviewButton.dataset.locked==='true';
     reviewButton.title=dirty?'บันทึกการแก้ไขก่อนยืนยันตรวจร่าง':'';
   }
   if(liveLine)liveLine.view.setProps({editable:()=>!isSaving&&!hasConflict&&!draft.readOnly});
@@ -1418,8 +1418,8 @@ function showDraft(data: Draft, keep?: Ref) {
     notice.setAttribute('role','status');
     review.id='review-company-draft';review.textContent='ยืนยันตรวจร่าง';review.className='primary';
     delete review.dataset.locked;
-    review.disabled=!data.canReview||isDirty()||isSaving||hasConflict;
-    notice.textContent='';
+    review.disabled=data.reviewBlocked===true||!data.canReview||isDirty()||isSaving||hasConflict;
+    notice.textContent=data.canReview&&data.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':'';
     review.hidden=!data.canReview;
     review.onclick=async()=>{
       review.dataset.locked='true';review.disabled=true;
@@ -2945,7 +2945,7 @@ async function checkEditingAccess(){
     const response=await fetch(endpoint+'/access',{cache:'no-store',signal:AbortSignal.timeout(5000)});
     const denied=response.status===403||response.status===404;
     if(!denied&&!response.ok)return;
-    const rights:{canRead:boolean;canReview:boolean;readOnly:boolean}|undefined=denied?undefined:await response.json();
+    const rights:{canRead:boolean;reviewBlocked?:boolean;canReview:boolean;readOnly:boolean}|undefined=denied?undefined:await response.json();
     if(checkedDraft!==draft||isSaving)return;
     if(!rights?.canRead){
       if(isDirty()||accessLost)closeRevokedDraft();
@@ -2958,12 +2958,13 @@ async function checkEditingAccess(){
       else if(!isDirty())location.reload();
       return;
     }
-    if(rights.canReview!==!!draft.canReview){
+    if(rights.canReview!==!!draft.canReview||!!rights.reviewBlocked!==!!draft.reviewBlocked){
+      draft.reviewBlocked=rights.reviewBlocked;
       draft.canReview=rights.canReview;
       const review=document.querySelector<HTMLButtonElement>('#review-company-draft');
       if(review){
         review.hidden=!rights.canReview;delete review.dataset.locked;
-        q('company-review-status').textContent=rights.canReview?'คุณยืนยันตรวจร่างนี้ได้แล้ว':'สิทธิ์ตรวจร่างถูกถอนแล้ว';
+        q('company-review-status').textContent=rights.canReview&&rights.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':rights.canReview?'คุณยืนยันตรวจร่างนี้ได้แล้ว':'สิทธิ์ตรวจร่างถูกถอนแล้ว';
         refreshButtons();
       }
     }

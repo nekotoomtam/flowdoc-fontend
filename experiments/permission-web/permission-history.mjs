@@ -1,5 +1,5 @@
 const actionNames={
-  'tag.assign':'มอบแท็กบริษัท','tag.remove':'ถอนแท็กบริษัท','tag.create':'สร้างแท็ก','tag.edit':'แก้สิทธิ์ในแท็ก','tag.delete':'ลบแท็ก',
+  'company.review-rules':'เปลี่ยนกติกาผู้ตรวจของบริษัท','tag.assign':'มอบแท็กบริษัท','tag.remove':'ถอนแท็กบริษัท','tag.create':'สร้างแท็ก','tag.edit':'แก้สิทธิ์ในแท็ก','tag.delete':'ลบแท็ก',
   'team.assign':'มอบแท็กผ่านทีม','team.remove':'ถอนแท็กผ่านทีม','team-tag.edit':'แก้สิทธิ์ในแท็กทีม',
   'invitation.create':'เชิญสมาชิกเข้าบริษัท','invitation.accept':'ตอบรับคำเชิญ','invitation.cancel':'ยกเลิกคำเชิญ',
   'review-policy':'เปลี่ยนกติกาการเผยแพร่','member.offboard':'นำสมาชิกออกจากบริษัท','team.end':'ยุติการดูแลผ่านทีม'
@@ -11,6 +11,7 @@ function element(tag,text){
 function factsTitle(row){
   const capability=permissions[row.capability]||row.capability;
   switch(row.kind){
+    case 'independentReview':return row.value?'ผู้ตรวจต้องเป็นคนละคนกับผู้ร่วมแก้ร่าง':'ผู้ร่วมแก้ร่างตรวจเองได้';
     case 'member':return row.value==='pending'?'คำเชิญเข้าบริษัท':'สมาชิกบริษัท';
     case 'assignment':return row.value==='direct'?'สมาชิกถือแท็กบริษัท':'สมาชิกถือแท็กทีม';
     case 'tag':return 'แท็กที่กำหนดในบริษัท';

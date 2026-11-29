@@ -485,6 +485,27 @@ async function mountInvitations(){
     }
     navItem('สมาชิกและคำเชิญ','user',()=>{open(label);void roster();});
     if(space.documentScopes&&space.isOwner){
+      if(space.companyReviewRules)navItem('กติกาผู้ตรวจ','list',async()=>{
+        open('กติกาผู้ตรวจ · บริษัท '+company);
+        const url=base+'/review-rules';
+        try{
+          const r=await fetch(url);if(!r.ok)throw Error();
+          const {independent}=await r.json();
+          const label=document.createElement('label');label.textContent='ผู้ที่ยืนยันตรวจร่างได้';
+          const select=document.createElement('select');
+          select.add(new Option('ผู้ตรวจที่ไม่ได้ร่วมแก้ร่างนี้','true'));
+          select.add(new Option('ผู้ตรวจทุกคน รวมถึงคนที่ร่วมแก้ร่าง','false'));
+          select.value=String(independent);label.append(select);
+          const save=button('บันทึกกติกา',async()=>{
+            save.disabled=true;
+            try{
+              const res=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({independent:select.value==='true'})});
+              status.textContent=res.ok?'บันทึกกติกาแล้ว':'บันทึกไม่สำเร็จ';
+            }catch{status.textContent='ติดต่อระบบไม่ได้';}finally{save.disabled=false;}
+          });
+          content.append(label,save);
+        }catch{status.textContent='โหลดกติกาไม่ได้';}
+      });
       navItem('ประวัติสิทธิ์','list',async()=>{
         open('ประวัติสิทธิ์ · บริษัท '+space.company);
         try{const {showHistory}=await import('/permission-history.mjs');await showHistory(content,base);}

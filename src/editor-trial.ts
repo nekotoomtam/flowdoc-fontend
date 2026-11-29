@@ -274,20 +274,31 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
     if(!section)throw Error('ไม่พบ Section ของรายการในโครง');
     return {section,seed};
   }):definition.sections.map(section=>({section,seed:undefined}));
-  const sections=uses.map(({section,seed},index)=>{
+  let serial=0;
+  const instanceKeys=new Set(uses.flatMap(use=>use.seed?[use.seed.instanceKey]:[]));
+  function sectionUse(section:Definition['sections'][number],seed?:ImportedRecord){
+    const ordinal=++serial;
+    let instanceKey=seed?.instanceKey;
+    if(!instanceKey){
+      let suffix=ordinal;
+      while(instanceKeys.has('preview-'+suffix))suffix++;
+      instanceKey='preview-'+suffix;
+      instanceKeys.add(instanceKey);
+    }
     const label=section.label||section.sectionKey;
     const data=fields(section.inputSchema,label,undefined,seed?.data),header=section.header&&fields(section.header.inputSchema,label,undefined,seed?.header),
       footer=section.footer&&fields(section.footer.inputSchema,label,undefined,seed?.footer);
     const wrapper=node('div');wrapper.append(data.element);
     if(header&&Object.keys(section.header!.inputSchema.fields).length)wrapper.append(details('ตัวแปรหัวกระดาษ',header.element));
     if(footer&&Object.keys(section.footer!.inputSchema.fields).length)wrapper.append(details('ตัวแปรท้ายกระดาษ',footer.element));
-    return {element:details('Section '+(index+1)+' · '+section.label,wrapper,true),fill(sample:SampleFill){
+    return {instanceKey,element:details('Section '+ordinal+' · '+label,wrapper,true),fill(sample:SampleFill){
       data.fill(sample);header?.fill(sample);footer?.fill(sample);
     },read(context:ReadContext,path:Path){
-      return {sectionKey:section.sectionKey,instanceKey:seed?.instanceKey??'preview-'+(index+1),data:data.read(context,[...path,'data']),
+      return {sectionKey:section.sectionKey,instanceKey,data:data.read(context,[...path,'data']),
         ...(header?{header:header.read(context,[...path,'header'])}:{}),...(footer?{footer:footer.read(context,[...path,'footer'])}:{})};
     }};
-  });
+  }
+  const sections=uses.map(({section,seed})=>sectionUse(section,seed));
   function readValues(context:ReadContext){
     return {data:global.read(context,['data']),sections:sections.map((section,i)=>section.read(context,['sections',i]))};
   }
@@ -334,7 +345,25 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
     }));
     return {trial:{...values,images,blanks:context.blanks,numberBlanks:context.numberBlanks},fields:context.fields};
   }
-  fieldsPanel.append(details('ตัวแปรทั้งเอกสาร',global.element,true),...sections.map(section=>section.element));
+  const sectionList=node('div');
+  sectionList.append(...sections.map(section=>section.element));
+  fieldsPanel.append(details('ตัวแปรทั้งเอกสาร',global.element,true),sectionList);
+  for(const definitionSection of definition.sections){
+    const add=button('เพิ่ม Section · '+(definitionSection.label||definitionSection.sectionKey),()=>{
+      const use=sectionUse(definitionSection);
+      sections.push(use);
+      use.element.append(button('ลบ Section ฉบับนี้',()=>{
+        sections.splice(sections.indexOf(use),1);
+        use.element.remove();
+        add.focus();
+        invalidate(true);
+      }));
+      sectionList.append(use.element);
+      use.element.querySelector('summary')?.focus();
+      invalidate(true);
+    });
+    fieldsPanel.append(add);
+  }
   const sampleControls=node('div');
   sampleControls.className='trial-sample-controls';
   sampleControls.append(sampleButton,sampleStatus);
@@ -402,9 +431,9 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
     refresh,
     setFormulaResults(results:{instanceKey:string;values:Record<string,number>}[]){
       const values=new Map(results.map(r=>[r.instanceKey,r.values]));
-      sections.forEach((section,i)=>{
+      sections.forEach(section=>{
         for(const output of section.element.querySelectorAll<HTMLOutputElement>('output[data-formula-result]')){
-          output.value=String(values.get('preview-'+(i+1))?.[output.dataset.formulaResult!]??'—');
+          output.value=String(values.get(section.instanceKey)?.[output.dataset.formulaResult!]??'—');
         }
       });
     },

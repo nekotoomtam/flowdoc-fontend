@@ -1,7 +1,8 @@
-export type Field = {type:string; label?:string; default?:unknown; allowEmpty?:boolean; items?:Schema; areaId?:string; required?:boolean; computed?:{inputs:{quantity:string;unit:string}}; formula?:{operation:"sum";source:{areaId:string;formatKey:string;arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}};
+export type Field = {type:string; label?:string; default?:unknown; allowEmpty?:boolean; items?:Schema; areaId?:string; required?:boolean; description?:string; computed?:{calculation?:'packageQuantityInWords';inputs:{quantity:string;unit:string}}; formula?:{operation:"sum";source:{areaId:string;formatKey:string;arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}};
 export type Schema = {type?:'object'; fields:Record<string,Field>};
 export type InlineStyle = {familyStyleId?:string;bold?:boolean;italic?:boolean;underline?:boolean;fontSizePt?:number;color?:string};
-export type Inline = {id?:string; type:string; textStyleId?:string;styleOverride?:InlineStyle;text?:string; key?:string; scope?:string; field?:string;value?:unknown;target?:unknown;url?:unknown};
+export type NumberDisplay = 'digits'|'words-th'|'words-en';
+export type Inline = {numberDisplay?:NumberDisplay;id?:string; type:string; textStyleId?:string;styleOverride?:InlineStyle;text?:string; key?:string; scope?:string; field?:string;value?:unknown;target?:unknown;url?:unknown};
 export type Length = {unit:'pt'|'mm';value:number};
 export const paddingSides=['top','right','bottom','left'] as const;
 type CellPadding=Partial<Record<typeof paddingSides[number],Length>>;
@@ -38,7 +39,7 @@ export type Definition = {nodeModelVersion:number;book:{defaultPageLayoutId:stri
   sections:Section[];areaFormats?:Record<string,Format>;globalSchema:Schema};
 export type Ref = {sectionId:string;formatId?:string;band?:'header'|'footer';nodeId?:string;part?:string};
 export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:string;format:string}
-  | {kind:'format';at:Ref;key:string} | {kind:'node';at:Ref;type:string;source?:{scope:string;key:string};imageFrame?:{width:number;height:number;declare?:boolean};pageField?:'current'|'total';position?:{anchor:string;side:'before'|'after'}}
+  | {kind:'format';at:Ref;key:string} | {kind:'node';at:Ref;type:string;source?:{scope:string;key:string};imageFrame?:{width:number;height:number;declare?:boolean};pageField?:'current'|'total'|'sectionTotal';position?:{anchor:string;side:'before'|'after'}}
   | {kind:'tag-style';at:Ref;style:InlineStyle} | {kind:'remove-tag';at:Ref}
   | {kind:'paragraph-style';at:Ref;styleId:string}
   | {kind:'paragraph-parts';at:Ref;parts:Inline[]}
@@ -68,7 +69,7 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'cell-padding';at:Ref;padding:CellPadding}
   | {kind:'band-item-pages';at:Ref;mode:'all'|'first'}
   | {kind:'insert-tag';at:Ref;offset:number;scope:string;key:string}
-  | {kind:'binding';at:Ref;scope:string;key:string}
+  | {kind:'binding';at:Ref;scope:string;key:string;numberDisplay?:NumberDisplay}
   | {kind:'group';at:Ref;scope:'global'|'section'|'local';key:string;member:string}
   | {kind:'merge'|'merge-down'|'split';at:Ref}
   | {kind:'reorder';at:Ref;delta:-1|1;targetId?:string} | {kind:'move';at:Ref;to:Ref;bindings?:Record<string,string>} | {kind:'delete';at:Ref};
@@ -323,7 +324,7 @@ export function structureOrder(definition:Definition,at:Ref){
   };
   return {ids,index:ids.indexOf(id),up:check(-1),down:check(1)};
 }
-function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:string},pageField?:'current'|'total',position?:{anchor:string;side:'before'|'after'}):Ref {
+function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:string},pageField?:'current'|'total'|'sectionTotal',position?:{anchor:string;side:'before'|'after'}):Ref {
   const {section,host,node,fragment,format}=resolve(def,at);
   if(type==='table-row'){
     if(node?.type!=='table'||!fragment||!plainTable(host,fragment,node))return fail('เพิ่มแถวตรงนี้ได้เฉพาะตารางที่ไม่มีแถววนหรือเซลล์ผสาน');
@@ -337,7 +338,7 @@ function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:str
   const f=fragment??authored(section);
   const next:DocNode=type==='text-block'||type==='page-field'?text(def):{id:uid(),type,...(type==='line'?{props:{}}:{})};
   if(type==='page-field'){
-    if(pageField!=='current'&&pageField!=='total')return fail('เลือกชนิดเลขหน้า');
+    if(pageField!=='current'&&pageField!=='total'&&pageField!=='sectionTotal')return fail('เลือกชนิดเลขหน้า');
     next.children=[{id:uid(),type:'system-page-field',field:pageField,width:pt(28)} as Inline];
   }
   if(type==='image'){
@@ -916,8 +917,10 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     if(node?.type!=='text-block'||!node.children)return fail('เลือกข้อความที่จะผูกตัวแปร');
     const existing=change.at.part?node.children.find((inline,i)=>'inline:'+(inline.id??i)===change.at.part):undefined;
     if(change.at.part&&existing?.type!=='field-ref')return fail('เลือกตัวแปรที่ผูกอยู่');
-    const inline=existing??{id:uid(),type:'field-ref'};
+    const inline:Inline=existing??{id:uid(),type:'field-ref'};
     inline.scope=change.scope;inline.key=change.key;
+    if(change.numberDisplay && change.numberDisplay!=='digits')inline.numberDisplay=change.numberDisplay;
+    else delete inline.numberDisplay;
     if(!existing)node.children.push(inline);
     selection={...change.at,part:change.at.part??'inline:'+inline.id};
   }else if(change.kind==='group'){

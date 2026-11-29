@@ -67,8 +67,8 @@ export function showApi(panel:HTMLElement,ctx:ApiContext,signal:AbortSignal){
   function fields(label:string,schema:Schema){
     const list=element('ul');
     for(const [key,field] of Object.entries(schema.fields)){
-      const item=element('li'),type={string:'ข้อความ',image:'รูปภาพ',link:'ลิงก์',array:'รายการ',area:'Area'}[field.type]??field.type;
-      item.append(element('code',key),element('span',type+(field.required?' · ต้องส่ง':'')));
+      const item=element('li'),type={string:'ข้อความ',number:'ตัวเลข',image:'รูปภาพ',link:'ลิงก์',array:'รายการ',area:'Area'}[field.type]??field.type;
+      item.append(element('code',key),element('span',type+(field.formula||field.computed?' · Engine คำนวณให้':field.required?' · ต้องส่ง':'')));
       if(field.items)item.append(fields('ข้อมูลในแต่ละรายการ',field.items));
       if(field.type==='area')for(const format of Object.values(ctx.definition.areaFormats??{})){
         if(format.ownerAreaId===field.areaId)item.append(fields('Format '+format.key,format.inputSchema));

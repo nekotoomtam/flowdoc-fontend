@@ -270,7 +270,7 @@ try {
         :{...request,...identityFields,data:{...request.data,headerBanner:bannerId,docVersion:'Phase 1'}};
       let previewSample={input:sample,marks:new Set()};
       if(custom){
-        try{previewSample=previewInput(sample,trial.blanks);}
+        try{previewSample=previewInput(sample,trial.blanks,draft.definition);}
         catch{return {status:422,body:{error:'invalid_blank_fields'}};}
       }
       const prepared=core.prepareGeneration(validated,previewSample.input);

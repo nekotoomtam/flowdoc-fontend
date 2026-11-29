@@ -170,6 +170,14 @@ export function addVariable(source:Definition,at:Ref,scope:'global'|'section'|'l
   if(!idPattern.test(key)||['constructor','prototype'].includes(key)||Object.hasOwn(target.fields,key))
     invalid('ใช้รหัสตัวแปรภาษาอังกฤษขึ้นต้นและไม่ซ้ำ');
   const allowed=scope==='header'||scope==='footer'?['string','image','link']:['string','number','image','link','array'];
+  if(type==='computed'&&scope==='section'){
+    const {quantity,unit,calculation,description}=values;
+    if(calculation!=='packageQuantityInWords'||!quantity||!unit||quantity===unit||
+      ![quantity,unit].every(input=>Object.hasOwn(target.fields,input)&&target.fields[input].type==='string'&&!target.fields[input].computed))
+      invalid('เลือกตัวแปรข้อความสองตัวใน Section นี้สำหรับจำนวนและหน่วย');
+    target.fields[key]={type:'string',computed:{calculation:'packageQuantityInWords',inputs:{quantity,unit}},...(description?{description}:{})};
+    return definition;
+  }
   if(!allowed.includes(type))invalid('ชนิดตัวแปรนี้ใช้ไม่ได้ในขอบเขตนี้');
   target.fields[key]={type,required:required==='yes',...(type==='array'?{items:{type:'object',fields:{}}}:{})};
   return definition;

@@ -1579,9 +1579,21 @@ function editSum(at:Ref,key:string){
 function askVariable(at:Ref,scope:'global'|'section'|'local'|'header'|'footer',label:string){
   const types:[string,string][]=[['string','ข้อความ'],['image','ภาพ'],['link','ลิงก์']];
   if(!['header','footer'].includes(scope))types.push(['number','ตัวเลข'],['array','รายการ']);
+  const section=draft.definition.sections.find(s=>s.id===at.sectionId);
+  const inputs:[string,string][] = Object.entries(section?.inputSchema.fields??{}).filter(([,f])=>f.type==='string'&&!f.computed).map(([key,f])=>[key,f.label??key]);
+  const canCompute=scope==='section'&&inputs.length>=2;
+  if(canCompute)types.push(['computed','คำอ่านจำนวนพร้อมหน่วย']);
   ask('ประกาศตัวแปร · '+label,[{key:'key',label:'ชื่อตัวแปร'},{key:'type',label:'ชนิด',options:types},
-    {key:'required',label:'การส่งค่า',options:[['no','ไม่บังคับ'],['yes','บังคับ']]}],
-    v=>stageDefinition(addVariable(draft.definition,at,scope,v),at,'variable'));
+    {key:'required',label:'การส่งค่า',options:[['no','ไม่บังคับ'],['yes','บังคับ']]},
+    ...(canCompute?[{key:'quantity',label:'จำนวน',options:inputs},{key:'unit',label:'หน่วย',options:inputs,value:inputs[1][0]}]:[])],
+    v=>stageDefinition(addVariable(draft.definition,at,scope,{...v,calculation:'packageQuantityInWords'}),at,'variable'),undefined,controls=>{
+      const type=controls.get('type')!;
+      const update=()=>{for(const key of ['required','quantity','unit']){
+        const control=controls.get(key);if(!control)continue;
+        const visible=(type.value==='computed')===(key!=='required');control.disabled=!visible;control.closest('label')!.hidden=!visible;
+      }};
+      type.addEventListener('change',update);update();
+    });
 }
 function currentParagraph(){
   return selection?.inline?selection.parent:selection?.type==='text-block'?selection:undefined;
@@ -1707,11 +1719,22 @@ function chooseNode(item:Outline,options:[string,string][],position?:{anchor:str
   });
 }
 function askBinding(item:Outline){
-  const options=variableScopes(item).flatMap(({scope,label,schema})=>Object.entries(schema.fields)
-    .filter(([,f])=>f.type==='string'||f.type==='number'||f.type==='link').map(([key])=>[scope+':'+key,label+' › '+key] as [string,string]));
-  if(!options.length){status.textContent='ประกาศตัวแปรข้อความหรือลิงก์ในขอบเขตนี้ก่อน';return;}
-  ask('ผูกตัวแปรกับข้อความ',[{key:'field',label:'ตัวแปร',options}],values=>{
-    const [scope,key]=values.field.split(':');stage({kind:'binding',at:item.ref,scope,key});
+  const choices=new Map(variableScopes(item).flatMap(({scope,label,schema})=>Object.entries(schema.fields)
+    .filter(([,f])=>['string','number','link'].includes(f.type)).map(([key,field])=>[scope+':'+key,{field,label:label+' › '+key}] as const)));
+  const options=[...choices].map(([key,value]):[string,string]=>[key,value.label]);
+  if(!options.length){status.textContent='ประกาศตัวแปรข้อความ ตัวเลข หรือลิงก์ในขอบเขตนี้ก่อน';return;}
+  const prior=item.inline?.type==='field-ref'?item.inline:undefined;
+  ask('ผูกตัวแปรกับข้อความ',[
+    {key:'field',label:'ตัวแปร',options,value:prior?prior.scope+':'+prior.key:options[0][0]},
+    {key:'numberDisplay',label:'แสดงตัวเลขเป็น',value:prior?.numberDisplay??'digits',options:[['digits','ตัวเลข · 123'],['words-th','คำอ่านไทย · หนึ่งร้อยยี่สิบสาม'],['words-en','คำอ่านอังกฤษ · ONE HUNDRED TWENTY THREE']]},
+  ],values=>{
+    const [scope,key]=values.field.split(':');
+    const mode=values.numberDisplay;
+    stage({kind:'binding',at:item.ref,scope,key,...(choices.get(values.field)?.field.type==='number'&&(mode==='words-th'||mode==='words-en')?{numberDisplay:mode}:{})});
+  },undefined,controls=>{
+    const field=controls.get('field')!,display=controls.get('numberDisplay')!;
+    const update=()=>{const visible=choices.get(field.value)?.field.type==='number';display.disabled=!visible;display.closest('label')!.hidden=!visible;};
+    field.addEventListener('change',update);update();
   });
 }
 function displayLength(value:Length){return new Intl.NumberFormat('th-TH',{maximumFractionDigits:3}).format(value.value)+' '+value.unit;}
@@ -2238,8 +2261,8 @@ function showActions(item:Outline){
   if(isBandRoot(item))add('แสดงบนหน้า',()=>editBandItemPages(item));
   if(item.type==='header'||item.type==='footer'){
     add('ขนาดและระยะของแถบ',()=>bandSettings(item));
-    add('+ เพิ่มเลขหน้า',()=>ask('เพิ่มเลขหน้า',[{key:'field',label:'ชนิด',options:[['current','เลขหน้าปัจจุบัน'],['total','จำนวนหน้าทั้งหมด']]}],
-      v=>stage({kind:'node',at,type:'page-field',pageField:v.field as 'current'|'total'})),'add');
+    add('+ เพิ่มเลขหน้า',()=>ask('เพิ่มเลขหน้า',[{key:'field',label:'ชนิด',options:[['current','เลขหน้าปัจจุบัน'],['total','จำนวนหน้าทั้งหมด'],['sectionTotal','จำนวนหน้าของ Section']]}],
+      v=>stage({kind:'node',at,type:'page-field',pageField:v.field as 'current'|'total'|'sectionTotal'})),'add');
   }
   if(item.type==='text-block'){
     const editable=item.children.filter(child=>child.inline?.type==='text');
@@ -3664,7 +3687,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     const patch=changes&&base&&trial?{trialPatch:{basePreviewId:base.previewId,changes,pageIndex:trial.pageIndex,focus:trial.focus}}:undefined;
     let response=await post(patch??full);
     if(!usable()||pendingPreview!==request)return;
-    let data=await response.json() as Preview & {error?:string;issues?:{code:string;path?:string}[]};
+    let data=await response.json() as Preview & {error?:string;issues?:{code:string;path?:string;message?:string}[]};
     if(patch&&response.status===409&&data.error==='trial_base_unavailable'){
       if(!usable()||pendingPreview!==request)return;
       trialBase=undefined;
@@ -3676,7 +3699,12 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     if(!usable()||pendingPreview!==request)return;
     if(response.status===409){previewStatus.textContent='ฉบับนี้มี revision ใหม่กว่าในระบบ กรุณาโหลดฉบับล่าสุด';return;}
     if(!response.ok){
-      const detail=data.issues?.slice(0,4).map(issue=>(issue.path??'ข้อมูล')+' · '+issue.code).join(' / ');
+      const detail=data.issues?.slice(0,4).map(issue=>{
+        const message=issue.message??'';
+        const label=message.startsWith('Duplicate Lookup name:')?'ชื่อซ้ำในชุดอ้างอิง':
+          message==='Lookup name not found'?'ไม่พบชื่อในชุดอ้างอิง':message==='Lookup name is empty'?'ชื่อในชุดอ้างอิงว่าง':issue.code;
+        return (issue.path??'ข้อมูล')+' · '+label;
+      }).join(' / ');
       if(pendingPreview===request&&current())previewStatus.textContent=response.status===410?shareUnavailable:
         response.status===429?'Engine กำลังจัดหน้าอีกชุด ลองใหม่เมื่อพร้อม':
         data.error==='invalid_image'?'เปิดภาพไม่ได้ กรุณาเลือกไฟล์ PNG หรือ JPEG ที่ถูกต้อง':

@@ -38,7 +38,8 @@ export function fullApiExample(contract:InputContract):ApiExample{
   }
   let anchors=0;
   function values(schema:Schema,path:Path,sectionLabel='',headingLevel?:string):object{
-    return Object.fromEntries(Object.entries(schema.fields).filter(([,field])=>!field.formula).map(([key,field])=>{
+    const quantities=new Set(Object.values(schema.fields).flatMap(f=>f.computed?[f.computed.inputs.quantity]:[]));
+    return Object.fromEntries(Object.entries(schema.fields).filter(([,field])=>!field.formula&&!field.computed).map(([key,field])=>{
       const at=[...path,key];
       if(field.type==='number')return [key,field.default??1];
       if(field.type==='image'){
@@ -52,6 +53,7 @@ export function fullApiExample(contract:InputContract):ApiExample{
         return [key,formats.map((format,i)=>({format:format.key,data:values(format.inputSchema,[...at,i,'data'],
           sectionLabel,/^heading([1-6])$/i.exec(format.key)?.[1])}))];
       }
+      if(quantities.has(key))return [key,'1'];
       if(key==='anchor')return [key,'sample-heading-'+(++anchors)];
       return [key,sampleTextValue(key,field,sectionLabel,headingLevel)];
     }));

@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
-export function previewInput(sample,paths=[]){
+export function previewInput(sample,paths=[],definition){
   if(!Array.isArray(paths)||paths.length>50000)throw Error('invalid_blank_fields');
   const marks=new Map();
   if(!paths.length)return {input:sample,marks};
@@ -14,6 +14,10 @@ export function previewInput(sample,paths=[]){
     }
     const key=path.at(-1);
     if(!parent||!Object.hasOwn(parent,key)||parent[key]!=='')throw Error('invalid_blank_value');
+    if(path.length===4&&path[0]==='sections'&&path[2]==='data'){
+      const fields=definition?.sections.find(section=>section.sectionKey===input.sections[path[1]].sectionKey)?.inputSchema.fields;
+      if(Object.values(fields??{}).some(field=>field.computed&&Object.values(field.computed.inputs).includes(key)))continue;
+    }
     const marker=prefix+marks.size;
     marks.set(marker,'{{'+key+'}}');parent[key]=marker;
   }

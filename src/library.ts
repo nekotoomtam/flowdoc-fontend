@@ -395,6 +395,7 @@ function compareIssuer(stage:HTMLElement,item:TemplateSummary,version:number,bac
   })();
 }
 type CompanyBaseline={
+  review?:{required:boolean;last:{revision:number;by:string}|null};
   latest:number;
   pinned:number|null;
   revision:number;
@@ -409,7 +410,8 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
   const url='/api/companies/'+encodeURIComponent(String(company))+'/drafts/'+encodeURIComponent(item.templateId);
   const tools=stage.querySelector<HTMLElement>('.paper-commands')!;
   const info=text('p','กำลังอ่านรุ่นสำหรับ API…');
-  info.id='company-release-status';info.setAttribute('role','status');frame.parentElement!.after(info);
+  info.id='company-release-status';info.setAttribute('role','status');const releasePanel=text('div','','company-release-panel');
+  stage.querySelector('.paper-heading')!.after(releasePanel);releasePanel.append(info);
   let state:CompanyBaseline|undefined;
   let paper:{revision:number;fingerprint:string}|undefined;
   let busy=false,confirming=false;
@@ -418,17 +420,46 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
   command.id=version?'baseline-apply':'baseline-publish';
   tools.append(command);command.disabled=true;
 
+  const reviewLine=text('p','','meta');
+  if(!version)info.before(reviewLine);
+  const policy=document.createElement('select');
+  if(!version&&companyOwner){
+    const label=text('label','กติกาการเผยแพร่ ');
+    policy.append(new Option('เผยแพร่ได้เลย','open'),new Option('ต้องตรวจร่างล่าสุดก่อนเผยแพร่','review'));
+    policy.disabled=true;label.hidden=true;label.append(policy);reviewLine.before(label);
+    policy.onchange=async()=>{
+      const required=policy.value==='review';
+      busy=true;update();
+      try{
+        const response=await fetch(url+'/review-policy',{method:'PUT',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({required})});
+        if(!response.ok)throw Error();
+        if(state)state.review=await response.json();
+      }catch{
+        if(!signal.aborted){state=undefined;info.textContent='บันทึกกติกาไม่ได้ กรุณาเปิดรายละเอียดใหม่เพื่อตรวจสอบ';}
+      }finally{busy=false;update();}
+    };
+  }
   function update(){
     if(!state)return;
     const current=state.pinned?'ปักรุ่น '+state.pinned:state.latest?'ตามรุ่นล่าสุด (รุ่น '+state.latest+')':'ยังไม่มีรุ่นเผยแพร่';
     info.textContent=state.consumer.label+' · '+current;
     const sameDraft=paper?.revision===state.revision&&paper.fingerprint===state.fingerprint;
+    const review=state.review;
+    const reviewed=review?.last?.revision===state.revision;
     if(!version){
+      if(policy.parentElement)policy.parentElement.hidden=!review;
+      policy.disabled=busy||confirming||!review;
+      policy.value=review?.required?'review':'open';
+      if(review){
+        reviewLine.textContent=reviewed?'ร่าง '+state.revision+' ตรวจแล้วโดย '+review.last!.by:
+          'ร่าง '+state.revision+(review.required?' รอตรวจ':' ยังไม่มีผู้ตรวจ · เผยแพร่ได้เลย')+
+          (review.last?' · '+review.last.by+' ตรวจร่าง '+review.last.revision+' แล้ว':'');
+      }
       command.textContent='เผยแพร่เป็นรุ่น '+(state.latest+1);
       if(!paper)info.append(' · กำลังเปิดกระดาษร่าง');
       else if(!sameDraft)info.append(' · ร่างเปลี่ยนแล้ว กรุณาเปิดรายละเอียดอีกครั้ง');
     }
-    command.disabled=busy||confirming||(version?state.pinned===version:!sameDraft);
+    command.disabled=busy||confirming||(version?state.pinned===version:!sameDraft||(!!review?.required&&!reviewed));
   }
   async function refresh(){
     try{
@@ -439,6 +470,26 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
     }catch{
       if(!signal.aborted){info.textContent='อ่านสถานะรุ่นไม่ได้ กรุณาเปิดรายละเอียดอีกครั้ง';command.disabled=true;}
     }
+  }
+  if(!version){
+    let checking=false;
+    const checkReview=async()=>{
+      if(checking||busy||confirming||!state?.review||signal.aborted||!stage.isConnected||!detail.open||document.hidden)return;
+      const seen=state.review;
+      checking=true;
+      try{
+        const response=await fetch(url+'/review-policy',{signal});
+        if(!response.ok)return;
+        const review=await response.json();
+        if(!busy&&!confirming&&state?.review===seen&&!signal.aborted){
+          state.review=review;update();
+        }
+      }catch{/* The publication endpoint always rechecks the current revision. */}
+      finally{checking=false;}
+    };
+    const interval=window.setInterval(checkReview,5000);
+    window.addEventListener('focus',checkReview,{signal});
+    signal.addEventListener('abort',()=>clearInterval(interval),{once:true});
   }
   async function choose(){
     if(!state||command.disabled)return;
@@ -467,6 +518,9 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
           {revision:seen.revision,fingerprint:seen.fingerprint,latest:seen.latest,requestId})
       });
       if(!response.ok){
+        if(response.status===409 && (await response.json().catch(()=>null))?.error==='review_required'){
+          await refresh();return;
+        }
         info.textContent=response.status===409?'ร่างหรือรุ่นเปลี่ยนไป กรุณาเปิดรายละเอียดใหม่ก่อนยืนยันอีกครั้ง':
           response.status===403?'บัญชีนี้ไม่มีสิทธิ์ทำรายการแล้ว':'บันทึกไม่สำเร็จ กรุณาเปิดรายละเอียดเพื่อตรวจสถานะ';
         return;
@@ -476,6 +530,12 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
         detail.dataset.selectedVersion=String(seen.latest+1);
         info.textContent='เผยแพร่รุ่น '+(seen.latest+1)+' แล้ว';
         await load(true);
+        if(detail.open&&location.hash.slice(1)===item.templateId){
+          const message=text('p','เผยแพร่รุ่น '+(seen.latest+1)+' แล้ว · '+seen.consumer.label+
+            (seen.pinned?' ยังใช้รุ่น '+seen.pinned:' ใช้รุ่นล่าสุด'),'company-publication-result');
+          message.setAttribute('role','status');
+          detail.querySelector('.template-board')?.before(message);
+        }
       }
     }catch{
       if(!signal.aborted)info.textContent='ยืนยันผลไม่ได้ กรุณาเปิดรายละเอียดเพื่อตรวจสถานะ';

@@ -1305,6 +1305,11 @@ function updateDraftHeader(){
 }
 function refreshButtons(){
   const dirty=isDirty();
+  const reviewButton=document.querySelector<HTMLButtonElement>('#review-company-draft');
+  if(reviewButton){
+    reviewButton.disabled=!draft.canReview||dirty||isSaving||hasConflict||reviewButton.dataset.locked==='true';
+    reviewButton.title=dirty?'บันทึกการแก้ไขก่อนยืนยันตรวจร่าง':'';
+  }
   if(liveLine)liveLine.view.setProps({editable:()=>!isSaving&&!hasConflict&&!draft.readOnly});
   updateDraftHeader();
   q('structure-pending').hidden=!dirty;
@@ -1389,15 +1394,17 @@ function showDraft(data: Draft, keep?: Ref) {
     notice.id='company-review-status';
     notice.setAttribute('role','status');
     review.id='review-company-draft';review.textContent='ยืนยันตรวจร่าง';review.className='primary';
-    review.disabled=!data.canReview;
+    delete review.dataset.locked;
+    review.disabled=!data.canReview||isDirty()||isSaving||hasConflict;
+    notice.textContent='';
     review.hidden=!data.canReview;
     review.onclick=async()=>{
-      review.disabled=true;
+      review.dataset.locked='true';review.disabled=true;
       try{
         const r=await fetch(endpoint+'/reviews',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:data.revision})});
-        notice.textContent=r.ok?'บันทึกการตรวจรุ่น '+data.revision+' แล้ว':r.status===403?'สิทธิ์ตรวจร่างถูกถอนแล้ว':r.status===409?'ร่างเปลี่ยนรุ่นแล้ว กรุณาเปิดใหม่':'บันทึกการตรวจไม่ได้';
-        review.disabled=r.status===403||r.status===409;
-      }catch{notice.textContent='ติดต่อ Service ไม่สำเร็จ ลองอีกครั้ง';review.disabled=false;}
+        notice.textContent=r.ok?'บันทึกการตรวจร่าง '+data.revision+' แล้ว':r.status===403?'สิทธิ์ตรวจร่างถูกถอนแล้ว':r.status===409?'ร่างเปลี่ยนรุ่นแล้ว กรุณาเปิดใหม่':'บันทึกการตรวจไม่ได้';
+        review.dataset.locked=String(r.status===403||r.status===409);refreshButtons();
+      }catch{notice.textContent='ติดต่อ Service ไม่สำเร็จ ลองอีกครั้ง';delete review.dataset.locked;refreshButtons();}
     };
     if(!review.isConnected)q('editor-badge').after(review,notice);
   }

@@ -292,3 +292,10 @@ dialog{background:var(--surface)}
   linear-gradient(to right,var(--surface-subtle),var(--surface) 64%)}
 
 .paper-stage-stack>.leaving-paper{position:absolute;inset:0 0 auto;z-index:1;pointer-events:none}
+
+.company-release-panel{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;padding:0 18px 12px}
+.company-release-panel p{margin:0}
+.company-release-panel label{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
+.company-release-panel label[hidden]{display:none}
+.company-release-panel select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 8px}
+.company-release-panel #company-release-status{flex-basis:100%;font-size:12px;color:var(--muted)}

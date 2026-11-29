@@ -1,5 +1,6 @@
 /** Ask immediately before sending the request that can create an immutable version. */
-export function confirmPublication(name:string,version:number,pinned?:number|null,effect?:string){
+export function confirmPublication(name:string,version:number,pinned?:number|null,effect?:string,signal?:AbortSignal){
+  if(signal?.aborted)return Promise.resolve(false);
   const dialog=document.createElement('dialog');
   dialog.className='publication-confirm';
   const form=document.createElement('form');form.method='dialog';
@@ -15,7 +16,12 @@ export function confirmPublication(name:string,version:number,pinned?:number|nul
   actions.append(cancel,publish);form.append(heading,description,actions);dialog.append(form);
   document.body.append(dialog);
   return new Promise<boolean>(resolve=>{
-    dialog.addEventListener('close',()=>{dialog.remove();resolve(dialog.returnValue==='publish');},{once:true});
+    const dismiss=()=>{if(dialog.open)dialog.close('cancel');};
+    signal?.addEventListener('abort',dismiss,{once:true});
+    dialog.addEventListener('close',()=>{
+      signal?.removeEventListener('abort',dismiss);
+      dialog.remove();resolve(dialog.returnValue==='publish'&&!signal?.aborted);
+    },{once:true});
     dialog.showModal();
   });
 }

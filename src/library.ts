@@ -1,3 +1,4 @@
+import {pendingPublication,publishWithReceipt,type PublicationRequest} from './company-publication';
 import {confirmPublication} from './confirm-publication';
 import './library.css';
 import {openDraftReview} from './draft-review';
@@ -403,6 +404,17 @@ type CompanyBaseline={
   consumer:{label:string};
 };
 
+function publicationNotice(id:string,message:string){
+  if(!detail.open||location.hash.slice(1)!==id)return;
+  let notice=detail.querySelector<HTMLElement>('.company-publication-result');
+  if(!notice){
+    notice=text('p','','company-publication-result');
+    notice.setAttribute('role','status');
+    detail.querySelector('#baseline-controls')!.before(notice);
+  }
+  notice.textContent=message;
+}
+
 function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:HTMLElement,frame:HTMLIFrameElement){
   baselineRequest?.abort();
   const controller=new AbortController(),signal=controller.signal;
@@ -415,7 +427,8 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
   let state:CompanyBaseline|undefined;
   let paper:{revision:number;fingerprint:string}|undefined;
   let busy=false,confirming=false;
-  const requestId=crypto.randomUUID();
+  let publishDialog:AbortController|undefined;
+  const publicationUrl=url+'/publish-baseline';
   const command=button(version?'เลือกให้ API ใช้รุ่น '+version:'เผยแพร่ร่าง',()=>void choose());
   command.id=version?'baseline-apply':'baseline-publish';
   tools.append(command);command.disabled=true;
@@ -459,7 +472,12 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
       if(!paper)info.append(' · กำลังเปิดกระดาษร่าง');
       else if(!sameDraft)info.append(' · ร่างเปลี่ยนแล้ว กรุณาเปิดรายละเอียดอีกครั้ง');
     }
-    command.disabled=busy||confirming||(version?state.pinned===version:!sameDraft||(!!review?.required&&!reviewed));
+    const pending=version?undefined:pendingPublication(publicationUrl);
+    if(pending){
+      command.textContent='ส่งคำขอเดิมสำหรับรุ่น '+(pending.latest+1)+' อีกครั้ง';
+      info.textContent='ยังยืนยันผลคำขอเดิมไม่ได้ · หากรุ่นนี้เผยแพร่แล้ว ระบบจะแสดงผลเดิม';
+    }
+    command.disabled=busy||confirming||(!pending&&(version?state.pinned===version:!sameDraft||(!!review?.required&&!reviewed)));
   }
   async function refresh(){
     try{
@@ -474,14 +492,20 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
   if(!version){
     let checking=false;
     const checkReview=async()=>{
-      if(checking||busy||confirming||!state?.review||signal.aborted||!stage.isConnected||!detail.open||document.hidden)return;
+      if(checking||busy||!state?.review||signal.aborted||!stage.isConnected||!detail.open||document.hidden)return;
       const seen=state.review;
       checking=true;
       try{
         const response=await fetch(url+'/review-policy',{signal});
         if(!response.ok)return;
         const review=await response.json();
-        if(!busy&&!confirming&&state?.review===seen&&!signal.aborted){
+        if(!busy&&state?.review===seen&&!signal.aborted){
+          if(publishDialog&&seen.required!==review.required){
+            publishDialog.abort();
+            publicationNotice(item.templateId,review.required&&review.last?.revision!==state.revision?
+              'กติกาเปลี่ยนแล้ว · ต้องตรวจร่าง '+state.revision+' ก่อนเผยแพร่':
+              'กติกาการเผยแพร่เปลี่ยนแล้ว · ตรวจสถานะปัจจุบันก่อนยืนยันอีกครั้ง');
+          }
           state.review=review;update();
         }
       }catch{/* The publication endpoint always rechecks the current revision. */}
@@ -493,6 +517,7 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
   }
   async function choose(){
     if(!state||command.disabled)return;
+    detail.querySelector('.company-publication-result')?.remove();
     const seen=state;
     confirming=true;command.disabled=true;
     if(version){
@@ -503,23 +528,49 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
       confirmation.append(text('span',seen.consumer.label+' · '+(seen.pinned?'จากรุ่น '+seen.pinned:'จากการตามรุ่นล่าสุด')+' เป็นรุ่น '+version),cancel,ok);
       info.after(confirmation);cancel.focus();return;
     }
-    if(!await confirmPublication(item.name,seen.latest+1,seen.pinned,seen.pinned?undefined:seen.consumer.label+' จะใช้รุ่น '+(seen.latest+1)+' เมื่อคำขอไม่ระบุรุ่น')){
+    publishDialog=new AbortController();
+    const dialogSignal=AbortSignal.any([signal,publishDialog.signal]);
+    const pending=pendingPublication(publicationUrl);
+    const nextVersion=(pending?.latest??seen.latest)+1;
+    const effect=pending?'ส่งคำขอเดิมอีกครั้ง หากครั้งก่อนสำเร็จแล้วจะได้รุ่นเดิม หากยังไม่สำเร็จจะเผยแพร่ร่างที่เคยยืนยัน':
+      seen.pinned?undefined:seen.consumer.label+' จะใช้รุ่น '+nextVersion+' เมื่อคำขอไม่ระบุรุ่น';
+    const confirmed=await confirmPublication(item.name,nextVersion,seen.pinned,effect,dialogSignal);
+    publishDialog=undefined;
+    if(!confirmed){
       confirming=false;update();return;
     }
-    await send(seen);
+    await send(seen,pending);
   }
-  async function send(seen:CompanyBaseline){
+  async function send(seen:CompanyBaseline,pending?:PublicationRequest){
     if(busy||signal.aborted||!command.isConnected)return;
     confirming=false;busy=true;command.disabled=true;
     try{
-      const response=await fetch(url+(version?'/baseline':'/publish-baseline'),{
-        method:version?'PUT':'POST',signal,headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(version?{version,latest:seen.latest,pinned:seen.pinned}:
-          {revision:seen.revision,fingerprint:seen.fingerprint,latest:seen.latest,requestId})
+      const response=version?await fetch(url+'/baseline',{
+        method:'PUT',signal,headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({version,latest:seen.latest,pinned:seen.pinned})
+      }):await publishWithReceipt(publicationUrl,pending??{
+        revision:seen.revision,fingerprint:seen.fingerprint,latest:seen.latest,requestId:crypto.randomUUID()
       });
       if(!response.ok){
-        if(response.status===409 && (await response.json().catch(()=>null))?.error==='review_required'){
-          await refresh();return;
+        if(!version&&response.status===403){
+          command.disabled=true;
+          publicationNotice(item.templateId,pending?'สิทธิ์เผยแพร่ถูกถอนแล้ว · ตรวจผลคำขอเดิมไม่ได้ กรุณาให้เจ้าของตรวจรายการรุ่น':'สิทธิ์เผยแพร่โครงนี้ถูกถอนแล้ว · คำขอนี้ไม่ได้สร้างรุ่นใหม่');
+          await load(true);return;
+        }
+        if(!version&&response.status===409){
+          const error=(await response.json().catch(()=>null))?.error;
+          if(error==='review_required'){
+            publicationNotice(item.templateId,'ต้องตรวจร่าง '+seen.revision+' ก่อนเผยแพร่ · คำขอนี้ไม่ได้สร้างรุ่นใหม่');
+          }else{
+            const result=await fetch(url+(companyOwner?'/baseline':'/publication-state'));
+            const latest:CompanyBaseline|undefined=result.ok?await result.json():undefined;
+            publicationNotice(item.templateId,latest&&latest.latest>seen.latest?
+              'มีการเผยแพร่รุ่น '+latest.latest+' แล้ว · คำขอนี้ไม่ได้สร้างรุ่นซ้ำ':
+              'ร่างเปลี่ยนแล้ว · ตรวจร่างล่าสุดที่แสดงก่อนยืนยันเผยแพร่อีกครั้ง');
+          }
+          await load(true);
+          if(!signal.aborted)await refresh();
+          return;
         }
         info.textContent=response.status===409?'ร่างหรือรุ่นเปลี่ยนไป กรุณาเปิดรายละเอียดใหม่ก่อนยืนยันอีกครั้ง':
           response.status===403?'บัญชีนี้ไม่มีสิทธิ์ทำรายการแล้ว':'บันทึกไม่สำเร็จ กรุณาเปิดรายละเอียดเพื่อตรวจสถานะ';
@@ -527,18 +578,19 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
       }
       if(version){await refresh();}
       else{
-        detail.dataset.selectedVersion=String(seen.latest+1);
-        info.textContent='เผยแพร่รุ่น '+(seen.latest+1)+' แล้ว';
+        const result=await response.json() as {version:number};
+        detail.dataset.selectedVersion=String(result.version);
+        info.textContent='เผยแพร่รุ่น '+result.version+' แล้ว';
         await load(true);
-        if(detail.open&&location.hash.slice(1)===item.templateId){
-          const message=text('p','เผยแพร่รุ่น '+(seen.latest+1)+' แล้ว · '+seen.consumer.label+
-            (seen.pinned?' ยังใช้รุ่น '+seen.pinned:' ใช้รุ่นล่าสุด'),'company-publication-result');
-          message.setAttribute('role','status');
-          detail.querySelector('.template-board')?.before(message);
-        }
+        publicationNotice(item.templateId,'เผยแพร่รุ่น '+result.version+' แล้ว · '+seen.consumer.label+
+          (seen.pinned?' ยังใช้รุ่น '+seen.pinned:' ใช้รุ่นล่าสุด'));
       }
     }catch{
-      if(!signal.aborted)info.textContent='ยืนยันผลไม่ได้ กรุณาเปิดรายละเอียดเพื่อตรวจสถานะ';
+      if(!signal.aborted){
+        busy=false;
+        if(!version&&pendingPublication(publicationUrl))update();
+        else info.textContent='ยืนยันผลไม่ได้ กรุณาเปิดรายละเอียดเพื่อตรวจสถานะ';
+      }
     }finally{busy=false;}
   }
   window.addEventListener('message',event=>{
@@ -701,6 +753,7 @@ function openDetails(item: TemplateSummary, updating=false, initialVersion?:numb
   detail.classList.remove('with-compare');
   if(!detail.open){listScroll=window.scrollY;detail.show();}
   if(!updating){
+    detail.querySelector('.company-publication-result')?.remove();
     document.querySelector<HTMLButtonElement>('#return-library')!.focus({preventScroll:true});
     window.scrollTo(0,0);
   }
@@ -852,6 +905,13 @@ function refreshCompanyDetail(previous?:TemplateSummary){
   if(JSON.stringify(current)===JSON.stringify(previous))return;
   const revokedVersion=Number(detail.dataset.selectedVersion)>0
     && !current.publishedVersions?.includes(Number(detail.dataset.selectedVersion));
+  const pending=!!document.querySelector('dialog.publication-confirm[open]');
+  if(previous?.canPublish&&!current.canPublish&&!companyOwner)
+    publicationNotice(current.templateId,'สิทธิ์เผยแพร่โครงนี้ถูกถอนแล้ว · คุณยังเปิดรายละเอียดที่มีสิทธิ์ได้');
+  else if(pending && previous && previous.publishedVersions?.[0]!==current.publishedVersions?.[0])
+    publicationNotice(current.templateId,'มีการเผยแพร่รุ่น '+current.publishedVersions?.[0]+' แล้ว · โปรดตรวจรุ่นปัจจุบัน');
+  else if(pending && previous?.revision!==current.revision)
+    publicationNotice(current.templateId,'ร่างเปลี่ยนแล้ว · ตรวจร่างล่าสุดที่แสดงก่อนยืนยันเผยแพร่อีกครั้ง');
   openDetails(current,true);
   if(revokedVersion){
     const message=text('p',current.canRead?'สิทธิ์ดูรุ่นนี้เปลี่ยนไป กำลังแสดงฉบับร่างที่ยังเปิดได้':'สิทธิ์ดูรุ่นนี้เปลี่ยนไป');

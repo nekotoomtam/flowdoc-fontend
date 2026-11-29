@@ -305,23 +305,38 @@ function definitionPaper(item:TemplateSummary,version?:number){
   if(version){params.set('version',String(version));params.set('fit','page');}
   if(company)params.set('company',company);
   const surface=text('div','','library-paper-surface');
-  const notice=text('span','กำลังเปิดกระดาษ…','paper-loading');
-  notice.setAttribute('role','status');
+  const notice=text('div','','paper-loading');
+  const sheet=text('div','','paper-placeholder');
+  sheet.setAttribute('aria-hidden','true');
+  sheet.append(text('i','','placeholder-heading'),text('i','','placeholder-rule'),text('i','','placeholder-line'),text('i','','placeholder-line'),text('i','','placeholder-line'));
+  const message=text('span','กำลังเปิด'+frame.title,'paper-loading-message');
+  message.setAttribute('role','status');
+  const retry=button('ลองเปิดอีกครั้ง',()=>{
+    delete surface.dataset.failed;
+    frame.inert=true;
+    message.textContent='กำลังเปิด'+frame.title;
+    frame.src='/phase1-editor.html?'+params;
+  });
+  retry.className='paper-retry';
+  notice.append(sheet,message,retry);
   frame.inert=true;
   frame.addEventListener('load',()=>{
-    // Authentication redirects and HTTP error pages do not run the paper renderer.
-    if(!frame.contentDocument?.querySelector('#editor'))notice.textContent='เปิดกระดาษไม่ได้ กรุณากลับคลังแล้วเปิดใหม่';
+    if(!frame.contentDocument?.querySelector('#editor'))paperLoadFailed(surface);
   });
   surface.append(frame,notice);
   frame.src='/phase1-editor.html?'+params;
   return surface;
+}
+function paperLoadFailed(surface:HTMLElement){
+  surface.dataset.failed='true';
+  surface.querySelector<HTMLElement>('.paper-loading-message')!.textContent='เปิดกระดาษไม่ได้';
 }
 window.addEventListener('message',(event:MessageEvent)=>{
   if(event.origin!==location.origin||!['flowdoc-paper-ready','flowdoc-paper-failed'].includes(event.data?.type))return;
   for(const frame of document.querySelectorAll<HTMLIFrameElement>('.library-paper-surface > iframe')){
     if(frame.contentWindow!==event.source)continue;
     const notice=frame.nextElementSibling as HTMLElement;
-    if(event.data.type==='flowdoc-paper-failed'){notice.textContent='เปิดกระดาษไม่ได้ กรุณากลับคลังแล้วเปิดใหม่';return;}
+    if(event.data.type==='flowdoc-paper-failed'){paperLoadFailed(frame.parentElement!);return;}
     frame.inert=false;
     notice.hidden=true;
     return;

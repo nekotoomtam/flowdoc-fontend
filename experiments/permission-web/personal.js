@@ -586,9 +586,11 @@ function mountLibrarySidebar(logout,login,spaces){
   window.addEventListener('popstate',syncWorkspace);
   sidebar.append(navLabel,catalog,settings,account);
   const main=document.querySelector('main'),layout=document.createElement('div');
-  layout.className='personal-library-layout';main.before(layout);layout.append(sidebar,main);
+  layout.className='personal-library-layout';main.before(layout);layout.append(sidebar,main,document.querySelector('#detail'));
   const styles=document.createElement('style');
   styles.textContent=`
+    .personal-library-layout:has(>#detail[open])>main{display:none}
+    .personal-library-layout>#detail[open]{grid-column:2;min-width:0;box-sizing:border-box;align-self:start}
     .library-gallery{--rail:clamp(180px,15vw,208px)}
     .library-gallery>.topbar{display:grid;grid-template-columns:var(--rail) 1fr auto auto;height:62px;padding:0;gap:0}
     .topbar .library-menu-toggle,.topbar .library-settings{background:transparent;color:inherit;border:0;min-width:34px;padding:4px;font-size:20px;cursor:pointer}
@@ -619,7 +621,9 @@ function mountLibrarySidebar(logout,login,spaces){
     .personal-library-layout .empty strong{color:var(--ink);font-size:20px}
     .personal-library-layout [hidden]{display:none}
     @media(max-width:720px){
-      .library-gallery{--rail:min(180px,41vw)}
+      .personal-library-layout:has(>#detail[open])>main{display:none}
+    .personal-library-layout>#detail[open]{grid-column:2;min-width:0;box-sizing:border-box;align-self:start}
+    .library-gallery{--rail:min(180px,41vw)}
       .library-brand-row{padding:0 8px;gap:6px}.topbar .badge{margin-left:6px;font-size:12px}.library-account{margin-right:4px}
       .library-menu-toggle{display:block;font-size:12px;padding:4px}
       .personal-library-layout,.personal-library-layout.rail-closed{position:relative;grid-template-columns:60px minmax(0,1fr)}
@@ -707,7 +711,9 @@ function mountLibrarySidebar(logout,login,spaces){
     .topbar:not(.rail-closed) .library-brand-row{justify-content:flex-start;gap:4px}
     .library-brand-row .library-menu-toggle{flex:none}
     @media(max-width:720px){
-      .library-gallery{--rail:clamp(158px,41vw,180px)}
+      .personal-library-layout:has(>#detail[open])>main{display:none}
+    .personal-library-layout>#detail[open]{grid-column:2;min-width:0;box-sizing:border-box;align-self:start}
+    .library-gallery{--rail:clamp(158px,41vw,180px)}
       .topbar:not(.rail-closed) .library-brand-row{padding-left:8px}
       .topbar:not(.rail-closed) .library-wordmark{font-size:20px;gap:6px}
     }

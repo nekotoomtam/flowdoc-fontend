@@ -27,6 +27,7 @@ async function renderPage(source: PDFDocumentProxy, view: PreviewPage, signal: A
     if (signal.aborted) return;
 
     const bounds = page.getViewport({scale: 1});
+    view.paper.style.setProperty('--source-ratio',String(bounds.width / bounds.height));
     const viewport = page.getViewport({scale: Math.min(1150 / bounds.width, 1350 / bounds.height)});
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(viewport.width);
@@ -65,6 +66,7 @@ export function mountPdfPreview(
 ) {
   const pages = new Map<Element, PreviewPage>();
   let evidence: FieldOccurrence | undefined;
+  let overlays = new Map<number, SVGSVGElement>();
   const fragment = document.createDocumentFragment();
   for (let number = 1; number <= source.numPages; number++) {
     const row = document.createElement('div');
@@ -100,6 +102,8 @@ export function mountPdfPreview(
         view.render = new AbortController();
         view.paper.textContent = 'กำลังเปิดตัวอย่าง…';
         void renderPage(source, view, view.render.signal).then(() => {
+          const overlay=overlays.get(view.number);
+          if(overlay)view.paper.querySelector('.import-pdf-sheet')?.append(overlay);
           markEvidence(view, evidence?.page === view.number ? evidence.box : undefined);
         });
       } else if (!entry.isIntersecting && view.render) {
@@ -113,6 +117,21 @@ export function mountPdfPreview(
   for (const row of pages.keys()) observer.observe(row);
 
   return {
+    goTo(number:number) {
+      for(const page of pages.values())if(page.number===number){
+        container.scrollTop+=page.row.getBoundingClientRect().top-container.getBoundingClientRect().top-8;
+        break;
+      }
+    },
+    overlay(next:Map<number,SVGSVGElement>) {
+      overlays=next;
+      for(const view of pages.values()){
+        const sheet=view.paper.querySelector('.import-pdf-sheet');
+        sheet?.querySelector('svg')?.remove();
+        const svg=next.get(view.number);
+        if(svg)sheet?.append(svg);
+      }
+    },
     showEvidence(next?: FieldOccurrence) {
       evidence = next;
       for (const view of pages.values()) {

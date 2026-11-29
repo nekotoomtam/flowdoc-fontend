@@ -178,7 +178,16 @@ export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,siz
     if(found)view.focus();
     return found;
   }
-  return {view,sync,selectField,changed:()=>!view.state.doc.eq(state.doc),parts:()=>{
+  function insertField(key:string,scope:string){
+    if(!view.editable||!fields.some(field=>field.key===key&&field.scope===scope))return;
+    const state=view.state;
+    const style=format.isInSet(state.storedMarks??state.selection.$from.marks())?.attrs.style;
+    const part={type:'field-ref',id:crypto.randomUUID(),key,scope};
+    const atom=schema.node('field',{part},undefined,marks(undefined,style));
+    view.dispatch(closeHistory(state.tr).replaceSelectionWith(atom,false).scrollIntoView());
+    view.focus();
+  }
+  return {view,sync,selectField,insertField,changed:()=>!view.state.doc.eq(state.doc),parts:()=>{
       const seen=new Set<string>(),result:Inline[]=[];
       view.state.doc.firstChild!.forEach(n=>{
         const a=format.isInSet(n.marks)?.attrs;

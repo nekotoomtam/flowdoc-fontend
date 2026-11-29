@@ -8,7 +8,7 @@
 <body class="library-gallery">
   <header class="topbar"><a href="library.html" class="brand">▤ <span>FlowDoc</span></a><span class="badge">อ่านอย่างเดียว</span></header>
   <main>
-    
+
     <section class="hero">
       <div><h1>คลังแม่แบบ</h1><p>ค้นหาและเปิดดูโครงเอกสารที่บันทึกไว้</p></div>
       <input type="search" id="search" placeholder="ค้นหาแม่แบบ" aria-label="ค้นหาแม่แบบ">
@@ -27,7 +27,7 @@
     </section>
   </main>
   <dialog id="import-pdf-dialog" aria-labelledby="import-pdf-title">
-    <h2 id="import-pdf-title">นำเข้า PDF</h2>
+    <header class="import-heading"><div class="import-emblem" aria-hidden="true">↥</div><div><h2 id="import-pdf-title">สร้างแม่แบบจาก PDF</h2><p id="import-pdf-name">เลือกเอกสารต้นฉบับ</p></div></header>
     <div id="import-pdf-drop">
       <p>ลากไฟล์ PDF มาวางที่นี่</p>
       <button id="import-pdf-choose" class="primary" type="button" autofocus>เลือกไฟล์ PDF</button>
@@ -35,17 +35,17 @@
     </div>
     <p id="import-pdf-status" role="status"></p>
     <div id="import-pdf-quote" hidden>
-      <p id="import-pdf-name"></p>
+
       <div class="import-pdf-review">
         <section id="import-pdf-preview" aria-label="เลื่อนดูและเลือกหน้า PDF" tabindex="0"></section>
-        <div id="import-pdf-selection">
-          <label for="import-pdf-pages">หน้าที่ต้องการอ่าน</label>
+        <section id="import-output" aria-label="โครงที่ได้" hidden></section><div id="import-pdf-selection">
+          <h3>เลือกหน้าเอกสาร</h3><p>ติ๊กหน้าบนกระดาษ หรือใส่ช่วงหน้าด้านล่าง</p><label for="import-pdf-pages">ช่วงหน้า</label>
           <input id="import-pdf-pages" type="text" autocomplete="off" spellcheck="false" aria-describedby="import-pdf-page-hint import-pdf-page-error">
           <p id="import-pdf-page-hint">ระบุเลขหน้าหรือช่วงหน้า เช่น 1, 3-5</p>
           <p id="import-pdf-page-error" role="status" hidden></p>
-          <button id="import-pdf-clear" type="button">ล้างการเลือก</button>
+          <button id="import-pdf-clear" type="button">ล้างการเลือก</button><details id="import-page-nav" open><summary>ไปที่หน้า</summary><div></div></details>
         </div>
-        <section id="import-pdf-fields" aria-labelledby="import-pdf-fields-title" hidden>
+        <aside id="import-progress" hidden><h3>สร้างโครงเอกสาร</h3><ol><li>เตรียมหน้าที่เลือก</li><li>อ่านและตีความเอกสาร</li><li>ประกอบและตรวจโครง</li></ol><section id="import-activity" hidden><strong id="import-action" role="status"></strong><p id="import-clock"></p><p id="import-silence" role="status"></p><div id="import-stall-actions" hidden><button type="button" id="import-wait">รอต่อ</button> <button type="button" id="import-stop">ขอหยุดงาน</button></div></section><div id="import-views" hidden><h3>มุมมองกระดาษ</h3><button type="button" data-mode="source" aria-pressed="true">ต้นฉบับ</button><button type="button" data-mode="overlay">ซ้อนเทียบ</button><button type="button" data-mode="result">โครงที่ได้</button></div></aside><section id="import-pdf-fields" aria-labelledby="import-pdf-fields-title" hidden>
           <h3 id="import-pdf-fields-title" tabindex="-1">ตรวจตัวแปร</h3>
           <p id="import-pdf-field-count" role="status"></p>
           <p id="import-pdf-field-note"></p>
@@ -90,6 +90,7 @@
         <span class="import-pdf-trial-note">ราคาทดลอง ระบบยังไม่หักเครดิต</span>
       </div>
       <button type="submit">ปิด</button>
+      <button type="button" id="import-data-download" hidden>ดาวน์โหลดข้อมูล Excel</button>
       <button type="button" id="import-pdf-confirm" class="primary" disabled>ยืนยันการทดลอง</button>
     </form>
   </dialog>

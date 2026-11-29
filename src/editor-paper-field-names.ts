@@ -38,7 +38,7 @@ export function paperFieldNames(def:Definition){
     }
     for(const host of [body,header,section.footer?.fragment]){
       for(const n of Object.values(host?.nodes??{})){
-        const parts=n.children;
+        const parts=n.children?.filter(c=>c.type!=='line-break');
         if(parts?.length!==2||parts[0].type!=='text'||parts[1].type!=='field-ref'||!parts[1].key)continue;
         const scope=parts[1].scope;
         if(scope==='global'||scope==='section')record(scope==='global'?def.globalSchema:section.inputSchema,parts[1].key,parts[0].text?.trim()??'');

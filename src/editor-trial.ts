@@ -5,13 +5,17 @@ import {postmanImage,sampleTextValue} from './editor-postman';
 type SampleData=Record<string,unknown>;
 type Upload={id:string;bytes:string};
 type Path=(string|number)[];
-type ReadContext={files:Map<string,File>;fields:Map<string,HTMLTextAreaElement>;blanks:Path[];apiImages?:{path:Path;file?:File}[];requireImages?:boolean};
+type ReadContext={files:Map<string,File>;fields:Map<string,HTMLTextAreaElement>;blanks:Path[];numberBlanks?:Path[];apiImages?:{path:Path;file?:File}[];requireImages?:boolean};
 type Read=(context:ReadContext,path:Path)=>unknown;
 type SampleFill={image:File;nextAnchor:()=>string;record:()=>void};
 type Fill=(sample:SampleFill)=>void;
 type Control={element:HTMLElement;read:Read;fill:Fill;fixedLabel?:string};
+export type ImportedRecord={sectionKey:string;instanceKey:string;data:SampleData;header?:SampleData;footer?:SampleData};
+export type ImportImages=Record<string,string>;
+export type ImportedSample={data:SampleData;sections:ImportedRecord[]};
+const record=(value:unknown):SampleData=>value && typeof value==='object' && !Array.isArray(value)?value as SampleData:{};
 export type TrialFocus={key:string;occurrence:string;offset:number;pageIndex:number};
-export type Trial={data:SampleData;sections:SampleData[];images:Upload[];blanks:Path[];pageIndex?:number;focus?:TrialFocus};
+export type Trial={data:SampleData;sections:SampleData[];images:Upload[];blanks:Path[];numberBlanks?:Path[];pageIndex?:number;focus?:TrialFocus};
 const maxImageBytes=1024*1024;
 const maxImagesBytes=2*1024*1024;
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,label?:string)=>{
@@ -34,7 +38,7 @@ async function fileBytes(file:File){
   for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
   return btoa(binary);
 }
-export function mountTrial(form:HTMLFormElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'])=>Promise<void>,locate:(key:string,label:string)=>void){
+export function mountTrial(form:HTMLFormElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'])=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages}){
   const fieldName=paperFieldNames(definition);
   const error=node('p');error.className='trial-error';error.setAttribute('role','alert');
   let editVersion=0,structureVersion=0,bindings=new Map<string,HTMLTextAreaElement>(),running=false;
@@ -51,13 +55,13 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
     if(composing){queued=undefined;window.clearTimeout(timer);timer=undefined;}
     else{queued=()=>undefined;schedule();}
   };
-  function collection(parent:HTMLElement,addLabel:string,make:(seed?:string)=>Control,seeds:readonly string[],canAdd:boolean,fillEmpty:boolean,max=200){
+  function collection(parent:HTMLElement,addLabel:string,make:(seed?:string,index?:number)=>Control,seeds:readonly string[],canAdd:boolean,fillEmpty:boolean,max=200){
     const rows=node('div');rows.className='trial-rows';
     const entries=new Map<Element,Control>();
     const add=button(addLabel,()=>addRow(true));
     function addRow(user:boolean,seed?:string){
       if(rows.childElementCount>=max)return;
-      const entry=make(seed);
+      const entry=make(seed,user?undefined:rows.childElementCount);
       const panel=node('details');panel.open=true;
       if(entry.fixedLabel)panel.dataset.fixedLabel=entry.fixedLabel;
       const controls=node('div');controls.className='trial-list-controls';
@@ -93,7 +97,7 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
       },
     };
   }
-  function fields(schema:Schema,sectionLabel='',headingLevel?:string){
+  function fields(schema:Schema,sectionLabel='',headingLevel?:string,values:SampleData={}){
     const element=node('div');element.className='trial-fields';
     const controls=new Map<string,Control>();
     const computedInputs=new Map<string,'quantity'|'unit'>();
@@ -103,7 +107,7 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
       computedInputs.set(field.computed.inputs.unit,'unit');
     }
     for(const [key,field] of Object.entries(schema.fields)){
-      const result=fieldControl(key,field,fieldName(schema,key),sectionLabel,headingLevel,computedInputs.get(key));
+      const result=fieldControl(key,field,fieldName(schema,key),sectionLabel,headingLevel,computedInputs.get(key),values[key]);
       if(!['area','array'].includes(field.type)){
         result.element.dataset.fieldName=fieldName(schema,key);
         result.element.title=key;
@@ -125,7 +129,7 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
       return data;
     }};
   }
-  function fieldControl(key:string,field:Field,name:string,sectionLabel:string,headingLevel?:string,computedInput?:'quantity'|'unit'):Control{
+  function fieldControl(key:string,field:Field,name:string,sectionLabel:string,headingLevel?:string,computedInput?:'quantity'|'unit',value?:unknown):Control{
     const label=name+(field.required?' (ต้องระบุ)':'');
     if(field.formula){
       const output=node('output','—');output.dataset.formulaResult=key;
@@ -136,10 +140,12 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
     }
     if(field.type==='number'){
       const input=node('input');input.type='number';input.step='any';
+      if(typeof value==='number')input.value=String(value);
       return {element:labeled(label,input),fill(sample){
         if(!input.value){input.value='1';sample.record();}
-      },read(context){
+      },read(context,path){
         if(input.validity.badInput)throw Error('กรอกตัวเลขสำหรับ '+label);
+        if(!input.value&&field.default===undefined)context.numberBlanks?.push(path);
         if(!input.value&&field.required&&field.default===undefined){
           if(context.requireImages)throw Error('กรอกตัวเลขสำหรับ '+label+' ก่อนดาวน์โหลด');
           return context.apiImages?undefined:0;
@@ -153,11 +159,13 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
       const formats=field.type==='area'?Object.values(definition.areaFormats??{}).filter(format=>format.ownerAreaId===field.areaId):[];
       const derived=formats.filter(format=>Object.values(format.fragment.nodes).some(node=>node.type==='table-of-contents'));
       const manual=formats.filter(format=>!derived.includes(format));
-      const list=collection(panel,field.type==='area'?'+ เพิ่ม Format ในพื้นที่':'+ เพิ่มรายการ',seed=>{
-        if(field.type==='array')return fields(field.items??{fields:{}},sectionLabel);
+      const items=Array.isArray(value)?value:undefined;
+      const list=collection(panel,field.type==='area'?'+ เพิ่ม Format ในพื้นที่':'+ เพิ่มรายการ',(seed,index)=>{
+        const item=record(index===undefined?undefined:items?.[index]);
+        if(field.type==='array')return fields(field.items??{fields:{}},sectionLabel,undefined,item);
         const automatic=derived.find(format=>format.key===seed);
         if(automatic){
-          const input=fields(automatic.inputSchema,sectionLabel),body=node('div');
+          const input=fields(automatic.inputSchema,sectionLabel,undefined,record(item.data)),body=node('div');
           body.append(node('p','Engine สร้างจากหัวข้อที่ตั้งให้แสดงในสารบัญ และเติมเลขหน้าตามผลจัดหน้า'));
           if(Object.keys(automatic.inputSchema.fields).length)body.append(input.element);
           return {element:body,fixedLabel:'สารบัญอัตโนมัติ · '+(automatic.label??automatic.key),
@@ -170,20 +178,20 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
           const option=node('option',format.label??format.key);option.value=format.key;select.append(option);
         }
         let active:ReturnType<typeof fields>|undefined;
-        function show(){
+        function show(values:SampleData={}){
           const format=formats.find(option=>option.key===select.value);
-          active=format?fields(format.inputSchema,sectionLabel,/^heading([1-6])$/i.exec(format.key)?.[1]):undefined;
+          active=format?fields(format.inputSchema,sectionLabel,/^heading([1-6])$/i.exec(format.key)?.[1],values):undefined;
           slot.replaceChildren(active?.element??node('p','พื้นที่นี้ยังไม่มี Format'));
         }
         const preferred=seed||(field.areaId&&starter.get(field.areaId));
         if(preferred&&manual.some(format=>format.key===preferred))select.value=preferred;
-        select.addEventListener('change',show);show();
+        select.addEventListener('change',()=>show());show(record(item.data));
         body.append(labeled('Format',select),slot);
         return {element:body,fill:sample=>active?.fill(sample),read(context,path){
           if(!active)throw Error('เลือก Format สำหรับ '+key);
           return {format:select.value,data:active.read(context,[...path,'data'])};
         }};
-      },field.type==='array'?['']:formats.map(format=>format.key),field.type==='array'||manual.length>0,
+      },items?items.map(item=>String(record(item).format??'')):field.type==='array'?['']:formats.filter(format=>derived.includes(format)||format===(manual.find(f=>f.key===starter.get(field.areaId??''))??manual[0])).map(format=>format.key),field.type==='array'||manual.length>0,
         field.type==='array'||field.required===true);
       return {element:panel,fill:list.fill,read(context,path){
         const entries=list.read(context,path);
@@ -192,7 +200,15 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
     }
     if(field.type==='image'){
       const input=node('input');input.type='file';input.accept='image/png,image/jpeg';
-      let id=crypto.randomUUID();
+      let id:string=crypto.randomUUID();
+      const encoded=typeof value==='string'?initial?.images?.[value]:undefined;
+      if(encoded && typeof value==='string'){
+        const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+        const transfer=new DataTransfer();
+        transfer.items.add(new File([bytes],'imported.png',{type:'image/png'}));
+        input.files=transfer.files;
+        id=value;
+      }
       let isSample=false;
       input.addEventListener('change',()=>{isSample=false;id=crypto.randomUUID();});
       return {element:labeled(label+' · PNG หรือ JPEG',input),fill(sample){
@@ -239,6 +255,7 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
       }};
     }
     const input=node('textarea');
+    if(typeof value==='string')input.value=value;
     input.rows=/Number$|Date$|^(documentVersion|author|projectName|telephone|fax)$/.test(key)?1:2;
     if(key==='anchor')input.dataset.trialAnchor='';
     return {element:labeled(label,input),fill(sample){
@@ -251,18 +268,23 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
       return input.value;
     }};
   }
-  const global=fields(definition.globalSchema);
-  const sections=definition.sections.map((section,index)=>{
+  const global=fields(definition.globalSchema,'',undefined,initial?.data);
+  const uses=initial?initial.sections.map(seed=>{
+    const section=definition.sections.find(item=>item.sectionKey===seed.sectionKey);
+    if(!section)throw Error('ไม่พบ Section ของรายการในโครง');
+    return {section,seed};
+  }):definition.sections.map(section=>({section,seed:undefined}));
+  const sections=uses.map(({section,seed},index)=>{
     const label=section.label||section.sectionKey;
-    const data=fields(section.inputSchema,label),header=section.header&&fields(section.header.inputSchema,label),
-      footer=section.footer&&fields(section.footer.inputSchema,label);
+    const data=fields(section.inputSchema,label,undefined,seed?.data),header=section.header&&fields(section.header.inputSchema,label,undefined,seed?.header),
+      footer=section.footer&&fields(section.footer.inputSchema,label,undefined,seed?.footer);
     const wrapper=node('div');wrapper.append(data.element);
     if(header&&Object.keys(section.header!.inputSchema.fields).length)wrapper.append(details('ตัวแปรหัวกระดาษ',header.element));
     if(footer&&Object.keys(section.footer!.inputSchema.fields).length)wrapper.append(details('ตัวแปรท้ายกระดาษ',footer.element));
     return {element:details('Section '+(index+1)+' · '+section.label,wrapper,true),fill(sample:SampleFill){
       data.fill(sample);header?.fill(sample);footer?.fill(sample);
     },read(context:ReadContext,path:Path){
-      return {sectionKey:section.sectionKey,instanceKey:'preview-'+(index+1),data:data.read(context,[...path,'data']),
+      return {sectionKey:section.sectionKey,instanceKey:seed?.instanceKey??'preview-'+(index+1),data:data.read(context,[...path,'data']),
         ...(header?{header:header.read(context,[...path,'header'])}:{}),...(footer?{footer:footer.read(context,[...path,'footer'])}:{})};
     }};
   });
@@ -300,7 +322,7 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
     finally{sampleButton.disabled=false;}
   }
   async function snapshot(requireImages=false){
-    const context:ReadContext={files:new Map(),fields:new Map(),blanks:[],requireImages};
+    const context:ReadContext={files:new Map(),fields:new Map(),blanks:[],numberBlanks:[],requireImages};
     const values=readValues(context);
     const files=[...context.files];
     if(files.reduce((total,[,file])=>total+file.size,0)>maxImagesBytes)
@@ -310,7 +332,7 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
       if(!bytes){bytes=fileBytes(file);encoded.set(file,bytes);}
       return {id,bytes:await bytes};
     }));
-    return {trial:{...values,images,blanks:context.blanks},fields:context.fields};
+    return {trial:{...values,images,blanks:context.blanks,numberBlanks:context.numberBlanks},fields:context.fields};
   }
   fieldsPanel.append(details('ตัวแปรทั้งเอกสาร',global.element,true),...sections.map(section=>section.element));
   const sampleControls=node('div');

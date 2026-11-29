@@ -428,6 +428,8 @@ function prepareCatalog(login){
   hero.querySelector('p').remove();
   const create=document.querySelector('#create-draft');
   create.replaceChildren(icon('plus'),'สร้างโครงเอกสาร');
+  const importPdf=document.querySelector('#import-pdf');
+  if(importPdf)hero.append(importPdf);
   hero.append(create);
   const toolbar=document.querySelector('.toolbar');
   toolbar.parentElement.classList.add('catalog-panel');

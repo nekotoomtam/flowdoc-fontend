@@ -39,6 +39,7 @@
 
       <div id="tag-tools" class="tag-tools" role="group" aria-label="เครื่องมือข้อความ" hidden>
         <button id="word-open" type="button" disabled>แก้ย่อหน้า</button>
+        <select id="format-field-picker" aria-label="แทรกตัวแปรตรงเคอร์เซอร์" hidden disabled><option value="">แทรกตัวแปร…</option></select>
         <button id="insert-at" type="button" disabled>แทรกตัวแปร</button>
         <button id="tag-bold" type="button" aria-label="ตัวหนา" aria-pressed="false" disabled><b>B</b></button>
         <button id="tag-underline" type="button" aria-label="ขีดเส้นใต้ข้อความที่เลือก" title="ขีดเส้นใต้" aria-pressed="false" hidden><u>U</u></button>
@@ -47,6 +48,7 @@
         <label>ขนาด <input id="tag-size" type="number" min="0.5" max="819" step="0.5" aria-label="ขนาดแท็ก" disabled> pt</label>
         <button id="tag-view" type="button" aria-pressed="false">ค่าตัวอย่าง</button>
       </div>
+      <div id="row-measure-tools" class="tag-tools" hidden><output id="row-measure-result"></output><button id="row-measure-edit" type="button">ปรับระยะใต้ข้อความ</button><button id="row-append" type="button" hidden>เพิ่มแถวท้ายตาราง</button><button id="table-append-column" type="button" hidden>เพิ่มคอลัมน์ขวา</button><button id="set-row-repeat" type="button" hidden>ใช้แถวนี้เป็นรายการ</button></div>
       <div class="definition-viewport" tabindex="0" role="region" aria-label="พื้นที่กระดาษแก้โครง" aria-describedby="paper-zoom-help"><article id="paper" class="show-guides"></article></div></section>
     <aside class="selection-inspector" aria-label="รายละเอียดชิ้นที่เลือก">
       <nav id="inspector-switch" aria-label="มุมมองแผงด้านข้าง">
@@ -78,6 +80,7 @@
       <div id="paragraph-style-choice" hidden><label>ใช้สไตล์ <select id="paragraph-style"></select></label> <button id="edit-used-style" type="button">แก้สไตล์นี้</button></div>
       <section id="binding-inspector" class="panel" hidden><h2>ตัวแปรที่ผูกไว้</h2><button id="binding-name" type="button" title="ชี้ช่องที่ผูกไว้บนกระดาษ"></button><button id="binding-return" type="button">◎ ชี้บนกระดาษ</button><div id="binding-targets"></div></section>
       <details class="inspector-group" open><summary>เครื่องมือของชิ้นที่เลือก</summary><div class="inspector-body">
+        <div id="selected-table-size" hidden></div>
         <p id="paper-layout-summary" hidden></p>
         <div id="paper-actions"></div>
         <div id="paper-paint"></div>
@@ -100,6 +103,8 @@
       <aside id="trial-input" hidden aria-label="ข้อมูลทดลอง">
         <h2>ข้อมูลทดลอง</h2>
         <p>ช่องกรอกมาจากตัวแปรของโครงฉบับที่บันทึกไว้ ค่าที่กรอกอยู่ในแท็บนี้</p>
+        <div id="preview-excel" hidden><button type="button" id="excel-download">ดาวน์โหลดข้อมูล Excel</button> <button type="button" id="excel-upload">นำเข้า Excel</button> <button type="button" id="excel-clear">ล้างข้อมูลชั่วคราว</button><input hidden type="file" accept=".xlsx" id="excel-file"><p id="excel-status" role="status"></p></div>
+        <label id="import-record-label" hidden>ข้อมูลจากไฟล์นำเข้า <select id="import-record"></select></label>
         <p id="trial-location" role="status"></p><form id="trial-form"></form>
       </aside>
       <div class="trial-result">

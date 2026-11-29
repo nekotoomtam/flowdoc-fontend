@@ -10,6 +10,7 @@ const maxChanges=256;
 export function trialValueChanges(base,next,editable){
   /** @type {{path:(string|number)[],value:string}[]} */
   const changes=[];
+  if(JSON.stringify(base.numberBlanks??[])!==JSON.stringify(next.numberBlanks??[]))return undefined;
   /** @param {any} before @param {any} after @param {(string|number)[]} path */
   function compare(before,after,path){
     if(before===after)return true;
@@ -30,7 +31,7 @@ export function trialValueChanges(base,next,editable){
 /** Apply to a private copy, so failed or old requests cannot mutate a base run. */
 export function applyTrialValueChanges(base,patch){
   if(!Array.isArray(patch?.changes)||patch.changes.length>maxChanges)throw Error('invalid_trial_patch');
-  const trial=structuredClone({data:base.data,sections:base.sections,blanks:base.blanks??[]});
+  const trial=structuredClone({data:base.data,sections:base.sections,blanks:base.blanks??[],...(base.numberBlanks?{numberBlanks:base.numberBlanks}:{})});
   const blanks=new Map(trial.blanks.map(path=>[JSON.stringify(path),path]));
   const seen=new Set();
   for(const change of patch.changes){

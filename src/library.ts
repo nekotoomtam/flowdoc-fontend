@@ -29,7 +29,7 @@ const cards = document.querySelector('#cards')!;
 const count = document.querySelector('#count')!;
 const status = document.querySelector('#status')!;
 const detail = document.querySelector<HTMLDialogElement>('#detail')!;
-setupPdfImportDialog();
+const setImportWorkspace=setupPdfImportDialog();
 const date = new Intl.DateTimeFormat('th-TH', {dateStyle: 'medium'});
 const paperIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
   <path d="M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6m-6 4h6"/>
@@ -41,6 +41,7 @@ let catalogRequest=0;
 let companyOwner=false;
 function setCompanyOwner(value:boolean){
   companyOwner=value;
+  if(!value)setImportWorkspace(company||null,false);
   document.querySelector<HTMLButtonElement>('#create-draft')!.hidden=Boolean(company)&&!value;
 }
 if (phase1) {
@@ -50,7 +51,7 @@ if (phase1) {
   document.querySelector('.hero p')!.textContent = 'เลือกแม่แบบเพื่อดูกระดาษและรุ่นที่เผยแพร่';
   const create = document.querySelector<HTMLButtonElement>('#create-draft')!;
   create.disabled=false;
-  if(company)create.hidden=true;
+  if(company){create.hidden=true;setImportWorkspace(company,false);}
   create.onclick=()=>{
     if(company&&!companyOwner)return;
     const params=new URLSearchParams({new:'1'});
@@ -730,7 +731,7 @@ async function load(quiet=false) {
       status.textContent='คุณยังไม่มีสิทธิ์ดูโครงในบริษัทนี้';
       return;
     }
-    const body: {items?: unknown; error?: string; isOwner?: boolean} = await response.json();
+    const body: {items?: unknown; error?: string; isOwner?: boolean; canImport?:boolean} = await response.json();
     if(request!==catalogRequest)return;
     if (body.error === 'phase1_disabled') {
       status.textContent = 'ยังไม่ได้เปิดคลังทดสอบเฟส 1';
@@ -743,6 +744,7 @@ async function load(quiet=false) {
     if (!response.ok || !Array.isArray(body.items) || !body.items.every(isSummary)) throw Error('Catalog unavailable');
     const ownerChanged=companyOwner!==(body.isOwner===true);
     if(company)setCompanyOwner(body.isOwner===true);
+    setImportWorkspace(company||null,body.canImport===true);
     const previous=detail.open&&!ownerChanged?items.find(item=>item.templateId===location.hash.slice(1)):undefined;
     redraw=redraw||!available||JSON.stringify(items)!==JSON.stringify(body.items);
     items = body.items;

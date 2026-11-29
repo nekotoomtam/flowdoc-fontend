@@ -86,6 +86,7 @@ const activeFormats=new Map<string,Format>();
 let roots:Outline[] = [], outlines=new Map<string,Outline>();
 const expanded=new Map<string,boolean>();
 const history:{definition:Definition;selection:Ref}[]=[];
+let previewInputsPending=false;
 let isSaving = false, isLoading = false, hasConflict = false, showingPreview = false;
 let trialBase:{previewId:string;trial:Trial;structure:number}|undefined;
 let preview: Preview | undefined, pendingPreview: AbortController | undefined, pageIndex = 0;
@@ -98,12 +99,29 @@ function sectionBackgroundImage(id:string|undefined){
   const setting=id&&sectionBackgrounds[id];
   return setting?sectionBackgroundUrl(setting.sha256):undefined;
 }
-async function readSectionBackgrounds(){
+function updateSheetBackgrounds(){
+  for(const [outline,sheet] of sectionSheets){
+    const background=sectionBackgroundImage(outline.section.id);
+    sheet.style.backgroundImage=background?'url("'+background+'")':'';
+    sheet.style.backgroundSize='100% 100%';
+  }
+}
+let backgroundRequest=0,publicationRequest=0;
+async function readBackgroundAssets(){
   if(sharedPreview||!templateId)return;
-  const response=await fetch(sectionBackgroundUrl());
-  sectionBackgroundEnabled=response.ok;
-  sectionBackgrounds=response.ok?(await response.json()).value:{};
-  sectionPublicationEnabled=(await fetch(endpoint+'/section-publication')).ok;
+  const request=++backgroundRequest;
+  const response=await fetch(sectionBackgroundUrl(),{signal:AbortSignal.timeout(8000)});
+  const values=response.ok?(await response.json()).value:{};
+  if(request===backgroundRequest){sectionBackgroundEnabled=response.ok;sectionBackgrounds=values;}
+}
+async function readPublicationAccess(){
+  if(sharedPreview||!templateId)return;
+  const request=++publicationRequest;
+  const response=await fetch(endpoint+'/section-publication',{signal:AbortSignal.timeout(8000)});
+  if(request===publicationRequest)sectionPublicationEnabled=response.ok;
+}
+async function readSectionBackgrounds(){
+  await Promise.all([readBackgroundAssets(),readPublicationAccess().catch(()=>{})]);
 }
 async function publishSectionBackground(){
   if(isSaving||isDirty()){status.textContent='บันทึกโครงก่อนเผยแพร่';return;}
@@ -142,11 +160,7 @@ async function editSectionBackground(item:Outline){
       },body:method==='PUT'?picture:undefined});
       if(!response.ok)throw Error(response.status===409?'ภาพถูกแก้จากอีกหน้าต่าง กรุณาเปิดโครงใหม่':response.status===413?'ภาพใหญ่เกิน 8 MiB':'บันทึกภาพไม่สำเร็จ');
       sectionBackgrounds=(await response.json()).value;
-      for(const [outline,sheet] of sectionSheets){
-        const background=sectionBackgroundImage(outline.section.id);
-        sheet.style.backgroundImage=background?'url("'+background+'")':'';
-        sheet.style.backgroundSize='100% 100%';
-      }
+      updateSheetBackgrounds();
       cancelPreview();
       status.textContent=method==='PUT'?'บันทึกพื้นหลังแล้ว':'ลบพื้นหลังแล้ว';
       dialog.close();
@@ -1300,7 +1314,7 @@ function refreshButtons(){
   q<HTMLButtonElement>('undo-structure').disabled=isSaving||hasConflict||!history.length;
   q<HTMLButtonElement>('discard-structure').disabled=isSaving||hasConflict||!savedDefinition;
   q<HTMLButtonElement>('add-section').disabled=isSaving||hasConflict||!!draft.readOnly;
-  previewTab.disabled=((dirty||!templateId)&&!workingPreview())||isSaving||hasConflict;
+  previewTab.disabled=previewInputsPending||((dirty||!templateId)&&!workingPreview())||isSaving||hasConflict;
   previewTab.title=previewTab.disabled?'บันทึกโครงก่อนลองข้อมูล':workingPreview()?'ดูโครงที่แก้ก่อนบันทึก':'ลองค่าตัวแปรบนกระดาษเสมือน';
   save.disabled=dirty||isSaving||hasConflict||!templateId||!!draft.readOnly;
   input.readOnly=dirty||isSaving||!!draft.readOnly;
@@ -1310,6 +1324,7 @@ function refreshButtons(){
 const measuredPaper=installMeasuredPaper(paper,ref=>{const item=outlines.get(refKey(ref));if(item)select(item,false);});
 function showDraft(data: Draft, keep?: Ref) {
   draft=data;
+  editor.inert=false;
   title.textContent=data.name;
   q('revision').textContent=data.revision?'Model 20 · Revision '+data.revision:'Model 20 · ฉบับร่างใหม่';
   q('creation-steps').hidden=Boolean(templateId)||!creationMode();
@@ -2931,10 +2946,6 @@ async function readDraft() {
     const time=new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short'}).format(new Date(reply.expiresAt));
     q('revision').textContent='Revision '+reply.value.revision+' · ลิงก์ใช้ได้ถึง '+time;
   }
-  if(company&&reply.value.excelPreview&&!paperVersion&&new URLSearchParams(location.search).get('view')!=='paper'){
-    const temporary=await fetch(endpoint+'/temporary-data',{cache:'no-store'});
-    if(temporary.ok)Object.assign(reply.value,await temporary.json());
-  }
   return reply.value;
 }
 function cancelPreview() {
@@ -2971,9 +2982,26 @@ async function load() {
       if(window.parent!==window)await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
       window.parent.postMessage({type:'flowdoc-paper-ready',revision:data.revision,fingerprint:data.fingerprint},location.origin);return;
     }
-    await readSectionBackgrounds().catch(()=>{sectionBackgroundEnabled=false;sectionBackgrounds={};});
-    showDraft(data);void readDraftContext();
+    previewInputsPending=true;
+    showDraft(data);
+    delete document.body.dataset.editorOpening;
+    void readDraftContext();
+    previewTab.setAttribute('aria-busy','true');
+    previewTab.title='กำลังเตรียมพื้นหลังและข้อมูลตัวอย่าง';
+    // Background assets and preview values are secondary to editing the definition.
+    void readPublicationAccess().then(()=>{if(selection?.type==='section')showActions(selection);}).catch(()=>{});
+    const backgrounds=readBackgroundAssets().catch(()=>{}).then(()=>{
+      updateSheetBackgrounds();
+      if(selection?.type==='section')showActions(selection);
+    });
+    const sample=company&&data.excelPreview?fetch(endpoint+'/temporary-data',{cache:'no-store',signal:AbortSignal.timeout(8000)})
+      .then(async response=>{if(response.ok){
+        const values=await response.json();draft.importSample=values.importSample;draft.importImages=values.importImages;
+      }}).catch(()=>{status.textContent='โหลดข้อมูลตัวอย่างไม่ได้ ยังแก้โครงได้';}):undefined;
     if(data.importSourcePages)q<HTMLDetailsElement>('variable-panel').open=true;
+    await Promise.all([backgrounds,sample]);
+    previewInputsPending=false;previewTab.removeAttribute('aria-busy');
+    refreshButtons();
     const fromCard=Number(sessionStorage.getItem('flowdoc:open:'+templateId));
     sessionStorage.removeItem('flowdoc:open:'+templateId);
     afterPaint('flowdoc:open-definition',started,{revision:data.revision});
@@ -2985,7 +3013,8 @@ async function load() {
       title.textContent='เปิด Preview ไม่ได้';
       status.textContent=error instanceof Error&&error.message===shareUnavailable?shareUnavailable:'โหลด Preview ไม่สำเร็จ กรุณาลองใหม่';
     }else{
-      status.textContent='เปิดโครงทดสอบไม่ได้ กรุณาโหลดหน้าใหม่';
+      q('retry-draft').hidden=paperOnly;
+      status.textContent='เปิดร่างไม่ได้ กรุณาลองอีกครั้ง';
       if(paperOnly)window.parent.postMessage({type:'flowdoc-paper-failed'},location.origin);
     }
   }finally{
@@ -3879,6 +3908,7 @@ if(paperOnly&&company&&templateId&&window.top===window&&document.querySelector('
   document.addEventListener('visibilitychange',recheckPaper);
   window.setInterval(recheckPaper,5000);
 }
+q('retry-draft').onclick=()=>{q('retry-draft').hidden=true;document.body.dataset.editorOpening='';void load();};
 q('reload').addEventListener('click',()=>void load());
 previewTab.addEventListener('click',()=>changeMode('preview'));
 defineTab.addEventListener('click',()=>changeMode('define'));

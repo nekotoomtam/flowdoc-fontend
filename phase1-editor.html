@@ -39,8 +39,9 @@
 </section>
 <div class="creation-steps" id="creation-steps" hidden><strong>ขั้นที่ 2 · วางองค์ประกอบ</strong><span>เลือก Section เพื่อเพิ่มหัว–ท้ายและ Area จากนั้นเลือก Format เพื่อวาง node</span><span>ขั้นที่ 3 · ตรวจและบันทึกโครง</span></div>
 
-  <div class="grid" id="editor" hidden>
-    <section class="panel" aria-label="Tree โครงสร้าง"><h2>โครงสร้างเอกสาร</h2><div class="structure-tools"><button id="add-section" type="button">+ เพิ่ม Section</button></div><div id="tree"></div></section>
+  <button hidden id="retry-draft" type="button">ลองเปิดร่างอีกครั้ง</button>
+  <div class="grid" id="editor" inert hidden>
+    <section class="panel" aria-label="Tree โครงสร้าง"><h2>โครงสร้างเอกสาร</h2><div class="structure-tools"><button id="add-section" type="button">+ เพิ่ม Section</button></div><div class="region-loading tree-loading" role="status" aria-label="กำลังโหลดโครงสร้าง"><i></i><i></i><i></i></div><div id="tree"></div></section>
     <section class="panel workspace" aria-label="กระดาษนิยาม"><div class="paper-toolbar"><div><h2>กระดาษนิยาม</h2></div><div class="paper-controls"><button id="zoom-fit" type="button" aria-pressed="false">พอดีหน้า</button><button id="zoom-width" type="button" aria-pressed="false" title="ขยายกระดาษให้เต็มความกว้างของพื้นที่แก้โครง">พอดีกว้าง</button><button id="zoom-out" type="button" aria-label="ย่อกระดาษ">−</button><span id="paper-zoom" title="Ctrl + ล้อเมาส์เพื่อซูมกระดาษ">75%</span><button id="zoom-in" type="button" aria-label="ขยายกระดาษ">+</button><button id="zoom-selection" type="button" disabled>ขยายจุดที่เลือก</button><button id="show-guides" type="button" aria-pressed="true">เส้นช่วยดูโครง</button><details class="paper-view-options"><summary>มุมมอง</summary><div class="paper-view-menu"><button id="show-handles" type="button" aria-pressed="false">แสดงจุดเลือก</button><p id="paper-zoom-help">Ctrl + ล้อเมาส์ ซูมตรงจุดที่ชี้<br>เมื่อโฟกัสกระดาษ Ctrl +/− ซูม · Ctrl 0 กลับ 100%</p><p id="guide-legend"><i class="legend-grid" aria-hidden="true"></i> ตาราง <i class="legend-spacing" aria-hidden="true"></i> ระยะเว้น</p></div></details></div></div>
 
       <div id="tag-tools" class="tag-tools" role="group" aria-label="เครื่องมือข้อความ" hidden>
@@ -55,9 +56,9 @@
         <button id="tag-view" type="button" aria-pressed="false">ค่าตัวอย่าง</button>
       </div>
       <div id="row-measure-tools" class="tag-tools" hidden><output id="row-measure-result"></output><button id="row-measure-edit" type="button">ปรับระยะใต้ข้อความ</button><button id="row-append" type="button" hidden>เพิ่มแถวท้ายตาราง</button><button id="table-append-column" type="button" hidden>เพิ่มคอลัมน์ขวา</button><button id="set-row-repeat" type="button" hidden>ใช้แถวนี้เป็นรายการ</button></div>
-      <div class="definition-viewport" tabindex="0" role="region" aria-label="พื้นที่กระดาษแก้โครง" aria-describedby="paper-zoom-help"><article id="paper" class="show-guides"></article></div></section>
+      <div class="definition-viewport" tabindex="0" role="region" aria-label="พื้นที่กระดาษแก้โครง" aria-describedby="paper-zoom-help"><div class="region-loading sheet-loading" role="status" aria-label="กำลังโหลดหน้ากระดาษ"><i></i><i></i><i></i></div><article id="paper" class="show-guides"></article></div></section>
     <aside class="selection-inspector" aria-label="รายละเอียดชิ้นที่เลือก">
-      <nav id="inspector-switch" aria-label="มุมมองแผงด้านข้าง">
+      <div class="region-loading property-loading" role="status" aria-label="กำลังโหลดรายละเอียดชิ้นที่เลือก"><i></i><i></i><i></i></div><nav id="inspector-switch" aria-label="มุมมองแผงด้านข้าง">
         <button type="button" id="item-view" aria-pressed="true">ชิ้นที่เลือก</button>
         <button type="button" id="styles-view" aria-pressed="false">สไตล์ของแม่แบบ</button>
       </nav>

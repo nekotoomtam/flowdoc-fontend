@@ -654,13 +654,29 @@ body:not(.library-paper):has(#editor)>.topbar{display:flex}
 
 body[data-editor-opening] .editor-toolbar,body[data-editor-opening] #editor-badge{visibility:hidden}
 
-/* Reserve the actual workbench while the saved definition is being read. */
-body[data-editor-opening]:not(.library-paper) #editor[hidden]{
-  display:grid!important;pointer-events:none;position:relative;min-height:50vh;overflow:hidden
+
+.region-loading{display:none}
+body[data-editor-opening]:not(.library-paper) #editor[hidden]{display:grid!important;pointer-events:none}
+body[data-editor-opening] #editor[hidden] .region-loading{display:grid;align-content:start;gap:12px;padding:18px}
+.region-loading i{display:block;height:.65rem;background:var(--line);border-radius:3px;width:68%}
+.tree-loading i:nth-child(2){margin-left:12%;width:72%}
+.tree-loading i:nth-child(3){margin-left:24%;width:42%}
+.property-loading i{height:1.6rem;width:100%;background:var(--surface-subtle);border:1px solid var(--line)}
+.property-loading i:first-child{height:.8rem;width:48%}
+body[data-editor-opening] #editor[hidden] .sheet-loading{box-sizing:border-box;width:95%;aspect-ratio:210/297;margin:10px auto;background:var(--surface);padding:12% 9%;border:1px solid var(--line)}
+.sheet-loading i:first-child{width:32%}
+.sheet-loading i:nth-child(2){width:88%;height:1px}
+body[data-editor-opening] #editor[hidden] .selection-inspector>:not(.region-loading):not(#inspector-switch),
+body[data-editor-opening] #editor[hidden] #paper{display:none}
+body[data-editor-opening] #editor[hidden] #inspector-switch{order:-1}
+body[data-editor-opening] #editor[hidden] :is(.paper-controls,.structure-tools,nav button){opacity:.45}
+@media(max-width:500px){body[data-editor-opening]:not(.library-paper) #editor[hidden]{display:flex!important}}
+
+#preview-tab[aria-busy=true]{background:linear-gradient(to right,var(--selection-border),var(--action),var(--selection-border)) bottom left/45% 2px no-repeat;animation:preview-inputs 1.4s ease-in-out infinite alternate}
+@keyframes preview-inputs{to{background-position:bottom right}}
+@media(prefers-reduced-motion:reduce){#preview-tab[aria-busy=true]{animation:none}}
+
+@media(prefers-reduced-motion:no-preference){
+  .region-loading i{background-image:linear-gradient(105deg,transparent 32%,color-mix(in srgb,var(--surface) 42%,transparent) 50%,transparent 68%);background-repeat:no-repeat;background-size:65% 100%;background-position:-190% center;animation:region-sweep 1.9s ease-in-out .2s infinite}
+  @keyframes region-sweep{to{background-position:300% center}}
 }
-body[data-editor-opening] #editor[hidden]>*{visibility:hidden}
-body[data-editor-opening] #editor[hidden]::after{
-  content:"";grid-column:2;grid-row:1;align-self:stretch;min-height:48vh;
-  border:10px solid var(--workspace);background:var(--surface)
-}
-@media(max-width:800px){body[data-editor-opening] #editor[hidden]::after{grid-column:1/-1}}

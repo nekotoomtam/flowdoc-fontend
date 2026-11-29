@@ -39,10 +39,12 @@ const phase1 = new URLSearchParams(location.search).get('phase1') === '1';
 let company = phase1 && new URLSearchParams(location.search).get('company');
 let catalogRequest=0;
 let companyOwner=false;
-function setCompanyOwner(value:boolean){
+let companyCanCreate=false;
+function setCompanyOwner(value:boolean,canCreate=value){
+  companyCanCreate=canCreate;
   companyOwner=value;
   if(!value)setImportWorkspace(company||null,false);
-  document.querySelector<HTMLButtonElement>('#create-draft')!.hidden=Boolean(company)&&!value;
+  document.querySelector<HTMLButtonElement>('#create-draft')!.hidden=Boolean(company)&&!canCreate;
 }
 if (phase1) {
   document.querySelector<HTMLAnchorElement>('.brand')!.href='/library.html?phase1=1';
@@ -53,7 +55,7 @@ if (phase1) {
   create.disabled=false;
   if(company){create.hidden=true;setImportWorkspace(company,false);}
   create.onclick=()=>{
-    if(company&&!companyOwner)return;
+    if(company&&!companyCanCreate)return;
     const params=new URLSearchParams({new:'1'});
     if(company)params.set('company',company);
     location.assign('/phase1-editor.html?'+params);
@@ -731,7 +733,7 @@ async function load(quiet=false) {
       status.textContent='คุณยังไม่มีสิทธิ์ดูโครงในบริษัทนี้';
       return;
     }
-    const body: {items?: unknown; error?: string; isOwner?: boolean; canImport?:boolean} = await response.json();
+    const body: {items?: unknown; error?: string; isOwner?: boolean; canCreate?:boolean; canImport?:boolean} = await response.json();
     if(request!==catalogRequest)return;
     if (body.error === 'phase1_disabled') {
       status.textContent = 'ยังไม่ได้เปิดคลังทดสอบเฟส 1';
@@ -743,7 +745,7 @@ async function load(quiet=false) {
     }
     if (!response.ok || !Array.isArray(body.items) || !body.items.every(isSummary)) throw Error('Catalog unavailable');
     const ownerChanged=companyOwner!==(body.isOwner===true);
-    if(company)setCompanyOwner(body.isOwner===true);
+    if(company)setCompanyOwner(body.isOwner===true,body.canCreate===true||body.isOwner===true);
     setImportWorkspace(company||null,body.canImport===true);
     const previous=detail.open&&!ownerChanged?items.find(item=>item.templateId===location.hash.slice(1)):undefined;
     redraw=redraw||!available||JSON.stringify(items)!==JSON.stringify(body.items);

@@ -147,6 +147,9 @@ async function mountInvitations(){
       function show(action,label){
         preview.hidden=false;
         const example=action==='read'?examples.view:Object.hasOwn(examples,action)?examples[action]:null;
+        if(action==='create'){
+          place.textContent='คลังบริษัท → สร้างโครงเอกสาร';purpose.textContent='สร้างโครงและกลับมาแก้ใบที่ตนสร้างได้ขณะถือสิทธิ์นี้';image.hidden=true;return;
+        }
         place.textContent=example?example[0]:label;
         purpose.textContent=example?example[1]:'ยังไม่มีภาพตัวอย่างของความสามารถนี้';
         image.hidden=!example;
@@ -207,7 +210,7 @@ async function mountInvitations(){
                 line.className='member-row';name.textContent=tagName(tag);
                 const info=document.createElement('div'),abilities=document.createElement('small');
                 const actions=latest.tagActions?.[tag];
-                const labels=new Map([['list','ดูรายการในคลัง'],['read','เปิดอ่านโครง'],['view','เปิดดูโครงเอกสาร'],['edit','แก้และบันทึกร่าง'],['versions','ดูรุ่นที่เผยแพร่'],['review','ยืนยันตรวจร่าง'],['publish','เผยแพร่รุ่นเอกสาร']]);
+                const labels=new Map([['create','สร้างโครงในบริษัท'],['list','ดูรายการในคลัง'],['read','เปิดอ่านโครง'],['view','เปิดดูโครงเอกสาร'],['edit','แก้และบันทึกร่าง'],['versions','ดูรุ่นที่เผยแพร่'],['review','ยืนยันตรวจร่าง'],['publish','เผยแพร่รุ่นเอกสาร']]);
                 const ordered=Array.isArray(actions)?[...labels.keys()].filter(a=>actions.includes(a)).concat(actions.filter(a=>!labels.has(a))):[];
                 abilities.className='capability-list';
                 if(!ordered.length)abilities.textContent=Array.isArray(actions)?'ยังไม่ได้กำหนดความสามารถ':'โหลดความสามารถของแท็กไม่ได้';
@@ -331,6 +334,13 @@ async function mountInvitations(){
             });
             sync();selectors.push(()=>({action:key,all:all.checked,docs:all.checked?[]:docs.filter(d=>d.box.checked).map(d=>d.id)}));
           }
+          if(scoped?.actions.includes('create')){
+            action(libraryPage,'create','สร้างโครงในบริษัท');
+            const box=choices.at(-1);
+            const apply=rules=>{box.checked=rules.some(r=>r.action==='create'&&r.all);};
+            apply(scoped.rules);applyRules.push(apply);
+            selectors.push(()=>({action:'create',all:box.checked,docs:[]}));
+          }
           if(scoped)scopedAction(libraryPage,'list','ดูรายการในคลัง');
           else action(libraryPage,'view','ดูรายการและเปิดโครงเอกสาร');
           const editorPage=branch(libraryPage,'Editor · รุ่นเอกสารที่เปิด');
@@ -369,7 +379,7 @@ async function mountInvitations(){
         if(fresh.canCreateTag)content.append(button('สร้างแท็ก',()=>editTag(null)));
         for(const tag of fresh.tags){
           const row=document.createElement('div'),name=document.createElement('strong'),actions=document.createElement('small');
-          row.className='member-row';name.textContent=tagName(tag);actions.textContent=(fresh.tagActions[tag]??[]).map(a=>({list:'ดูรายการในคลัง',read:'เปิดอ่านโครง',view:'เปิดดูโครงเอกสาร',review:'ยืนยันตรวจร่าง',edit:'แก้และบันทึกร่าง',versions:'ดูรุ่นที่เผยแพร่',publish:'เผยแพร่รุ่นเอกสาร'})[a]??a).join(' · ');
+          row.className='member-row';name.textContent=tagName(tag);actions.textContent=(fresh.tagActions[tag]??[]).map(a=>({create:'สร้างโครงในบริษัท',list:'ดูรายการในคลัง',read:'เปิดอ่านโครง',view:'เปิดดูโครงเอกสาร',review:'ยืนยันตรวจร่าง',edit:'แก้และบันทึกร่าง',versions:'ดูรุ่นที่เผยแพร่',publish:'เผยแพร่รุ่นเอกสาร'})[a]??a).join(' · ');
           if(!actions.textContent)actions.textContent='ยังไม่มีสิทธิ์';
           row.append(name,actions);if(fresh.documentScopes&&fresh.canCreateTag){
             const controls=document.createElement('div');controls.className='tag-row-controls';

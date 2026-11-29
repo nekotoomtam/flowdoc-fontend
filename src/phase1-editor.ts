@@ -3,7 +3,6 @@ import {installInkPicker} from './ink-picker';
 import {installTemplateStyles} from './template-styles';
 import {TextSelection} from 'prosemirror-state';
 import {displayParagraphPart,mountWordParagraph} from './editor-word-paragraph';
-import './phase1-editor.css';
 import {mountColumnEdges} from './editor-column-edges';
 import {treeIcon} from './editor-tree-icon';
 import {addBand,addVariable,sumSources,applyPart,canEditSectionContent,changePage,newDefinition,partValue,settings} from './editor-creation';
@@ -2968,6 +2967,8 @@ async function load() {
       paper.inert=true;paper.classList.remove('show-guides');
       fitMode=new URLSearchParams(location.search).get('fit')==='page'?'page':'width';fitPaper();
       await document.fonts.ready;fitPaper();
+      // Allow one laid-out paper frame before the parent removes its cover.
+      if(window.parent!==window)await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
       window.parent.postMessage({type:'flowdoc-paper-ready',revision:data.revision,fingerprint:data.fingerprint},location.origin);return;
     }
     await readSectionBackgrounds().catch(()=>{sectionBackgroundEnabled=false;sectionBackgrounds={};});

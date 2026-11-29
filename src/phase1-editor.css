@@ -651,3 +651,16 @@ body:not(.library-paper):has(#editor)>.topbar{display:flex}
 #editor #paper .definition-section:has(.format-workspace-nav) .definition-table>.definition-table-handle{z-index:6;top:auto;bottom:100%;right:0;pointer-events:auto;opacity:1}
 
 .definition-body-frame{position:absolute;pointer-events:none;border-inline:calc(.5 * var(--sheet-pt)) solid #000}
+
+body[data-editor-opening] .editor-toolbar,body[data-editor-opening] #editor-badge{visibility:hidden}
+
+/* Reserve the actual workbench while the saved definition is being read. */
+body[data-editor-opening]:not(.library-paper) #editor[hidden]{
+  display:grid!important;pointer-events:none;position:relative;min-height:50vh;overflow:hidden
+}
+body[data-editor-opening] #editor[hidden]>*{visibility:hidden}
+body[data-editor-opening] #editor[hidden]::after{
+  content:"";grid-column:2;grid-row:1;align-self:stretch;min-height:48vh;
+  border:10px solid var(--workspace);background:var(--surface)
+}
+@media(max-width:800px){body[data-editor-opening] #editor[hidden]::after{grid-column:1/-1}}

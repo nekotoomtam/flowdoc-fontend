@@ -339,7 +339,13 @@ window.addEventListener('message',(event:MessageEvent)=>{
     const notice=frame.nextElementSibling as HTMLElement;
     if(event.data.type==='flowdoc-paper-failed'){paperLoadFailed(frame.parentElement!);return;}
     frame.inert=false;
-    notice.hidden=true;
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches)notice.hidden=true;
+    else{
+      // Keep the cover over the first composited iframe frame.
+      notice.style.pointerEvents='none';
+      const transition=notice.animate([{opacity:1},{opacity:0}],{duration:110,easing:'ease-out'});
+      transition.finished.then(()=>notice.hidden=true,()=>notice.hidden=true);
+    }
     frame.parentElement!.dispatchEvent(new Event('paper-settled'));
     return;
   }

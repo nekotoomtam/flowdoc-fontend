@@ -1447,7 +1447,11 @@ async function measureCellContent(d, childIds, contentWidth, runtime) {
     if (n?.type === "text-block") {
       const inset = n.props.outline ? 2 : 0, width = contentWidth - 2 * inset;
       if (inset && width <= 0) throw new LayoutError(id, "Text outline exceeds cell content width");
-      const lines = n.children.some((c) => c.type === "text" && (c.textStyleId || c.styleOverride)) ? await measureStyledCell(n, d.styles, width, runtime) : await measureText(n, d.styles[n.props.textStyleId], width, runtime);
+      const style = d.styles[n.props.textStyleId];
+      const plain = () => measureText(n, style, width, runtime);
+      const styled = n.children.some((c) => c.type === "text" && (c.textStyleId || c.styleOverride));
+      const cache = runtime.browserCache;
+      const lines = styled ? await measureStyledCell(n, d.styles, width, runtime) : cache && n.children.every((c) => c.type === "text" || c.type === "line-break") ? await cache.measure(n, style, width, fontIdForStyle(style, runtime), plain) : await plain();
       for (const measured of lines) {
         const remaining = width - (measured.occupiedWidthPt ?? 0), offset = inset + (n.props.textAlign === "center" ? remaining / 2 : n.props.textAlign === "right" ? remaining : 0);
         if (offset && measured.runs) for (const run of measured.runs) run.bounds.xPt += offset;
@@ -1493,6 +1497,7 @@ async function cellTableFlow(d, t, runtime, s) {
   const labelIds = new Set((t.rowGroups ?? []).flatMap((g) => g.groupLabel ? [g.groupLabel.cellId] : []));
   const cells = [];
   for (const c of grid.cells) {
+    if (runtime.checkpoint) await runtime.checkpoint();
     const n = d.nodes[c.id];
     if (n?.type !== "table-cell") throw new LayoutError(c.id, "Expected cell");
     const probe = nativeTableProbe(t.id, n, runtime), padding = probe.padding, contentWidth = xs[c.column + c.colSpan] - xs[c.column] - padding.left - padding.right;
@@ -1665,7 +1670,18 @@ async function cellTableFlow(d, t, runtime, s) {
     if (headerCount) drawHeader();
     return;
   }
+  const planCache = runtime.browserCache && !s.bounded && !t.rowGroups?.length && !runtime.spacingProbe && !keptParagraphs.length && body.every((c) => c.rowSpan === 1) ? runtime.browserCache : void 0;
+  const rowMetrics = planCache ? rowIds.map((id, row) => JSON.stringify([
+    d.nodes[id].props.allowBreak,
+    cellsByRow.get(row)?.map((c) => [c.column, c.colSpan, c.padding.top, c.padding.bottom, c.lines.map((l) => l.line.heightPt)])
+  ])) : void 0;
+  const prior = planCache?.previous(t.id);
+  let equalRows = 0;
+  if (prior && rowMetrics) while (equalRows < rowMetrics.length && equalRows < prior.rows.length && prior.rows[equalRows] === rowMetrics[equalRows]) equalRows++;
+  const cuts = [];
+  let canReplay = !!prior;
   pages: while (true) {
+    if (runtime.checkpoint) await runtime.checkpoint();
     let g = geometry();
     if (from >= g.ys.at(-1) - eps) break;
     for (const c of body) if (c.label && g.ys[c.row + c.rowSpan] > from + eps) {
@@ -1686,6 +1702,25 @@ async function cellTableFlow(d, t, runtime, s) {
       if (!s.bounded && r?.type === "table-row" && !r.props.allowBreak && g.ys[i + 1] > from + eps && g.heights[i] > full + eps) throw new LayoutError(id, "Protected row exceeds page");
     }
     for (const c of body) for (const l of c.lines) if (!s.bounded && !l.drawn && l.line.heightPt + c.padding.top + c.padding.bottom > full + eps) throw new LayoutError(l.line.nodeId, l.line.kind === "image-frame" ? "Image frame cannot fit with table header and padding" : "Next whole line cannot fit with header");
+    const saved = canReplay ? prior?.cuts[cuts.length] : void 0;
+    if (saved && saved.requiredRows <= equalRows && saved.from === from && saved.capacity === capacity && saved.header === hh) {
+      for (const shift of saved.shifts) {
+        for (const line of body[shift.cell].lines.slice(shift.line)) line.offset += shift.delta;
+      }
+      if (saved.shifts.length) g = geometry();
+      if (hh) drawHeader();
+      paint(body, g.ys, from, saved.paintTo, s.y, hh > 0);
+      s.y += saved.cut - from;
+      from = saved.cut;
+      first = false;
+      cuts.push(saved);
+      planCache.stats.replayedCuts++;
+      s.nextPage();
+      continue;
+    }
+    canReplay = false;
+    const shifts = [];
+    const guard = planCache ? rowIds.findIndex((_, row) => g.ys[row] > from + capacity + eps && cellsByRow.get(row)?.some((c) => c.lines.length > 0)) : -1;
     let cut = Math.min(g.ys.at(-1), from + capacity);
     const pending = body.flatMap((c) => c.lines.filter((l) => !l.drawn).map((l) => ({ start: g.ys[c.row] + l.offset, end: g.ys[c.row] + l.offset + l.line.heightPt + c.padding.bottom })));
     if (cut < g.ys.at(-1) - eps && pending.length && pending.every((l) => l.end <= cut + eps)) cut = Math.min(cut, Math.max(...pending.map((l) => l.start)));
@@ -1822,6 +1857,7 @@ async function cellTableFlow(d, t, runtime, s) {
         const index = c.lines.findIndex((l) => !l.drawn && base + l.offset < cut + c.padding.top - eps && base + l.offset + l.line.heightPt + c.padding.bottom > cut + eps);
         if (index >= 0) {
           const delta = cut + c.padding.top - base - c.lines[index].offset;
+          if (planCache && guard >= 0) shifts.push({ cell: body.indexOf(c), line: index, delta });
           for (const l of c.lines.slice(index)) l.offset += delta;
           shifted = true;
           g = geometry();
@@ -1840,6 +1876,9 @@ async function cellTableFlow(d, t, runtime, s) {
       if (!lines.length || lines.some(({ l, y }) => l.drawn || y >= from - eps && y + l.line.heightPt <= paintTo + eps)) break;
       paintTo = start;
     }
+    if (planCache && guard >= 0 && cut < g.ys.at(-1) - eps && (cuts.at(-1)?.cut ?? 0) === from) {
+      cuts.push({ from, capacity, header: hh, cut, paintTo, requiredRows: guard + 1, shifts });
+    }
     if (hh) drawHeader();
     paint(body, g.ys, from, paintTo, s.y, hh > 0);
     s.y += cut - from;
@@ -1851,6 +1890,7 @@ async function cellTableFlow(d, t, runtime, s) {
     }
   }
   if (body.some((c) => c.lines.some((l) => !l.drawn))) throw new LayoutError(t.id, "Merged table left pending content");
+  if (rowMetrics && cuts.length) planCache.save(t.id, rowMetrics, cuts);
 }
 
 // src/layout/pageBands.ts
@@ -3459,8 +3499,63 @@ function decodeShape(raw, text2, sizePt) {
   return { glyphs, ascentPt: top, descentPt: bottom, inkLeftPt: left, inkRightPt: right, glyphInkBoundsPt: raw.glyphs.map((g) => g.ink ? { left: (g.xOffset + g.ink.xMin) * scale, right: (g.xOffset + g.ink.xMax) * scale } : null) };
 }
 
+// src/layout/browserLayoutCache.ts
+var BrowserLayoutCache = class {
+  lines = /* @__PURE__ */ new Map();
+  bytes = 0;
+  plans = /* @__PURE__ */ new Map();
+  planBytes = /* @__PURE__ */ new Map();
+  totalPlanBytes = 0;
+  stats = { measuredBlocks: 0, reusedBlocks: 0, replayedCuts: 0 };
+  async measure(node, style, width, fontId, compute) {
+    const key = JSON.stringify([node, style, width, fontId]);
+    const cached = this.lines.get(key);
+    if (cached !== void 0) {
+      this.lines.delete(key);
+      this.lines.set(key, cached);
+      this.stats.reusedBlocks++;
+      return JSON.parse(cached);
+    }
+    this.stats.measuredBlocks++;
+    const result = await compute(), serialized = JSON.stringify(result);
+    const cost = 2 * (key.length + serialized.length) + 128, limit = 32 * 1024 * 1024;
+    if (cost > limit) return result;
+    while (this.lines.size && (this.bytes + cost > limit || this.lines.size >= 8192)) {
+      const oldest = this.lines.keys().next().value;
+      this.bytes -= 2 * (oldest.length + this.lines.get(oldest).length) + 128;
+      this.lines.delete(oldest);
+    }
+    const existing = this.lines.get(key);
+    if (existing !== void 0) this.bytes -= 2 * (key.length + existing.length) + 128;
+    this.lines.set(key, serialized);
+    this.bytes += cost;
+    return result;
+  }
+  previous(tableId) {
+    return this.plans.get(tableId);
+  }
+  save(tableId, rows, cuts) {
+    const cost = 256 + rows.reduce((n, row) => n + 64 + row.length * 2, 0) + cuts.reduce((n, cut) => n + 192 + cut.shifts.length * 96, 0);
+    const limit = 4 * 1024 * 1024;
+    if (cost > limit) return;
+    const evict = (id) => {
+      this.totalPlanBytes -= this.planBytes.get(id) ?? 0;
+      this.planBytes.delete(id);
+      this.plans.delete(id);
+    };
+    evict(tableId);
+    while (this.plans.size && this.totalPlanBytes + cost > limit) evict(this.plans.keys().next().value);
+    this.plans.set(tableId, { rows, cuts });
+    this.planBytes.set(tableId, cost);
+    this.totalPlanBytes += cost;
+  }
+};
+
 // src/browser/preview.ts
-async function layoutBrowserPreview(document, base, onPageClosed, signal) {
+function createBrowserLayoutCache() {
+  return new BrowserLayoutCache();
+}
+async function layoutBrowserPreview(document, base, onPageClosed, signal, browserCache) {
   const cache = cacheTextRuntime(base);
   let deadline = performance.now() + 8;
   async function checkpoint() {
@@ -3472,6 +3567,8 @@ async function layoutBrowserPreview(document, base, onPageClosed, signal) {
   }
   const runtime = {
     ...cache,
+    checkpoint,
+    ...browserCache && !base.spacingProbe ? { browserCache } : {},
     async breaks(text2) {
       await checkpoint();
       return cache.breaks(text2);
@@ -3498,6 +3595,7 @@ async function layoutBrowserPreview(document, base, onPageClosed, signal) {
 }
 export {
   composeDocument,
+  createBrowserLayoutCache,
   decodeShape,
   layoutBrowserPreview,
   prepareGeneration,

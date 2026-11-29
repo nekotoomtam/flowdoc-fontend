@@ -73,7 +73,7 @@ const take=result=>{
   if(!result.ok)throw Error(result.issues.map(issue=>issue.code+' '+issue.path).slice(0,4).join(' / '));
   return result.value;
 };
-let draft,lastComplete;
+let draft,lastComplete,layoutCache;
 const runs=new Map();
 const knownPages=new Map();
 function remember(index){
@@ -108,7 +108,15 @@ function watchEditingPage(revision,trial,definition,document,sample,paths){
   const source=document.sourceMap[focus.occurrence];
   // Only publish a single editable body occurrence after Core seals its page.
   const rootParagraph=document.rootIds.includes(focus.occurrence)&&document.nodes[focus.occurrence]?.type==='text-block';
-  if(!rootParagraph&&!Number.isInteger(source?.itemIndex))return;
+  if(!rootParagraph&&!Number.isInteger(source?.itemIndex)){
+    const bodyCell=document.rootIds.some(id=>{
+      const table=document.nodes[id];
+      return table?.type==='table'&&table.rowIds.some((rowId,index)=>
+        index>=table.props.headerRowCount&&document.nodes[rowId].cellIds.some(cellId=>
+          document.nodes[cellId].childIds.includes(focus.occurrence)));
+    });
+    if(!bodyCell)return;
+  }
   const firstOld=old[0].pageIndex,lastOld=old.at(-1).pageIndex;
   if(lastOld-firstOld>2)return;
   let published,caretPage;
@@ -163,7 +171,10 @@ async function layout({revision,trial}){
   const engineStart=performance.now();
   const signal=new AbortController().signal,runtime=textRuntime(asset,signal);
   let draw;
-  try{draw=await core.layoutBrowserPreview(document,runtime,editing?.closed,signal);}
+  try{
+    layoutCache??=core.createBrowserLayoutCache();
+    draw=await core.layoutBrowserPreview(document,runtime,editing?.closed,signal,layoutCache);
+  }
   finally{await runtime.close();}
   const engineMs=performance.now()-engineStart;
   if(draw.pages.length>2000)throw Error('Preview page limit exceeded');
@@ -198,7 +209,7 @@ const queue=createPreviewQueue(layout,({revision},preview,error)=>{
 },({revision})=>self.postMessage({kind:'superseded',revision}));
 self.onmessage=async ({data:message})=>{
   if(message.kind==='open'){
-    draft=message.draft;fontBindings=message.fonts;
+    draft=message.draft;fontBindings=message.fonts;layoutCache=undefined;
     void loadAssets().catch(()=>{});
   }else if(message.kind==='layout'){
     void queue.submit(message);

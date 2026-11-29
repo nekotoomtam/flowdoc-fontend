@@ -676,12 +676,13 @@ function mountLibrarySidebar(logout,login,spaces){
     .catalog-panel .card:has(.menu[open]){z-index:2}
     .catalog-panel #cards[data-view=grid]{display:grid;padding:16px;gap:14px;grid-template-columns:repeat(auto-fill,minmax(min(215px,100%),1fr))}
     #cards[data-view=grid] .card{border:1px solid var(--line);border-radius:10px}
-    #cards[data-view=grid] .card-open{display:block;height:100%;padding:0;border-radius:10px}
-    #cards[data-view=grid] .thumbnail{width:100%;height:158px;border-radius:9px 9px 0 0;padding:14px 0 0;align-items:start}
+    #cards[data-view=grid] .card-open{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:0;height:100%;padding:0;border-radius:10px}
+    #cards[data-view=grid] .thumbnail{flex:none;width:100%;height:158px;border-radius:9px 9px 0 0;padding:14px 0 0;align-items:start}
     #cards[data-view=grid] .paper{width:90px;height:126px}
     #cards[data-view=grid] .paper span{display:block;text-align:center;font-size:10px}
-    #cards[data-view=grid] .caption{display:flex;flex-direction:column;align-items:start;gap:3px;padding:12px 15px}
+    #cards[data-view=grid] .caption{flex:1;display:flex;flex-direction:column;align-items:start;gap:3px;padding:12px 15px}
     #cards[data-view=grid] .card-title{order:-1}
+    #cards[data-view=grid] .card-link{margin-top:auto;padding-top:4px}
     #cards[data-view=grid] .menu{top:8px;right:8px;transform:none}
     #cards[data-view=grid] .empty{grid-column:1/-1}
     @media(max-width:560px){.catalog-panel .toolbar{flex-wrap:wrap}.catalog-panel #search{flex:1;max-width:none;min-width:62%}.catalog-views{margin-left:0}.catalog-panel #refresh{margin-left:auto}}

@@ -802,4 +802,8 @@ window.addEventListener('hashchange',routeLibrary);
 document.querySelector<HTMLButtonElement>('#return-library')!.onclick=returnToLibrary;
 detail.addEventListener('keydown',event=>{if(event.key==='Escape'&&detail.classList.contains('template-detail'))returnToLibrary();});
 detail.addEventListener('close',()=>{if(!detail.open){clearIssuerPapers();baselineRequest?.abort();document.querySelector('#baseline-controls')!.replaceChildren();}});
-void load().then(routeLibrary);
+void load().then(()=>{
+  routeLibrary();
+  document.documentElement.dataset.libraryRouteReady='true';
+  window.dispatchEvent(new Event('flowdoc:library-route-ready'));
+});

@@ -2984,6 +2984,7 @@ async function load() {
       status.textContent=error instanceof Error&&error.message===shareUnavailable?shareUnavailable:'โหลด Preview ไม่สำเร็จ กรุณาลองใหม่';
     }else status.textContent='เปิดโครงทดสอบไม่ได้ กรุณาโหลดหน้าใหม่';
   }finally{
+    delete document.body.dataset.editorOpening;
     isLoading=false;q<HTMLButtonElement>('reload').disabled=false;
   }
 }
@@ -3893,6 +3894,7 @@ if(sharedPreview){
   document.title='Preview ที่แชร์ · FlowDoc';
   void load();
 }else if(newMode&&!templateId){
+  delete document.body.dataset.editorOpening;
   q('title').textContent='สร้างโครงเอกสาร';q('new-document').hidden=false;
   const newForm=q<HTMLFormElement>('new-document-form');
   function updateNewSheet(){

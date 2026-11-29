@@ -27,7 +27,11 @@ async function mountCatalog(){
     if(response.status===401){location.replace('/');return;}
     if(!response.ok)throw Error('Workspaces unavailable');
     mountLibrarySidebar(logout,user.login,response.ok?(await response.json()).items:[]);
-    document.querySelector('#catalog-start')?.remove();
+    const start=document.querySelector('#catalog-start');
+    if(start && location.hash && !document.documentElement.dataset.libraryRouteReady){
+      start.querySelector('p').textContent='กำลังเปิดรายละเอียดโครงเอกสาร…';
+      window.addEventListener('flowdoc:library-route-ready',()=>start.remove(),{once:true});
+    }else start?.remove();
     await mountInvitations();
     document.querySelector('#cards').addEventListener('click',e=>{
       const open=e.target.closest('.card-open');if(!open||new URLSearchParams(location.search).has('company'))return;

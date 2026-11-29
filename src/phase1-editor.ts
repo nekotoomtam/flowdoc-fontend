@@ -2894,12 +2894,34 @@ q('copy-recovery').onclick=async()=>{
 };
 let checkingAccess=false;
 async function checkEditingAccess(){
-  if(!company||paperOnly||sharedPreview||!templateId||!draft||!isDirty()||document.hidden||isSaving||hasConflict||checkingAccess)return;
+  if(!company||paperOnly||sharedPreview||!templateId||!draft||document.hidden||isSaving||hasConflict||checkingAccess)return;
   checkingAccess=true;
+  const checkedDraft=draft;
   try{
     const response=await fetch(endpoint+'/access',{cache:'no-store',signal:AbortSignal.timeout(5000)});
-    const lost=response.status===403||response.status===404||(response.ok&&(await response.json()).readOnly===true);
-    if(lost&&!isSaving&&isDirty()&&!hasConflict)stopCompanyEditing();
+    const denied=response.status===403||response.status===404;
+    if(!denied&&!response.ok)return;
+    const rights:{canRead:boolean;canReview:boolean;readOnly:boolean}|undefined=denied?undefined:await response.json();
+    if(checkedDraft!==draft||isSaving||hasConflict)return;
+    if(!rights?.canRead){
+      if(isDirty())stopCompanyEditing();
+      else location.replace('/library.html?'+new URLSearchParams({phase1:'1',company}));
+      return;
+    }
+    if(rights.readOnly!==!!draft.readOnly){
+      if(isDirty()&&rights.readOnly)stopCompanyEditing();
+      else if(!isDirty())location.reload();
+      return;
+    }
+    if(rights.canReview!==!!draft.canReview){
+      draft.canReview=rights.canReview;
+      const review=document.querySelector<HTMLButtonElement>('#review-company-draft');
+      if(review){
+        review.hidden=!rights.canReview;delete review.dataset.locked;
+        q('company-review-status').textContent=rights.canReview?'คุณยืนยันตรวจร่างนี้ได้แล้ว':'สิทธิ์ตรวจร่างถูกถอนแล้ว';
+        refreshButtons();
+      }
+    }
   }catch{/* A network interruption cannot establish a change in permissions. */}
   finally{checkingAccess=false;}
 }

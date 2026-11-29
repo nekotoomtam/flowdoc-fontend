@@ -3886,7 +3886,7 @@ function disableWorker(){
   positionPaperEditor();
 }
 function probeWorker(result:Preview,trial:Trial){
-  if(result.pageCount<3||result.engineVersion!=='0.5.6'||previewWorker||rejectedWorker===trialVersion||!eligibleWorkerTrial(trial)||!result.workerFonts?.length||!result.layoutHash)return;
+  if(result.pageCount<3||result.engineVersion!=='0.6.0'||previewWorker||rejectedWorker===trialVersion||!eligibleWorkerTrial(trial)||!result.workerFonts?.length||!result.layoutHash)return;
   const digests=new Map([[400,'b8150084e25734e6f31696c57ff009f5564efa09d295848b717d9e2328c0311d'],[300,'d6b2e60fb81aa933aaf61564e41732a5ab2cdcaafffac5242ea72cbc1f9e2722']]);
   if(result.workerFonts.some(f=>digests.get(f.weight)!==f.sha256||f.style!=='normal'))return;
   verifiedFonts=result.workerFonts;

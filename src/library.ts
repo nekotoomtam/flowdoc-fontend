@@ -214,9 +214,9 @@ async function showBaseline(item:TemplateSummary){
       const edit=button('แก้ร่าง',()=>openEditor(copy));edit.classList.add('primary');
       const commands=[edit];if(latest)commands.push(button(copy!==item&&state.pinned?'ทาบร่างก่อนเผยแพร่':'ทาบกับรุ่นที่ใช้อยู่',()=>compareSavedDraft(item,copy,state.pinned??latest)));if(copy===item){
         const review=button('ตรวจร่างก่อนเผยแพร่',()=>{
-          const frame=definitionPaper(item);
+          const surface=definitionPaper(item),frame=surface.querySelector('iframe')!;
           const note=text('p','กำลังเปิดกระดาษฉบับร่าง…');note.setAttribute('role','status');
-          const content=text('div','');content.append(note,frame);
+          const content=text('div','');content.append(note,surface);
           publish.disabled=true;
           const screen=comparisonLayout('ตรวจร่างก่อนเผยแพร่เป็นรุ่น 1',()=>showBaseline(item),content,publish);
           const ready=(event:MessageEvent)=>{
@@ -304,9 +304,29 @@ function definitionPaper(item:TemplateSummary,version?:number){
   const params=new URLSearchParams({id:item.templateId,view:'paper'});
   if(version){params.set('version',String(version));params.set('fit','page');}
   if(company)params.set('company',company);
+  const surface=text('div','','library-paper-surface');
+  const notice=text('span','กำลังเปิดกระดาษ…','paper-loading');
+  notice.setAttribute('role','status');
+  frame.inert=true;
+  frame.addEventListener('load',()=>{
+    // Authentication redirects and HTTP error pages do not run the paper renderer.
+    if(!frame.contentDocument?.querySelector('#editor'))notice.textContent='เปิดกระดาษไม่ได้ กรุณากลับคลังแล้วเปิดใหม่';
+  });
+  surface.append(frame,notice);
   frame.src='/phase1-editor.html?'+params;
-  return frame;
+  return surface;
 }
+window.addEventListener('message',(event:MessageEvent)=>{
+  if(event.origin!==location.origin||!['flowdoc-paper-ready','flowdoc-paper-failed'].includes(event.data?.type))return;
+  for(const frame of document.querySelectorAll<HTMLIFrameElement>('.library-paper-surface > iframe')){
+    if(frame.contentWindow!==event.source)continue;
+    const notice=frame.nextElementSibling as HTMLElement;
+    if(event.data.type==='flowdoc-paper-failed'){notice.textContent='เปิดกระดาษไม่ได้ กรุณากลับคลังแล้วเปิดใหม่';return;}
+    frame.inert=false;
+    notice.hidden=true;
+    return;
+  }
+});
 function issuerLabel(item:TemplateSummary){
   if(item.issuerVersion===undefined)return undefined;
   const active=item.issuerVersion===null?'ตรวจรุ่นที่ระบบรับงานใช้ไม่ได้':'ระบบรับงานใช้รุ่น '+item.issuerVersion;
@@ -366,7 +386,7 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
   const url='/api/companies/'+encodeURIComponent(String(company))+'/drafts/'+encodeURIComponent(item.templateId);
   const tools=stage.querySelector<HTMLElement>('.paper-commands')!;
   const info=text('p','กำลังอ่านรุ่นสำหรับ API…');
-  info.id='company-release-status';info.setAttribute('role','status');frame.before(info);
+  info.id='company-release-status';info.setAttribute('role','status');frame.parentElement!.before(info);
   let state:CompanyBaseline|undefined;
   let paper:{revision:number;fingerprint:string}|undefined;
   let busy=false,confirming=false;
@@ -478,8 +498,8 @@ function showTemplate(item:TemplateSummary,selectedVersion?:number){
     commands[0]?.classList.add('primary');
     stage.replaceChildren(version&&phase1&&!company?publishedHeader(version,()=>showPublishedApi(stage,item,version,item.issuerVersion,restore),commands):paperHeader(version?'รุ่น '+version+' · อ่านอย่างเดียว':item.readOnly?'ต้นฉบับ':'ฉบับร่างปัจจุบัน',...commands));
     if(phase1&&(version||item.revision!==null)){
-      const frame=definitionPaper(item,version);stage.append(frame);
-      if(company&&(companyOwner||(!version&&item.canPublish)))showCompanyRelease(item,version,stage,frame);
+      const surface=definitionPaper(item,version);stage.append(surface);
+      if(company&&(companyOwner||(!version&&item.canPublish)))showCompanyRelease(item,version,stage,surface.querySelector('iframe')!);
     }
     else stage.append(text('p',phase1?'ยังไม่มีโครงบนกระดาษ':'มุมมองนี้แสดงข้อมูลคลังเท่านั้น'));
   }

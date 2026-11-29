@@ -254,3 +254,6 @@ dialog{background:var(--surface)}
   width:2px;background:var(--action);border-radius:1px;
 }
 @media(max-width:680px){#import-progress ol{display:block}}
+.library-paper-surface{position:relative;background:var(--surface);min-width:0}
+.library-paper-surface .library-paper-frame[inert]{opacity:0}
+.library-paper-surface .paper-loading{position:absolute;top:24px;left:24px;color:var(--muted)}

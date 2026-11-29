@@ -2967,6 +2967,7 @@ async function load() {
       showDraft({...data,readOnly:true});
       paper.inert=true;paper.classList.remove('show-guides');
       fitMode=new URLSearchParams(location.search).get('fit')==='page'?'page':'width';fitPaper();
+      await document.fonts.ready;fitPaper();
       window.parent.postMessage({type:'flowdoc-paper-ready',revision:data.revision,fingerprint:data.fingerprint},location.origin);return;
     }
     await readSectionBackgrounds().catch(()=>{sectionBackgroundEnabled=false;sectionBackgrounds={};});
@@ -2982,7 +2983,10 @@ async function load() {
     if(sharedPreview){
       title.textContent='เปิด Preview ไม่ได้';
       status.textContent=error instanceof Error&&error.message===shareUnavailable?shareUnavailable:'โหลด Preview ไม่สำเร็จ กรุณาลองใหม่';
-    }else status.textContent='เปิดโครงทดสอบไม่ได้ กรุณาโหลดหน้าใหม่';
+    }else{
+      status.textContent='เปิดโครงทดสอบไม่ได้ กรุณาโหลดหน้าใหม่';
+      if(paperOnly)window.parent.postMessage({type:'flowdoc-paper-failed'},location.origin);
+    }
   }finally{
     delete document.body.dataset.editorOpening;
     isLoading=false;q<HTMLButtonElement>('reload').disabled=false;

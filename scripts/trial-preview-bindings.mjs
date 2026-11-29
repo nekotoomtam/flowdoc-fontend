@@ -1,10 +1,10 @@
-import {randomUUID} from 'node:crypto';
+
 
 export function previewInput(sample,paths=[],definition){
   if(!Array.isArray(paths)||paths.length>50000)throw Error('invalid_blank_fields');
   const marks=new Map();
   if(!paths.length)return {input:sample,marks};
-  const input=structuredClone(sample),prefix='trial-'+randomUUID()+'-';
+  const input=structuredClone(sample),prefix='trial-'+crypto.randomUUID()+'-';
   for(const path of paths){
     if(!Array.isArray(path)||!path.length||path.length>32||!['data','sections'].includes(path[0]))throw Error('invalid_blank_path');
     let parent=input;
@@ -127,7 +127,7 @@ export function markBlankNumbers(definition,resolved,paths=[]){
   }
 }
 
-export function trialBindings(definition,resolved,sample,draw){
+export function trialBindings(definition,resolved,sample,draw,openOccurrence){
   const {sourceFor,inputPath}=sourceFields(definition,resolved);
   const cache=new Map(),lines=new Map(),locations=new Map();
   function lookup(id){
@@ -173,7 +173,7 @@ export function trialBindings(definition,resolved,sample,draw){
     }
   }
   for(const [occurrence,edit] of cache){
-    if(!edit?.valid||edit.value.slice(edit.end).replace(/\n/g,'')!=='')continue;
+    if(!edit?.valid||occurrence!==openOccurrence&&edit.value.slice(edit.end).replace(/\n/g,'')!=='')continue;
     let positions=locations.get(edit.key);
     if(!positions){positions=[];locations.set(edit.key,positions);}
     for(const {line,start,pageIndex} of edit.commands){

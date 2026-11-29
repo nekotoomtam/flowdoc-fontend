@@ -724,3 +724,8 @@ body > #draft-recovery label:not([hidden]){display:grid;gap:.4rem}
 body > #draft-recovery textarea{width:100%;box-sizing:border-box;min-height:6rem;resize:vertical;padding:.65rem;border:1px solid var(--line);border-radius:6px;font:inherit;color:inherit;background:var(--surface)}
 body > #draft-recovery button{margin:.8rem .65rem .2rem 0}
 body > #draft-recovery a{display:inline-block;margin-top:.75rem;color:var(--action)}
+
+#trial-paper-value.worker-caret{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;padding:0;border:0;resize:none;font-size:16px}
+#trial-paper-markers{position:fixed;inset:0;z-index:12;pointer-events:none}
+#trial-paper-markers span{position:absolute;background:#25846345}
+#trial-paper-markers .paper-caret{width:2px;background:#215f4b}

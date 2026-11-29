@@ -491,6 +491,11 @@ function showTemplate(item:TemplateSummary,selectedVersion?:number){
   for(const version of versions)addChoice('รุ่น '+version,version);
   if(!versions.length&&(!company||item.publishedVersions))rail.append(text('small',item.publishedVersions?'ยังไม่มีรุ่นเผยแพร่':'ไม่มีข้อมูล'));
   if(!company||item.canRead){rail.append(text('h3',item.readOnly?'โครงเอกสาร':'ฉบับร่าง'));addChoice(item.readOnly?'ต้นฉบับ':'ฉบับร่างปัจจุบัน');}
+  if(company && item.canRead===false && versions.length===0){
+    stage.append(text('h3','ยังไม่มีรุ่นที่เผยแพร่'),text('p','เมื่อบริษัทเผยแพร่รุ่นแรก คุณจะเปิดอ่านได้ที่นี่'));
+    panel.replaceChildren(stage);
+    return;
+  }
   board.append(rail,stage);
   panel.replaceChildren(...(company?[board]:[summary,board]));
   if(!company||item.canRead||versions.length){

@@ -1283,7 +1283,7 @@ async function readDraftContext(){
 function updateDraftHeader(){
   if(!draft||paperOnly||sharedPreview||draft.readOnly)return;
   const origin=draftContext?.source?'ร่างจากรุ่น '+draftContext.source:'ฉบับร่างปัจจุบัน';
-  const state=hasConflict?'มีฉบับใหม่กว่า':isSaving?'กำลังบันทึก':isDirty()?'มีการแก้ไขที่ยังไม่บันทึก':draft.revision?'บันทึกครั้งที่ '+draft.revision:'ยังไม่บันทึก';
+  const state=accessLost?'ไม่มีสิทธิ์บันทึก':hasConflict?'มีฉบับใหม่กว่า':isSaving?'กำลังบันทึก':isDirty()?'มีการแก้ไขที่ยังไม่บันทึก':draft.revision?'บันทึกครั้งที่ '+draft.revision:'ยังไม่บันทึก';
   q('revision').textContent=[origin,state,draftContext?.active?'ระบบรับงานใช้รุ่น '+draftContext.active:''].filter(Boolean).join(' · ');
   q('editor-badge').textContent=showingPreview?'Preview ฉบับร่าง':'แก้ฉบับร่าง';
   compareSaved.hidden=!draftContext?.active;
@@ -2841,6 +2841,51 @@ q('discard-structure').addEventListener('click',()=>{
     status.textContent='กลับไปใช้โครงที่บันทึกล่าสุดแล้ว';
   },'การแก้ในหน้านี้จะถูกทิ้ง');
 });
+let accessLost=false;
+function paragraphTexts(definition:Definition){
+  const texts=new Map<string,string>();
+  function visit(value:unknown,path:string){
+    if(!value||typeof value!=='object')return;
+    if(Array.isArray(value)){value.forEach((child,index)=>visit(child,path+'/'+index));return;}
+    const obj=value as Record<string,unknown>;
+    const key=typeof obj.id==='string'?path.slice(0,path.lastIndexOf('/')+1)+obj.id:path;
+    if(obj.type==='text-block'&&Array.isArray(obj.children)){
+      texts.set(key,(obj.children as Inline[]).map(p=>p.type==='line-break'?'\n':p.type==='field-ref'?'{{'+p.key+'}}':p.text??'').join(''));
+    }else for(const [name,child] of Object.entries(obj))visit(child,key+'/'+name);
+  }
+  visit(definition.sections,'sections');visit(definition.areaFormats,'formats');return texts;
+}
+function stopCompanyEditing(){
+  if(accessLost)return;
+  accessLost=true;hasConflict=true;
+  const previous=savedDefinition?paragraphTexts(savedDefinition):new Map<string,string>();
+  const changed=[...paragraphTexts(draft.definition)].filter(([key,value])=>value&&value!==previous.get(key));
+  const recovered=q<HTMLTextAreaElement>('recovery-text');
+  recovered.value=changed.map(([,value])=>value).join('\n\n');
+  q('draft-recovery').hidden=false;q('recovery-label').hidden=!changed.length;q('copy-recovery').hidden=!changed.length;
+  status.textContent='บันทึกไม่ได้แล้ว · การแก้ไขยังไม่ถูกบันทึกในบริษัท';
+  refreshButtons();
+}
+q('copy-recovery').onclick=async()=>{
+  const field=q<HTMLTextAreaElement>('recovery-text');
+  try{await navigator.clipboard.writeText(field.value);q('recovery-result').textContent='คัดลอกข้อความแล้ว';}
+  catch{field.focus();field.select();q('recovery-result').textContent='เลือกข้อความไว้แล้ว ใช้คำสั่งคัดลอกของเครื่อง';}
+};
+let checkingAccess=false;
+async function checkEditingAccess(){
+  if(!company||paperOnly||sharedPreview||!templateId||!draft||!isDirty()||document.hidden||isSaving||hasConflict||checkingAccess)return;
+  checkingAccess=true;
+  try{
+    const response=await fetch(endpoint+'/access',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+    const lost=response.status===403||response.status===404||(response.ok&&(await response.json()).readOnly===true);
+    if(lost&&!isSaving&&isDirty()&&!hasConflict)stopCompanyEditing();
+  }catch{/* A network interruption cannot establish a change in permissions. */}
+  finally{checkingAccess=false;}
+}
+if(company&&!paperOnly&&!sharedPreview){
+  window.setInterval(()=>void checkEditingAccess(),5000);
+  window.addEventListener('focus',()=>void checkEditingAccess());
+}
 q('save-structure').addEventListener('click',async()=>{
   if(!isDirty()||isSaving||hasConflict||draft.readOnly)return;
   const started=performance.now(), keep=selection?.ref;
@@ -2851,12 +2896,10 @@ q('save-structure').addEventListener('click',async()=>{
     const response=await fetch(creating?editorApi:endpoint+'/structure',{method:creating?'POST':'PUT',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({definition:draft.definition,expectedRevision:draft.revision,idempotencyKey:creating?(createKey??=crypto.randomUUID()):crypto.randomUUID()}),
       signal:AbortSignal.timeout(20000)});
-    const result=await response.json() as ServiceReply;
     if(company&&(response.status===403||response.status===404)){
-      hasConflict=true;
-      status.textContent='บันทึกไม่ได้แล้ว สิทธิ์แก้ไขหรือสถานะของโครงเปลี่ยนไป การแก้บนหน้านี้ยังไม่ได้บันทึก';
-      return;
+      stopCompanyEditing();return;
     }
+    const result=await response.json() as ServiceReply;
     if(response.status===409&&result.issues?.[0]?.code==='STALE_CURRENT'){
       hasConflict=true;conflict.hidden=false;q<HTMLDetailsElement>('advanced-details').open=true;status.textContent='มีฉบับใหม่กว่า · การแก้โครงในหน้านี้ยังอยู่';return;
     }

@@ -8,6 +8,12 @@
   <div class="editor-toolbar"><nav aria-label="โหมดเอกสาร"><button id="define-tab" aria-pressed="true">แก้โครง</button><button id="preview-tab" aria-pressed="false" disabled>ลองข้อมูล / Preview</button></nav><button id="save-structure" class="primary" type="button" disabled>บันทึกร่าง</button><button id="compare-saved" type="button" hidden>ทาบกับรุ่นที่ใช้อยู่</button></div></div>
   <div id="structure-pending" class="structure-tools" hidden><strong>ฉบับร่างยังไม่ได้บันทึก</strong><button id="undo-structure" type="button">ย้อนขั้นล่าสุด</button><button id="discard-structure" type="button">ทิ้งการแก้โครง</button></div>
   <p id="status" role="status"></p>
+  <section id="draft-recovery" hidden>
+    <p role="alert">สิทธิ์แก้ไขสิ้นสุดลงหรือโครงนี้ใช้ไม่ได้แล้ว การแก้ไขยังอยู่ในหน้านี้ กรุณาเก็บข้อความก่อนปิด</p>
+    <label id="recovery-label" hidden>ข้อความจากย่อหน้าที่แก้ <textarea id="recovery-text" rows="3" readonly></textarea></label>
+    <button id="copy-recovery" type="button" hidden>คัดลอกข้อความที่แก้</button>
+    <span id="recovery-result" role="status"></span>
+  </section>
 <section id="new-document" class="panel new-document" hidden>
   <p class="selection-kicker">ขั้นที่ 1 · ตั้งกระดาษ</p>
   <h2>สร้างโครงเอกสารใหม่</h2>

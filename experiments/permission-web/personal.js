@@ -38,18 +38,18 @@ async function mountCatalog(){
   {
     const account=document.querySelector('meta[name="flowdoc-account"]');
     const user=account?{login:decodeURIComponent(account.content)}:await (await fetch('/api/personal/me')).json();
-    prepareCatalog(user.login);
+    const catalogView=prepareCatalog(user.login);
     const logout=document.createElement('button');logout.textContent='ออกจากระบบ';
     logout.onclick=async()=>{const r=await fetch('/logout',{method:'POST'});if(r.ok||r.status===401)location.replace('/');};
     const response=await fetch('/api/workspaces');
     if(response.status===401){location.replace('/');return;}
     if(!response.ok)throw Error('Workspaces unavailable');
     const {items:spaces}=await response.json();
-    mountLibrarySidebar(logout,user.login,spaces);
+    const settings=mountLibrarySidebar(logout,user.login,spaces,catalogView);
     const start=document.querySelector('#catalog-start');
     if(new URLSearchParams(location.search).has('manage')){
       if(start)start.querySelector('p').textContent='กำลังเปิดหน้าพื้นที่ทำงาน…';
-      await mountInvitations(spaces);
+      await mountInvitations(spaces,settings);
       start?.remove();
       document.querySelector('#workspace-view-title')?.focus({preventScroll:true});
     }else{
@@ -57,7 +57,7 @@ async function mountCatalog(){
         if(location.hash)start.querySelector('p').textContent='กำลังเปิดรายละเอียดโครงเอกสาร…';
         window.addEventListener('flowdoc:library-route-ready',()=>start.remove(),{once:true});
       }else start?.remove();
-      await mountInvitations(spaces);
+      await mountInvitations(spaces,settings);
     }
     document.querySelector('#cards').addEventListener('click',e=>{
       const open=e.target.closest('.card-open');if(!open||new URLSearchParams(location.search).has('company'))return;
@@ -68,7 +68,7 @@ async function mountCatalog(){
 }
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 
-async function mountInvitations(spaces){
+async function mountInvitations(spaces,settings){
   const header=document.querySelector('.topbar');
   const picker=document.querySelector('.current-workspace');
   const dialog=document.createElement('dialog');
@@ -162,6 +162,8 @@ async function mountInvitations(spaces){
     const views=new Map();
     const canTrash=space?.documentScopes&&space.canCreateTag;
     const canAudit=space?.documentScopes&&space.isOwner;
+    const canEditReview=canAudit&&space.companyReviewRules;
+    if(canEditReview)settings.setReviewRules({url:base+'/review-rules',name:displayName});
     const adminGroups=[];
     const addView=(id,label,action)=>views.set(id,{label,action});
     function destination(id,label,symbol){
@@ -199,6 +201,7 @@ async function mountInvitations(spaces){
     window.addEventListener('flowdoc:workspace-unavailable',event=>{
       if(!company||event.detail!==company)return;
       workspaceActive=false;
+      settings.setReviewRules(null);
       if(requested)location.replace(libraryUrl(company));
     });
         const tagName=tag=>({reviewer:'ผู้ตรวจ',viewer:'ดูอย่างเดียว'})[tag]??tag;
@@ -610,32 +613,6 @@ async function mountInvitations(spaces){
       if(space.members)addView('members','สมาชิก',roster);
       if(canAudit){
         addView('access','ตรวจการเข้าถึง',inspectAccess);
-        if(space.companyReviewRules)addView('review','กติกาการตรวจร่าง',async()=>{
-          const url=base+'/review-rules';
-          const r=await fetch(url);if(!r.ok)throw Error('โหลดกติกาไม่ได้');
-          const {independent}=await r.json();
-          const form=document.createElement('form'),label=document.createElement('label');
-          label.textContent='ผู้ที่ยืนยันตรวจร่างได้';
-          const select=document.createElement('select');
-          select.add(new Option('ผู้ตรวจที่ไม่ได้ร่วมแก้ร่างนี้','true'));
-          select.add(new Option('ผู้ตรวจทุกคน รวมถึงคนที่ร่วมแก้ร่าง','false'));
-          const save=button('บันทึกกติกา',async()=>{
-            const independentChoice=select.value==='true';
-            save.disabled=select.disabled=true;
-            try{
-              const res=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({independent:independentChoice})});
-              status.textContent=res.ok?'บันทึกกติกาแล้ว':'บันทึกไม่สำเร็จ';
-              if(res.ok)saved=String(independentChoice);
-            }catch{status.textContent='ติดต่อระบบไม่ได้';}finally{select.disabled=false;save.disabled=select.value===saved;}
-          });
-          let saved=String(independent);
-          select.value=saved;
-          select.onchange=()=>{save.disabled=select.value===saved;status.textContent='';};
-          save.className='primary';save.disabled=true;
-          label.append(select);form.append(label,save);
-          form.addEventListener('submit',event=>event.preventDefault());
-          content.append(form);
-        });
         addView('history','ประวัติการเปลี่ยนสิทธิ์',async()=>{
           const {showHistory}=await import('/permission-history.mjs');await showHistory(content,base);
         });
@@ -788,7 +765,6 @@ async function mountInvitations(spaces){
     if(views.has('members'))adminGroups.push({id:'members',label:'สมาชิก',views:['members']});
     const rights=['tags','access','history','team'].filter(id=>views.has(id));
     if(rights.length)adminGroups.push({id:rights[0],label:'สิทธิ์การเข้าถึง',views:rights});
-    if(views.has('review'))adminGroups.push({id:'review',label:'การตรวจร่าง',views:['review']});
     const group=adminGroups.find(entry=>entry.views.includes(requested));
     if(adminGroups.length){
       const target=group?requested:adminGroups[0].id;
@@ -797,6 +773,12 @@ async function mountInvitations(spaces){
       nav.append(admin);
     }
     if(!requested)return;
+    if(requested==='review'&&canEditReview){
+      history.replaceState(history.state,'',libraryUrl(company));
+      document.querySelector('#catalog-start')?.remove();
+      settings.open('review');
+      return;
+    }
 
     const catalogLink=document.querySelector('#library-sidebar .workspace-catalog-link');
     if(requested!=='trash')catalogLink.removeAttribute('aria-current');
@@ -893,6 +875,8 @@ function prepareCatalog(login){
   views.setAttribute('role','group');
   views.setAttribute('aria-label','มุมมองคลัง');
   const viewKey='flowdoc.library.view.'+login;
+  const getView=()=>localStorage.getItem(viewKey)==='grid'?'grid':'list';
+  function saveView(value){localStorage.setItem(viewKey,value);setView(value);}
   function setView(value){
     cards.dataset.view=value;
     for(const button of views.children)button.setAttribute('aria-pressed',String(button.value===value));
@@ -900,10 +884,10 @@ function prepareCatalog(login){
   for(const [value,label] of [['list','รายการ'],['grid','การ์ด']]){
     const button=document.createElement('button');
     button.type='button';button.value=value;button.append(icon(value),label);
-    button.onclick=()=>{setView(value);localStorage.setItem(viewKey,value);};
+    button.onclick=()=>saveView(value);
     views.append(button);
   }
-  setView(localStorage.getItem(viewKey)==='grid'?'grid':'list');
+  setView(getView());
   const find=document.createElement('label'),refresh=document.querySelector('#refresh');
   find.className='catalog-find';find.append(icon('search'),search);
   refresh.replaceChildren(icon('refresh'));refresh.setAttribute('aria-label','รีเฟรช');refresh.title='รีเฟรช';
@@ -931,9 +915,161 @@ function prepareCatalog(login){
   new MutationObserver(sync).observe(cards,{childList:true});
   new MutationObserver(sync).observe(status,{childList:true});
   sync();
+  return {get:getView,set:saveView};
 }
 
-function mountLibrarySidebar(logout,login,spaces){
+
+function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus}){
+  const dialog=document.createElement('dialog');
+  dialog.className='flowdoc-settings';
+  dialog.setAttribute('aria-labelledby','flowdoc-settings-title');
+  dialog.innerHTML=`
+    <header><h2 id="flowdoc-settings-title">การตั้งค่า</h2><button type="button" aria-label="ปิดการตั้งค่า">×</button></header>
+    <div class="settings-layout">
+      <nav aria-label="หมวดการตั้งค่า">
+        <input type="search" aria-label="ค้นหาค่าตั้ง" placeholder="ค้นหาค่าตั้ง">
+        <div class="settings-app-nav"><h3>ตัวแอป</h3><button type="button" value="appearance">การแสดงผล</button></div>
+        <div class="settings-workspace-nav" hidden><h3></h3><button type="button" value="review">การตรวจร่าง</button></div>
+        <p class="settings-no-results" hidden>ไม่พบค่าตั้งที่ตรงกับคำค้น</p>
+      </nav>
+      <div class="settings-content">
+        <section aria-labelledby="settings-appearance-title">
+          <p class="settings-scope">ตัวแอป</p>
+          <h3 id="settings-appearance-title" tabindex="-1">การแสดงผล</h3>
+          <p class="settings-description"></p>
+          <label class="settings-row"><span>แถบซ้าย<small>เลือกตอนเปิดคลังหรือพื้นที่ทำงาน</small></span>
+            <select aria-label="แถบซ้าย"><option value="auto">ตามขนาดหน้าจอ</option><option value="open">เปิดไว้</option><option value="closed">หุบไว้</option></select>
+          </label>
+          <label class="settings-row"><span>มุมมองคลัง<small>เลือกระหว่างรายการกับการ์ด</small></span>
+            <select aria-label="มุมมองคลัง"><option value="list">รายการ</option><option value="grid">การ์ด</option></select>
+          </label>
+        </section>
+        <section aria-labelledby="settings-review-title" hidden>
+          <p class="settings-scope"></p>
+          <h3 id="settings-review-title" tabindex="-1">การตรวจร่าง</h3>
+          <p class="settings-description">กติกานี้มีผลกับผู้ที่มีสิทธิ์ยืนยันการตรวจร่างในพื้นที่นี้</p>
+          <label class="settings-row" hidden><span>ผู้ร่วมแก้ยืนยันการตรวจได้ไหม</span>
+            <select aria-label="ผู้ร่วมแก้ยืนยันการตรวจได้ไหม"><option value="true">ต้องให้ผู้ตรวจคนอื่นยืนยัน</option><option value="false">ให้ผู้ร่วมแก้ที่มีสิทธิ์ยืนยันได้</option></select>
+          </label>
+          <button class="settings-retry" type="button" hidden>ลองโหลดอีกครั้ง</button>
+        </section>
+        <footer><p role="status"></p><button type="button" class="primary" disabled>บันทึก</button></footer>
+      </div>
+    </div>`;
+  document.body.append(dialog);
+  const find=selector=>dialog.querySelector(selector);
+  const [appearance,reviewPanel]=dialog.querySelectorAll('.settings-content section');
+  const [sidebarSelect,catalogSelect,reviewSelect]=dialog.querySelectorAll('select');
+  const search=find('input[type="search"]'),footerStatus=find('footer [role="status"]');
+  const save=find('footer button'),close=find('header button'),retry=find('.settings-retry');
+  const appNav=find('.settings-app-nav'),workspaceNav=find('.settings-workspace-nav');
+  const reviewRow=reviewSelect.closest('label');
+  appearance.querySelector('.settings-description').textContent='การแสดงผลของบัญชี '+login+' ในเบราว์เซอร์นี้';
+  let current='appearance',rules=null,initialAppearance=[],initialReview=null,saving=false,request=0;
+  const appearanceDirty=()=>sidebarSelect.value!==initialAppearance[0]||catalogSelect.value!==initialAppearance[1];
+  const reviewDirty=()=>initialReview!==null&&reviewSelect.value!==initialReview;
+  const activeDirty=()=>current==='appearance'?appearanceDirty():reviewDirty();
+
+  function renderNav(){
+    const term=search.value.trim().toLocaleLowerCase('th');
+    appNav.hidden=!('ตัวแอป การแสดงผล แถบซ้าย มุมมองคลัง รายการ การ์ด'.includes(term));
+    workspaceNav.hidden=!rules||!('workspace '+rules.name+' กติกา การตรวจร่าง ผู้ร่วมแก้ ผู้ตรวจ'.toLocaleLowerCase('th').includes(term));
+    find('.settings-no-results').hidden=!appNav.hidden||!workspaceNav.hidden;
+    for(const button of dialog.querySelectorAll('nav button')){
+      if(button.value===current)button.setAttribute('aria-current','true');
+      else button.removeAttribute('aria-current');
+    }
+  }
+  function updateSave(){save.disabled=saving||!activeDirty();}
+  function select(view){
+    current=view==='review'&&rules?'review':'appearance';
+    appearance.hidden=current!=='appearance';reviewPanel.hidden=current!=='review';
+    footerStatus.textContent='';
+    renderNav();updateSave();
+    (current==='appearance'?appearance:reviewPanel).querySelector('h3').focus({preventScroll:true});
+    if(current==='review'&&initialReview===null)void loadReview();
+  }
+  async function loadReview(){
+    if(!rules)return;
+    const pending=++request,url=rules.url;
+    initialReview=null;reviewRow.hidden=true;retry.hidden=true;
+    footerStatus.textContent='กำลังโหลดกติกา…';updateSave();
+    try{
+      const response=await fetch(url);
+      if(!response.ok)throw Error(response.status===403?'คุณไม่มีสิทธิ์ดูค่าตั้งนี้แล้ว':'โหลดกติกาไม่ได้');
+      const {independent}=await response.json();
+      if(typeof independent!=='boolean')throw Error('อ่านค่าตั้งไม่ได้');
+      if(pending!==request||!dialog.open)return;
+      initialReview=String(independent);reviewSelect.value=initialReview;reviewRow.hidden=false;
+      if(current==='review')footerStatus.textContent='';
+    }catch(error){
+      if(pending!==request||!dialog.open)return;
+      if(current==='review')footerStatus.textContent=error.message==='Failed to fetch'?'ติดต่อระบบไม่ได้':error.message;
+      retry.hidden=false;
+    }
+    updateSave();
+  }
+  function open(view='appearance'){
+    if(dialog.open){select(view);return;}
+    initialAppearance=[getSidebar(),catalogView.get()];
+    [sidebarSelect.value,catalogSelect.value]=initialAppearance;
+    initialReview=null;reviewRow.hidden=true;retry.hidden=true;
+    search.value='';
+    dialog.showModal();select(view);
+  }
+  function requestClose(){
+    if(saving)return;
+    if((appearanceDirty()||reviewDirty())&&!window.confirm('ปิดการตั้งค่าและละทิ้งค่าที่ยังไม่ได้บันทึก?'))return;
+    ++request;dialog.close();
+  }
+  save.onclick=async()=>{
+    if(saving||!activeDirty())return;
+    if(current==='appearance'){
+      try{
+        if(sidebarSelect.value!==initialAppearance[0])saveSidebar(sidebarSelect.value);
+        if(catalogSelect.value!==initialAppearance[1])catalogView.set(catalogSelect.value);
+        footerStatus.textContent='บันทึกแล้ว';
+      }catch{footerStatus.textContent='บันทึกในเบราว์เซอร์นี้ไม่ได้';}
+      initialAppearance=[getSidebar(),catalogView.get()];updateSave();return;
+    }
+    const selected=reviewSelect.value,activeRules=rules;
+    if(!activeRules)return;
+    saving=reviewSelect.disabled=close.disabled=true;
+    for(const button of dialog.querySelectorAll('nav button'))button.disabled=true;
+    updateSave();
+    try{
+      const response=await fetch(activeRules.url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({independent:selected==='true'})});
+      if(activeRules!==rules)return;
+      if(!response.ok){footerStatus.textContent=response.status===403?'คุณไม่มีสิทธิ์บันทึกค่าตั้งนี้แล้ว':'บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง';return;}
+      initialReview=selected;footerStatus.textContent='บันทึกแล้ว';
+    }catch{if(activeRules===rules)footerStatus.textContent='ติดต่อระบบไม่ได้ กรุณาลองอีกครั้ง';}
+    finally{
+      saving=reviewSelect.disabled=close.disabled=false;
+      for(const button of dialog.querySelectorAll('nav button'))button.disabled=false;
+      updateSave();
+    }
+  };
+  for(const control of dialog.querySelectorAll('select'))control.onchange=()=>{footerStatus.textContent='';updateSave();};
+  for(const button of dialog.querySelectorAll('nav button'))button.onclick=()=>select(button.value);
+  retry.onclick=()=>void loadReview();
+  search.oninput=renderNav;
+  close.onclick=requestClose;
+  dialog.oncancel=event=>{event.preventDefault();requestClose();};
+  dialog.onclose=restoreFocus;
+  return {open,setReviewRules(value){
+    rules=value;
+    if(rules){
+      workspaceNav.querySelector('h3').textContent='Workspace · '+rules.name;
+      reviewPanel.querySelector('.settings-scope').textContent='Workspace · '+rules.name;
+    }else{
+      ++request;initialReview=null;
+      if(dialog.open&&current==='review')select('appearance');
+    }
+    renderNav();
+  }};
+}
+
+function mountLibrarySidebar(logout,login,spaces,catalogView){
   const header=document.querySelector('.topbar');
   const brand=header.querySelector('.brand');
   const workspace=document.createElement('details'),spaceButton=document.createElement('summary');
@@ -992,22 +1128,22 @@ function mountLibrarySidebar(logout,login,spaces){
   brand.setAttribute('aria-label','FlowDoc');brand.title='FlowDoc';
   const workspaceRow=document.createElement('div');
   workspaceRow.className='workspace-row';workspaceRow.append(toggle,workspace);
-  const settings=document.createElement('button'),dialog=document.createElement('dialog');
-  settings.type='button';settings.className='library-settings';settings.append(icon('settings'));
-  settings.title='ตั้งค่าการใช้งาน';settings.setAttribute('aria-label',settings.title);
-  settings.setAttribute('aria-haspopup','dialog');
-  dialog.className='library-preferences';dialog.setAttribute('aria-labelledby','preferences-title');
-  dialog.innerHTML='<h2 id="preferences-title">ตั้งค่าการใช้งาน</h2><p class="preference-scope"></p><label>แถบซ้ายเมื่อเข้าพื้นที่ทำงาน<select><option value="auto">ตามขนาดหน้าจอ</option><option value="open">เปิดไว้</option><option value="closed">หุบไว้</option></select></label><form method="dialog"><button>เสร็จแล้ว</button></form>';
-  dialog.querySelector('.preference-scope').textContent='การแสดงผลของบัญชี '+login+' ในเบราว์เซอร์นี้';
-  const preference=dialog.querySelector('select'),key='flowdoc.library.sidebar.'+login;
-  const saved=localStorage.getItem(key);
-  preference.value=['open','closed'].includes(saved)?saved:'auto';
-  const settingsLabel=document.createElement('span');settingsLabel.className='account-name';
-  settingsLabel.textContent='การแสดงผล';settings.append(settingsLabel);
-  settings.setAttribute('aria-label','การแสดงผล');settings.title='การแสดงผล';
-  settings.onclick=()=>{account.open=false;dialog.showModal();};
-  dialog.addEventListener('close',()=>settings.focus({preventScroll:true}));
-  document.body.append(dialog);
+  const settingsButton=document.createElement('button');
+  settingsButton.type='button';
+  settingsButton.setAttribute('aria-haspopup','dialog');
+  settingsButton.append(icon('settings'),'การตั้งค่า');
+  accountPanel.insertBefore(settingsButton,logout);
+  const sidebarKey='flowdoc.library.sidebar.'+login;
+  function getSidebar(){
+    const stored=localStorage.getItem(sidebarKey);
+    return ['open','closed'].includes(stored)?stored:'auto';
+  }
+  const settings=mountSettings({
+    login,catalogView,getSidebar,
+    saveSidebar(value){localStorage.setItem(sidebarKey,value);applyPreference();},
+    restoreFocus(){(summary.getClientRects().length?summary:toggle).focus({preventScroll:true});}
+  });
+  settingsButton.onclick=()=>{account.open=false;settings.open();};
   header.replaceChildren(brandRow,workspaceRow);
 
   const sidebar=document.createElement('nav'),catalog=document.createElement('a');
@@ -1016,8 +1152,6 @@ function mountLibrarySidebar(logout,login,spaces){
   const catalogName=document.createElement('span');catalogName.textContent='คลังโครงเอกสาร';
   catalog.className='workspace-link workspace-catalog-link';
   catalog.href=libraryUrl(company);catalog.append(icon('folder'),catalogName);catalog.setAttribute('aria-current','page');
-  settings.replaceChildren(icon('settings'),document.createTextNode('การแสดงผล'));
-  accountPanel.insertBefore(settings,logout);
   sidebar.append(navLabel,catalog);
   if(company&&spaces.some(space=>space.company===company&&space.canReadGuide)){
     const guide=document.createElement('a'),text=document.createElement('span');
@@ -1296,6 +1430,44 @@ function mountLibrarySidebar(logout,login,spaces){
       .workspace-picker{z-index:1}
     }`));
   design.append(document.createTextNode(`
+
+    .flowdoc-settings{box-sizing:border-box;width:min(960px,calc(100% - 40px));max-width:none;height:min(590px,calc(100% - 32px));max-height:none;border:1px solid var(--line);border-radius:16px;padding:0;overflow:hidden;color:var(--ink);background:var(--surface);box-shadow:0 22px 84px #102e274a}
+    .flowdoc-settings[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
+    .flowdoc-settings::backdrop{background:#102e277d}
+    .flowdoc-settings>header{padding:14px 22px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line)}
+    .flowdoc-settings>header h2{margin:0;font-size:22px}
+    .flowdoc-settings>header button{min-width:42px;min-height:42px;padding:4px;font-size:21px}
+    .flowdoc-settings .settings-layout{display:grid;grid-template-columns:225px minmax(0,1fr);min-height:0}
+    .flowdoc-settings nav{min-width:0;overflow:auto;padding:16px 14px;background:var(--workspace);border-inline-end:1px solid var(--line)}
+    .flowdoc-settings nav h3{margin:15px 8px 4px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+    .flowdoc-settings nav input{width:100%;min-height:40px;box-sizing:border-box}
+    .flowdoc-settings nav button{min-height:40px;width:100%;border:0;text-align:start;padding:8px;background:transparent}
+    .flowdoc-settings nav button:hover,.flowdoc-settings nav button[aria-current=true]{background:var(--selection);color:var(--selection-text)}
+    .flowdoc-settings nav button[aria-current=true]{font-weight:700}
+    .flowdoc-settings nav p,.flowdoc-settings .settings-description{color:var(--muted)}
+    .flowdoc-settings .settings-content{overflow:auto;padding:25px clamp(16px,3.4vw,42px);min-width:0}
+    .flowdoc-settings .settings-content h3{margin:0;font-size:26px;line-height:1.35}
+    .flowdoc-settings .settings-content h3:focus{outline:none}
+    .flowdoc-settings .settings-scope{margin:0 0 6px;font-size:13px;font-weight:650;color:var(--action);overflow-wrap:anywhere}
+    .flowdoc-settings .settings-description{margin:7px 0 24px}
+    .flowdoc-settings .settings-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,255px);gap:14px;align-items:center;padding:14px 0;border-top:1px solid var(--line);font-weight:600}
+    .flowdoc-settings .settings-row small{display:block;font-size:13px;font-weight:400;color:var(--muted)}
+    .flowdoc-settings select{min-width:0;min-height:40px;width:100%;font:inherit;font-weight:400;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px}
+    .flowdoc-settings footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:14px;border-top:1px solid var(--line)}
+    .flowdoc-settings footer p{margin:0;color:var(--muted)}
+    .flowdoc-settings [hidden]{display:none!important}
+    .flowdoc-settings :focus-visible{outline:2px solid var(--action);outline-offset:2px}
+    .flowdoc-settings .settings-content h3:focus-visible{outline:none}
+    @media(max-width:620px){
+      .flowdoc-settings{width:calc(100% - 16px);height:calc(100% - 16px);border-radius:13px}
+      .flowdoc-settings>header{padding:12px 15px}
+      .flowdoc-settings .settings-layout{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}
+      .flowdoc-settings nav{max-height:32vh;border-inline-end:0;border-bottom:1px solid var(--line);padding:9px 12px}
+      .flowdoc-settings nav h3{margin:7px 3px 0}
+      .flowdoc-settings nav button{width:auto;min-height:36px}
+      .flowdoc-settings .settings-content{padding:15px}
+      .flowdoc-settings .settings-row{grid-template-columns:1fr;gap:6px}
+    }
     .library-gallery{--rail:232px}
     .library-gallery>.topbar,.library-gallery>.topbar.rail-closed{height:62px;grid-template-columns:var(--rail) minmax(0,1fr) auto;grid-template-rows:62px;background:var(--surface);color:var(--ink);border-bottom:1px solid var(--line)}
     .library-gallery>.topbar.rail-closed{grid-template-columns:auto minmax(0,1fr) auto}
@@ -1405,10 +1577,13 @@ function mountLibrarySidebar(logout,login,spaces){
     toggle.setAttribute('aria-expanded',String(open));
     toggle.title=open?'หุบแถบซ้าย':'เปิดแถบซ้าย';toggle.setAttribute('aria-label',toggle.title);
   }
-  function applyPreference(){setOpen(preference.value==='auto'?!narrow.matches:preference.value==='open');}
-  preference.onchange=()=>{localStorage.setItem(key,preference.value);applyPreference();};
+  function applyPreference(){
+    const preference=getSidebar();
+    setOpen(preference==='auto'?!narrow.matches:preference==='open');
+  }
   toggle.onclick=()=>setOpen(layout.classList.contains('rail-closed'));
   narrow.addEventListener('change',applyPreference);
   sidebar.onkeydown=e=>{if(e.key==='Escape'&&narrow.matches){setOpen(false);toggle.focus();}};
   applyPreference();
+  return settings;
 }

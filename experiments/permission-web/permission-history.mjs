@@ -1,8 +1,8 @@
 const actionNames={
-  'company.review-rules':'เปลี่ยนกติกาผู้ตรวจของบริษัท','tag.assign':'มอบแท็กบริษัท','tag.remove':'ถอนแท็กบริษัท','tag.create':'สร้างแท็ก','tag.edit':'แก้สิทธิ์ในแท็ก','tag.delete':'ลบแท็ก',
+  'company.review-rules':'เปลี่ยนกติกาผู้ตรวจของพื้นที่ทำงาน','tag.assign':'มอบแท็กของพื้นที่','tag.remove':'ถอนแท็กของพื้นที่','tag.create':'สร้างแท็ก','tag.edit':'แก้สิทธิ์ในแท็ก','tag.delete':'ลบแท็ก',
   'team.assign':'มอบแท็กผ่านทีม','team.remove':'ถอนแท็กผ่านทีม','team-tag.edit':'แก้สิทธิ์ในแท็กทีม',
-  'invitation.create':'เชิญสมาชิกเข้าบริษัท','invitation.accept':'ตอบรับคำเชิญ','invitation.cancel':'ยกเลิกคำเชิญ',
-  'review-policy':'เปลี่ยนกติกาการเผยแพร่','member.offboard':'นำสมาชิกออกจากบริษัท','team.end':'ยุติการดูแลผ่านทีม'
+  'invitation.create':'เชิญสมาชิกเข้าพื้นที่ทำงาน','invitation.accept':'ตอบรับคำเชิญ','invitation.cancel':'ยกเลิกคำเชิญ',
+  'review-policy':'เปลี่ยนกติกาการเผยแพร่','member.offboard':'นำสมาชิกออกจากพื้นที่','team.end':'ยุติการดูแลผ่านทีม'
 };
 const permissions={list:'ดูรายการ',read:'เปิดอ่าน',edit:'แก้ร่าง',versions:'ดูรุ่น',review:'ตรวจร่าง',publish:'เผยแพร่',create:'สร้างโครง',view:'เปิดดู',creator:'สิทธิ์ผู้สร้าง'};
 function element(tag,text){
@@ -12,14 +12,14 @@ function factsTitle(row){
   const capability=permissions[row.capability]||row.capability;
   switch(row.kind){
     case 'independentReview':return row.value?'ผู้ตรวจต้องเป็นคนละคนกับผู้ร่วมแก้ร่าง':'ผู้ร่วมแก้ร่างตรวจเองได้';
-    case 'member':return row.value==='pending'?'คำเชิญเข้าบริษัท':'สมาชิกบริษัท';
-    case 'assignment':return row.value==='direct'?'สมาชิกถือแท็กบริษัท':'สมาชิกถือแท็กทีม';
-    case 'tag':return 'แท็กที่กำหนดในบริษัท';
+    case 'member':return row.value==='pending'?'คำเชิญเข้าพื้นที่ทำงาน':'สมาชิกพื้นที่';
+    case 'assignment':return row.value==='direct'?'สมาชิกถือแท็กของพื้นที่':'สมาชิกถือแท็กทีม';
+    case 'tag':return 'แท็กที่กำหนดในพื้นที่';
     case 'rule':return capability+' · '+(row.value==='all'?'ทุกโครง':'โครงที่เลือก');
-    case 'path':return capability+' · '+(row.value==='team'?'จากทีม':'จากบริษัท');
+    case 'path':return capability+' · '+(row.value==='team'?'จากทีม':'จากพื้นที่');
     case 'creator':return 'กลับมาแก้โครงที่ตนสร้าง';
-    case 'create':return 'สร้างโครงในบริษัท';
-    case 'delegation':return 'บริษัทมอบให้ทีม · '+capability;
+    case 'create':return 'สร้างโครงในพื้นที่';
+    case 'delegation':return 'พื้นที่มอบให้ทีม · '+capability;
     case 'teamRule':return 'สิทธิ์ของแท็กทีม · '+capability;
     case 'reviewPolicy':return row.value==='required'?'ต้องตรวจร่างล่าสุดก่อนเผยแพร่':'เผยแพร่ได้เลย';
     default:return capability||row.kind;
@@ -39,7 +39,7 @@ export async function showHistory(content,base){
   view.className='member-access';
   const response=await fetch(endpoint+'/filters').catch(()=>null);
   if(!view.isConnected)return;
-  if(!response?.ok){status.textContent=response?.status===403?'คุณไม่มีสิทธิ์ดูประวัติของบริษัทนี้':'อ่านตัวกรองประวัติไม่ได้';return;}
+  if(!response?.ok){status.textContent=response?.status===403?'คุณไม่มีสิทธิ์ดูประวัติของพื้นที่ทำงานนี้':'อ่านตัวกรองประวัติไม่ได้';return;}
   const {members,docs}=await response.json();
   for(const name of members)member.add(new Option(name,name));
   for(const {id,name} of docs)doc.add(new Option(name,id));

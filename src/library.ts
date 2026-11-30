@@ -783,6 +783,7 @@ function card(item: TemplateSummary) {
   const element = document.createElement('article');
   element.className = 'card';
   element.dataset.docKey=item.docKey;
+  element.dataset.templateId=item.templateId;
 
   const open = document.createElement('button');
   open.type = 'button';

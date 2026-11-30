@@ -1,6 +1,6 @@
 const labels={list:'เห็นในคลัง',read:'เปิดอ่าน',edit:'แก้ร่าง',versions:'ดูรุ่น',review:'ตรวจร่าง',publish:'เผยแพร่',pin:'เลือกรุ่นให้ API'};
 
-export async function showTeamTags({open,content,status,button}){
+export async function showTeamTags({open,content,status,button,displayName}){
   open('แท็กที่ทีมมอบ');
   async function roster(message=''){
     content.replaceChildren();
@@ -8,7 +8,7 @@ export async function showTeamTags({open,content,status,button}){
     if(!r.ok){status.textContent='คุณไม่มีสิทธิ์จัดการแท็กของทีมแล้ว';return;}
     const {provider,customer,items}=await r.json();
     status.textContent=message;
-    const heading=document.createElement('h3');heading.textContent='ทีม '+provider+' · บริษัท '+customer;
+    const heading=document.createElement('h3');heading.textContent='ทีม '+provider+' · '+(displayName||customer);
     content.append(heading);
     if(!items.length)content.append('ยังไม่มีแท็กที่คุณถอนได้');
     for(const {actor,tag} of items){
@@ -24,7 +24,7 @@ export async function showTeamTags({open,content,status,button}){
     if(!r.ok){await roster('สิทธิ์หรือแท็กเปลี่ยนแล้ว กรุณาเลือกรายการใหม่');return;}
     const {impactToken,groups}=await r.json();
     const wrap=document.createElement('section');
-    const heading=document.createElement('h3');heading.textContent='หากถอนแท็ก'+(tag==='reviewer'?'ผู้ตรวจ':tag)+' จาก '+actor+' ในบริษัท '+company;
+    const heading=document.createElement('h3');heading.textContent='หากถอนแท็ก'+(tag==='reviewer'?'ผู้ตรวจ':tag)+' จาก '+actor+' ใน '+(displayName||company);
     wrap.append(heading);
     function group(label,items,hidden){
       const block=document.createElement('p');block.textContent=label+' '+(items.length+hidden)+' โครง';wrap.append(block);

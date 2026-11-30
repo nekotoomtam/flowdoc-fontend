@@ -5,8 +5,8 @@ export function offboardingControl({company,base,person,team,title,content,statu
   const control=button(label,()=>{
     title.textContent=label+'?';
     const text=document.createElement('p');
-    text.textContent=team?'สมาชิกทุกคนของทีม '+target+' จะเสียสิทธิ์ที่มาจากทีมนี้ในบริษัท '+company+' สิทธิ์ที่บริษัทมอบโดยตรงยังคงอยู่':
-      person.accepted?'ถอนสมาชิกและแท็กที่บริษัท '+company+' มอบให้ '+target+' โดยตรง สิทธิ์จากทีมที่ได้รับมอบหมายยังใช้ได้':'บัญชี '+target+' จะรับคำเชิญเดิมเข้าบริษัท '+company+' ไม่ได้';
+    text.textContent=team?'สมาชิกทุกคนของทีม '+target+' จะเสียสิทธิ์ที่มาจากทีมนี้ในพื้นที่ '+company+' สิทธิ์ที่พื้นที่มอบโดยตรงยังคงอยู่':
+      person.accepted?'ถอนสมาชิกและแท็กที่พื้นที่ '+company+' มอบให้ '+target+' โดยตรง สิทธิ์จากทีมที่ได้รับมอบหมายยังใช้ได้':'บัญชี '+target+' จะรับคำเชิญเดิมเข้าพื้นที่ทำงาน '+company+' ไม่ได้';
     const cancel=button('ยกเลิก',back);
     const confirm=button('ยืนยัน'+label,async()=>{
       cancel.disabled=confirm.disabled=true;
@@ -16,7 +16,7 @@ export function offboardingControl({company,base,person,team,title,content,statu
         });
         await back();
         status.textContent=response.ok?label+' แล้ว':response.status===403?'สิทธิ์จัดการเปลี่ยนไป':response.status===409?'สถานะเปลี่ยนไป ตรวจรายชื่อล่าสุดก่อนยืนยันอีกครั้ง':'ตรวจสอบสถานะล่าสุดในรายชื่อ';
-      }catch{status.textContent='ติดต่อบริษัทไม่ได้ กรุณากลับไปตรวจรายชื่ออีกครั้ง';}
+      }catch{status.textContent='ติดต่อระบบไม่ได้ กรุณากลับไปตรวจรายชื่ออีกครั้ง';}
       finally{cancel.disabled=confirm.disabled=false;}
     });
     content.replaceChildren(text,cancel,confirm);cancel.focus();

@@ -1,5 +1,5 @@
 /* Shared interface colors. Document ink, fills and borders come from the template. */
-:root {
+:root, [data-theme-preview] {
   --bg: #f6f7f3;
   --surface: #ffffff;
   --surface-subtle: #f3f6f3;
@@ -48,9 +48,31 @@
   --paper-shadow: 0 8px 22px #243e3524;
   --toast-shadow: 0 8px 26px #17372d33;
   --drawer-shadow: -10px 0 30px #17372d26;
+
+  /* Reset inherited user overrides inside an independent settings preview. */
+  --theme-canvas: initial;
+  --theme-panel: initial;
+  --theme-content-ink: initial;
+  --theme-sidebar-bg: initial;
+  --theme-sidebar-ink: initial;
+  --theme-topbar-bg: initial;
+  --theme-topbar-ink: initial;
+  --theme-primary-bg: initial;
+  --theme-primary-ink: initial;
+  --ui-canvas: var(--theme-canvas, var(--bg));
+  --ui-panel: var(--theme-panel, var(--surface));
+  --ui-content-ink: var(--theme-content-ink, var(--ink));
+  --ui-sidebar-bg: var(--theme-sidebar-bg, var(--surface));
+  --ui-sidebar-ink: var(--theme-sidebar-ink, var(--ink));
+  --ui-topbar-bg: var(--theme-topbar-bg, var(--surface));
+  --ui-topbar-ink: var(--theme-topbar-ink, var(--ink));
+  --ui-primary-bg: var(--theme-primary-bg, var(--action));
+  --ui-primary-ink: var(--theme-primary-ink, var(--on-action));
 }
 
-:root[data-theme="dark"] {
+[data-theme-preview] { color-scheme: light; }
+
+:root[data-theme="dark"], [data-theme-preview][data-theme="dark"] {
   color-scheme: dark;
   --bg: #111b18;
   --surface: #1b2924;

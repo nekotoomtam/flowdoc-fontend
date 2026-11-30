@@ -8,6 +8,22 @@ function libraryUrl(company,view){
   return '/library.html?'+params;
 }
 
+function workspaceRoute(company,view,details={}){
+  const url=new URL(libraryUrl(company,view),location.origin);
+  for(const [key,value] of Object.entries(details))if(value)url.searchParams.set(key,value);
+  return url.pathname+url.search;
+}
+function exactDocumentLink(company,id){
+  return libraryUrl(company)+'#'+encodeURIComponent(id);
+}
+function workspaceReceipt(login,company,value){
+  const key='flowdoc.workspace.entry.'+JSON.stringify([login,company]);
+  if(value){sessionStorage.setItem(key,value);return value;}
+  const receipt=sessionStorage.getItem(key);
+  sessionStorage.removeItem(key);
+  return receipt;
+}
+
 function workspaceName(spaces,key){
   return key?(spaces.find(space=>space.company===key)?.displayName||key):'พื้นที่ส่วนตัว';
 }
@@ -48,6 +64,18 @@ if(location.pathname==='/'){
   });
   if(document.readyState==='complete')void mount();
   else window.addEventListener('DOMContentLoaded',mount,{once:true});
+}else if(location.pathname==='/phase1-editor.html'&&workspaceKey()&&new URLSearchParams(location.search).get('view')!=='paper'&&!document.querySelector('meta[name="flowdoc-workspace-name"]')){
+  const company=workspaceKey();
+  void fetch('/api/workspaces',{signal:AbortSignal.timeout(8000)}).then(async response=>{
+    if(!response.ok)return;
+    const {items}=await response.json();
+    const space=items.find(item=>item.company===company);
+    const back=document.querySelector('#editor-library-link');
+    if(!space?.displayName||!back)return;
+    const label=document.createElement('span');
+    label.textContent=space.displayName;label.className='editor-workspace-name';
+    back.before(label,document.createTextNode(' / '));
+  }).catch(()=>{/* Existing Editor navigation still returns to this workspace. */});
 }
 async function mountCatalog(){
   {
@@ -131,6 +159,7 @@ async function mountInvitations(spaces,settings,login){
       const accept=button('รับคำเชิญ',async()=>{
         if(!await sendRequest(accept,'/api/invitations/'+encodeURIComponent(item.id)+'/accept','POST'))return;
         const link=document.createElement('a');
+        workspaceReceipt(login,item.company,'joined');
         link.href=libraryUrl(item.company);link.textContent='เปิด '+label;
         row.replaceChildren('เข้าร่วมแล้ว · ',link);
         settings.upsertWorkspace({kind:'company',company:item.company,workspaceId:item.workspaceId,displayName:item.displayName});
@@ -153,16 +182,31 @@ async function mountInvitations(spaces,settings,login){
   const createSpace=button('สร้างพื้นที่ทำงาน',()=>{
     picker.closest('details').querySelector('summary').focus({preventScroll:true});
     open('สร้างพื้นที่ทำงาน');
+    dialog.classList.add('workspace-create-dialog');
       const form=document.createElement('form'),label=document.createElement('label'),input=document.createElement('input');
       label.textContent='ชื่อพื้นที่ทำงาน';input.required=true;input.maxLength=80;label.append(input);
+      const intro=document.createElement('p');intro.className='workspace-create-intro';intro.textContent='ตั้งชื่อพื้นที่สำหรับโครงเอกสารและสมาชิก';
+      const hint=document.createElement('p');hint.className='workspace-create-hint';hint.id='workspace-create-hint';
+      const defaultHint='แก้ชื่อได้ภายหลังจากการตั้งค่า';
+      hint.textContent=defaultHint;input.setAttribute('aria-describedby',hint.id);input.autocomplete='off';
+      input.oninput=()=>{
+        const name=input.value.trim().normalize('NFC');
+        const duplicate=spaces.some(space=>space.displayName===name);
+        hint.textContent=duplicate?'ชื่อนี้ใช้ได้ ตัวสลับจะแสดงรหัสสั้นกำกับเพื่อให้เลือกถูกพื้นที่':defaultHint;
+        hint.classList.toggle('is-duplicate',duplicate);
+        status.textContent='';
+      };
       const submit=document.createElement('button');submit.className='primary';submit.textContent='สร้างและเข้าพื้นที่';
-      form.append(label,submit);content.append(form);input.focus({preventScroll:true});
+      const cancel=button('ยกเลิก',()=>dialog.close());
+      const footer=document.createElement('footer');footer.className='workspace-create-footer';
+      footer.append(cancel,submit);
+      form.append(intro,label,hint,status,footer);content.append(form);input.focus({preventScroll:true});
       form.onsubmit=async e=>{
         e.preventDefault();
         if(submit.disabled)return;
         const name=input.value.trim().normalize('NFC');
         if(!name){status.textContent='กรอกชื่อพื้นที่ทำงาน';input.focus();return;}
-        submit.disabled=input.disabled=closePanel.disabled=true;status.textContent='กำลังสร้างพื้นที่ทำงาน…';
+        submit.disabled=input.disabled=closePanel.disabled=cancel.disabled=true;status.textContent='กำลังสร้างพื้นที่ทำงาน…';
         try{
           const key=createRequestKey(name);
           let requestId=sessionStorage.getItem(key);
@@ -178,18 +222,20 @@ async function mountInvitations(spaces,settings,login){
           const created=await response.json();
           if(!isWorkspaceIdentity(created))throw Error('Invalid workspace identity');
           sessionStorage.removeItem(key);
+          workspaceReceipt(login,created.company,'created');
           location.assign(libraryUrl(created.company));
         }catch{status.textContent='ยังยืนยันการสร้างพื้นที่ทำงานไม่ได้ ลองส่งชื่อเดิมอีกครั้ง';}
-        finally{submit.disabled=input.disabled=closePanel.disabled=false;}
+        finally{submit.disabled=input.disabled=closePanel.disabled=cancel.disabled=false;}
       };
   });
   dialog.addEventListener('cancel',e=>{if(closePanel.disabled)e.preventDefault();});
+  dialog.addEventListener('close',()=>{if(dialog.classList.contains('workspace-create-dialog')){dialog.classList.remove('workspace-create-dialog');dialog.append(status);}});
   createSpace.className='workspace-create';createSpace.prepend(icon('plus'));
   createSpace.setAttribute('aria-haspopup','dialog');picker.append(createSpace);
   const response=await fetch('/api/company-management').catch(()=>null);
   const management=response?.ok?(await response.json()).items:[];
   const nav=document.createElement('div');nav.className='workspace-admin-entry';
-  document.querySelector('#library-sidebar .library-account').before(nav);
+  document.querySelector('#library-sidebar').append(nav);
   const layout=document.querySelector('.personal-library-layout');
   const libraryMain=layout.querySelector('main');
   const requested=new URLSearchParams(location.search).get('manage');
@@ -203,10 +249,21 @@ async function mountInvitations(spaces,settings,login){
     const canAudit=space?.documentScopes&&space.isOwner;
     const canEditReview=canAudit&&space.companyReviewRules;
     if(canEditReview)settings.setReviewRules({url:base+'/review-rules',name:displayName});
-    const workspace=spaces.find(item=>item.company===company);
+    const workspace=spaces.find(item=>(item.company??null)===company);
+    const context={company,displayName,canReadGuide:Boolean(company&&workspace?.canReadGuide),isOwner:Boolean(space?.isOwner),canInvite:Boolean(space?.canInvite)};
+    const pageContext=document.documentElement.dataset;
+    pageContext.workspaceGuide=String(context.canReadGuide);
+    pageContext.workspaceOwner=String(context.isOwner);
+    const receipt=company?workspaceReceipt(login,company):null;
+    settings.setCatalogContext({...context,receipt});
+    window.dispatchEvent(new CustomEvent('flowdoc:workspace-context',{detail:context}));
     if(space?.isOwner&&isWorkspaceIdentity(workspace))settings.setWorkspace(workspace);
     window.addEventListener('flowdoc:workspace-renamed',event=>{
-      if(event.detail.company===company)displayName=event.detail.displayName;
+      if(event.detail.company!==company)return;
+      displayName=event.detail.displayName;
+      context.displayName=displayName;
+      settings.setCatalogContext({...context,receipt:null});
+      window.dispatchEvent(new CustomEvent('flowdoc:workspace-context',{detail:context}));
     });
     const adminGroups=[];
     const addView=(id,label,action)=>views.set(id,{label,action});
@@ -366,8 +423,16 @@ async function mountInvitations(spaces,settings,login){
       }
       const member=select('สมาชิก',members.map(m=>[m.login,m.login]),'เลือกสมาชิก');
       const doc=select('โครงเอกสาร',docs.map(d=>[d.name,d.id]),'เลือกโครงเอกสาร');
-      if(members.length===1)member.selectedIndex=1;
-      if(docs.length===1)doc.selectedIndex=1;
+      const initial=new URLSearchParams(location.search);
+      const loginHint=initial.get('memberId'),documentHint=initial.get('documentId');
+      if(members.some(item=>item.login===loginHint))member.value=loginHint;
+      else if(members.length===1&&!loginHint)member.selectedIndex=1;
+      if(docs.some(item=>item.id===documentHint))doc.value=documentHint;
+      else if(docs.length===1&&!documentHint)doc.selectedIndex=1;
+      if(documentHint&&doc.value===documentHint){
+        const back=node('a','‹ กลับไปที่โครงเอกสาร','workspace-related-link');
+        back.href=exactDocumentLink(company,documentHint);content.prepend(back);
+      }
       view.replaceChildren(fields,body);
       let request=0;
       let removal=null;
@@ -497,6 +562,12 @@ async function mountInvitations(spaces,settings,login){
           row.className='member-row';name.textContent=m.login;sub.textContent=accepted?[...(m.isOwner?['เจ้าของพื้นที่']:[]),...m.tags.map(tagName)].join(' · ')||'ยังไม่มีแท็กจากพื้นที่':'ส่งคำเชิญแล้ว';
           person.append(name,sub);row.append(person);content.append(row);
           const actions=document.createElement('div');actions.className='workspace-row-actions';
+          if(accepted&&canAudit&&!m.isOwner){
+            const access=destination('access','ตรวจสิทธิ์','list');
+            access.href=workspaceRoute(company,'access',{memberId:m.login});
+            access.setAttribute('aria-label','ตรวจสิทธิ์ของ '+m.login);
+            access.classList.add('workspace-related-link');actions.append(access);
+          }
           row.append(actions);
           if(accepted&&latest.tags.length){
             const edit=button('จัดการแท็ก',()=>{
@@ -655,7 +726,15 @@ async function mountInvitations(spaces,settings,login){
       }
     }
     if(space){
-      if(space.members)addView('members','สมาชิก',roster);
+      if(space.members)addView('members','สมาชิก',async()=>{
+        await roster();
+        const url=new URL(location.href);
+        if(space.canInvite&&url.searchParams.get('invite')==='1'){
+          url.searchParams.delete('invite');
+          history.replaceState(history.state,'',url);
+          inviteForm();
+        }
+      });
       if(canAudit){
         addView('access','ตรวจการเข้าถึง',inspectAccess);
         addView('history','ประวัติการเปลี่ยนสิทธิ์',async()=>{
@@ -807,15 +886,50 @@ async function mountInvitations(spaces,settings,login){
       await list();
     });
 
+    if(context.canReadGuide)addView('integration','การเชื่อมต่อ API',async()=>{
+      const guide=destination(undefined,'เปิดคู่มือ API','link');
+      guide.href='/guide.html?'+new URLSearchParams({company});guide.classList.add('workspace-related-link');
+      const intro=node('section','','integration-intro');
+      intro.append(heading('คู่มือและโครงที่เผยแพร่'),node('p','เริ่มจากเลือกโครงและตรวจรุ่นที่ API ใช้ในรายละเอียดโครง แล้วเปิดคู่มือสำหรับขอบเขตที่ได้รับอนุญาต','muted'),guide);
+      content.append(intro);
+      const r=await fetch('/api/companies/'+encodeURIComponent(company)+'/catalog').catch(()=>null);
+      if(!r?.ok){
+        content.append(node('p','เปิดคู่มือได้ตามสิทธิ์ รายการโครงยังเปิดจากหน้านี้ไม่ได้','muted'));
+        return;
+      }
+      const {items}=await r.json();
+      const published=items.filter(item=>Array.isArray(item.publishedVersions)&&item.publishedVersions.length);
+      if(!published.length){
+        content.append(node('p','ยังไม่มีรุ่นเผยแพร่ที่เปิดดูได้ในพื้นที่นี้','muted'));return;
+      }
+      const selected=new URLSearchParams(location.search).get('documentId');
+      const order=selected?[...published.filter(item=>item.templateId===selected),...published.filter(item=>item.templateId!==selected)]:published;
+      for(const item of order){
+        const row=node('div','','member-row integration-row');
+        const detail=node('div');
+        detail.append(node('strong',item.name),node('small','เผยแพร่ล่าสุด · รุ่น '+Math.max(...item.publishedVersions)));
+        const back=destination(undefined,'เปิดรายละเอียดและรุ่น','folder');
+        back.href=exactDocumentLink(company,item.templateId);back.classList.add('workspace-related-link');
+        row.append(detail,back);content.append(row);
+      }
+    });
     if(views.has('members'))adminGroups.push({id:'members',label:'สมาชิก',views:['members']});
     const rights=['tags','access','history','team'].filter(id=>views.has(id));
     if(rights.length)adminGroups.push({id:rights[0],label:'สิทธิ์การเข้าถึง',views:rights});
     const group=adminGroups.find(entry=>entry.views.includes(requested));
-    if(adminGroups.length){
-      const target=group?requested:adminGroups[0].id;
-      const admin=destination(target,'จัดการพื้นที่ทำงาน','settings');
-      if(group)admin.setAttribute('aria-current','page');
-      nav.append(admin);
+    if(adminGroups.length||context.canReadGuide){
+      const label=node('small','ดูแล Workspace');
+      nav.append(label);
+      for(const entry of adminGroups){
+        const admin=destination(entry===group?requested:entry.id,entry.label,entry.id==='members'?'user':'settings');
+        if(entry===group)admin.setAttribute('aria-current','page');
+        nav.append(admin);
+      }
+      if(context.canReadGuide){
+        const integration=destination('integration','การเชื่อมต่อ API','link');
+        if(requested==='integration')integration.setAttribute('aria-current','page');
+        nav.append(integration);
+      }
     }
     if(!requested)return;
     if(requested==='review'&&canEditReview){
@@ -833,16 +947,9 @@ async function mountInvitations(spaces,settings,login){
     const previous=document.createElement('a');
     previous.href=libraryUrl(company);
     previous.textContent=requested==='trash'?'คลังโครงเอกสาร':displayName;
-    crumb.append(previous,' / '+(requested==='trash'?'ถังขยะ':'จัดการพื้นที่ทำงาน'));
+    crumb.append(previous,' / '+(requested==='trash'?'ถังขยะ':requested==='integration'?'การเชื่อมต่อ API':'ดูแล Workspace'));
     page.append(crumb,title);
     if(group){
-      const tabs=document.createElement('nav');tabs.className='workspace-tabs';tabs.setAttribute('aria-label','จัดการพื้นที่ทำงาน');
-      for(const entry of adminGroups){
-        const link=destination(entry===group?requested:entry.id,entry.label);
-        if(entry===group)link.setAttribute('aria-current','page');
-        tabs.append(link);
-      }
-      page.append(tabs);
       if(group.views.length>1){
         const subnav=document.createElement('nav');subnav.className='workspace-subnav';subnav.setAttribute('aria-label','สิทธิ์การเข้าถึง');
         for(const id of group.views){
@@ -907,6 +1014,10 @@ function prepareCatalog(login){
   const heading=hero.querySelector('h1');
   heading.textContent='คลังโครงเอกสาร';
   heading.id='personal-library-title';
+  const detailBack=document.querySelector('#return-library');
+  detailBack.textContent='← คลังโครงเอกสาร';
+  const detailScope=document.createElement('span');detailScope.className='document-workspace-crumb';detailScope.hidden=true;
+  detailBack.after(detailScope);
   hero.querySelector('p').remove();
   const create=document.querySelector('#create-draft');
   create.replaceChildren(icon('plus'),'สร้างโครงเอกสาร');
@@ -944,15 +1055,33 @@ function prepareCatalog(login){
   heading.append(document.querySelector('#count'));
   toolbar.replaceChildren(find,views,refresh);
   const status=document.querySelector('#status');
+  const cue=document.createElement('p');cue.className='workspace-catalog-context';cue.hidden=true;hero.before(cue);
+  let context=null;
   function sync(){
     const empty=cards.querySelector('.empty');
     const first=Boolean(empty)&&!search.value.trim()&&!status.textContent.trim();
     toolbar.hidden=first;
-    if(first&&!empty.querySelector('strong')){
-      const title=document.createElement('strong'),hint=document.createElement('span');
-      title.textContent='ยังไม่มีโครงเอกสาร';
-      hint.textContent='เริ่มจากกระดาษเปล่า แล้วกลับมาแก้ต่อได้ที่นี่';
-      empty.replaceChildren(title,hint);
+    const emptyConfirmed=first&&!create.disabled&&!create.hidden;
+    hero.classList.toggle('workspace-catalog-empty',emptyConfirmed);
+    if(first){
+      const stamp=String(emptyConfirmed)+'/'+String(Boolean(context?.canInvite))+'/'+String(context?.receipt??'');
+      if(empty.dataset.workspaceEmpty!==stamp){
+        empty.dataset.workspaceEmpty=stamp;
+        const title=document.createElement('strong'),hint=document.createElement('span');
+        title.textContent=emptyConfirmed?'สร้างโครงเอกสารแรก':'ยังไม่มีโครงเอกสารที่เปิดได้';
+        hint.textContent=emptyConfirmed?'เริ่มร่างในพื้นที่นี้ แล้วกลับมาเปิดงานต่อจากคลัง':context?.company?'เมื่อได้รับสิทธิ์เปิดโครง เอกสารจะแสดงในคลังนี้':'โครงที่บันทึกจะแสดงในคลังนี้';
+        empty.replaceChildren(title,hint);
+        if(emptyConfirmed){
+          const actions=document.createElement('span');actions.className='workspace-empty-actions';
+          const start=document.createElement('button');start.type='button';start.className='primary';start.textContent='สร้างโครงเอกสาร';
+          start.onclick=()=>create.click();actions.append(start);
+          if(context?.canInvite){
+            const invite=document.createElement('a');invite.className='workspace-related-link';invite.textContent='เชิญสมาชิก';
+            invite.href=workspaceRoute(context.company,'members',{invite:'1'});actions.append(invite);
+          }
+          empty.append(actions);
+        }
+      }
     }
     for(const card of cards.querySelectorAll('.card-open')){
       card.setAttribute('aria-label',(card.disabled?'เห็นเฉพาะรายการ ':'เปิดโครงเอกสาร ')+card.querySelector('.card-title').textContent);
@@ -964,8 +1093,15 @@ function prepareCatalog(login){
   }
   new MutationObserver(sync).observe(cards,{childList:true});
   new MutationObserver(sync).observe(status,{childList:true});
+  new MutationObserver(sync).observe(create,{attributes:true,attributeFilter:['hidden','disabled']});
   sync();
-  return {get:getView,set:saveView};
+  return {get:getView,set:saveView,setContext(value){
+    context=value;
+    detailScope.hidden=false;detailScope.textContent=' / '+value.displayName;
+    cue.hidden=false;
+    cue.textContent=value.displayName+(value.receipt==='created'?' · สร้าง Workspace แล้ว':value.receipt==='joined'?' · เข้าร่วม Workspace แล้ว':'');
+    sync();
+  }};
 }
 
 
@@ -1266,7 +1402,7 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     }
   });
   settingsButton.onclick=()=>{account.open=false;settings.open();};
-  header.replaceChildren(brandRow,workspaceRow);
+  header.replaceChildren(brandRow,workspaceRow,account);
 
   const sidebar=document.createElement('nav'),catalog=document.createElement('a');
   sidebar.id='library-sidebar';sidebar.setAttribute('aria-label','เมนูพื้นที่ทำงาน');
@@ -1275,13 +1411,7 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
   catalog.className='workspace-link workspace-catalog-link';
   catalog.href=libraryUrl(company);catalog.append(icon('folder'),catalogName);catalog.setAttribute('aria-current','page');
   sidebar.append(navLabel,catalog);
-  if(company&&spaces.some(space=>space.company===company&&space.canReadGuide)){
-    const guide=document.createElement('a'),text=document.createElement('span');
-    text.textContent='คู่มือ API';guide.href='/guide.html?'+new URLSearchParams({company});
-    guide.className='workspace-link workspace-api-link';guide.title=text.textContent;guide.setAttribute('aria-label',text.textContent);
-    guide.append(icon('link'),text);sidebar.append(guide);
-  }
-  sidebar.append(account);
+
   const main=document.querySelector('main'),layout=document.createElement('div');
   layout.className='personal-library-layout';main.before(layout);layout.append(sidebar,main,document.querySelector('#detail'));
   const backdrop=document.createElement('button');backdrop.type='button';backdrop.className='workspace-drawer-backdrop';
@@ -1682,6 +1812,52 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
       .workspace-tabs .workspace-link,.workspace-subnav .workspace-link{padding-inline:8px}
       .workspace-view .tag-builder .capability-explorer figure{position:static}
     }
+
+    .library-gallery>.topbar,.library-gallery>.topbar.rail-closed{grid-template-columns:var(--rail) minmax(0,1fr) auto auto}
+    .library-gallery>.topbar.rail-closed{grid-template-columns:auto minmax(0,1fr) auto auto}
+    .topbar .library-account{grid-column:4;grid-row:1;margin:0 18px 0 0}
+    .topbar .library-account summary{display:flex;align-items:center;gap:8px;width:auto;min-height:40px;padding:4px 8px;border:0;border-radius:8px;background:transparent;color:var(--ink);font:inherit}
+    .topbar .library-account summary:hover,.topbar .library-account summary:focus-visible{background:var(--selection)}
+    .topbar .library-account>div{z-index:11}
+    .topbar .library-account button{display:flex;align-items:center;gap:7px}
+    .topbar .notification-toggle{margin-right:5px}
+    #library-sidebar .workspace-admin-entry{margin-top:17px}
+    #library-sidebar .workspace-admin-entry a:not([aria-current]):not(:hover){color:var(--ink)}
+    #library-sidebar .workspace-admin-entry small{padding:2px 10px 6px}
+    .rail-closed #library-sidebar .workspace-admin-entry small{display:none}
+    .workspace-catalog-context{color:var(--action);font-size:13px;font-weight:700;margin:0 0 6px;overflow-wrap:anywhere}
+    .workspace-catalog-empty #create-draft{display:none}
+    .workspace-empty-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+    .workspace-empty-actions button{max-width:100%}
+    .workspace-related-link{display:inline-flex!important;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:7px 11px;color:var(--action);text-decoration:none;background:var(--surface);font-weight:650}
+    .workspace-related-link:hover{background:var(--selection)}
+    .workspace-row-actions{flex-wrap:wrap}
+    .workspace-view-content>.workspace-related-link{margin-bottom:14px}
+    .integration-intro{padding-bottom:14px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+    .integration-intro h3{margin-top:0}
+    .workspace-view .integration-row{align-items:center;gap:10px}
+    .workspace-view .integration-row>div{flex:1;min-width:min(180px,100%)}
+    .workspace-view .integration-row>a{flex:none;max-width:100%}
+    .document-workspace-crumb{margin-inline-start:7px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+    dialog.workspace-create-dialog{width:min(450px,calc(100% - 24px));padding:22px 24px 14px;border-radius:15px}
+    .workspace-create-dialog .company-content{padding-top:9px}
+    .workspace-create-dialog .workspace-create-intro{color:var(--muted);margin:0 0 14px}
+    .workspace-create-dialog form{display:block;width:100%;text-align:left}
+    .workspace-create-dialog label{display:block;width:100%;font-weight:650}
+    .workspace-create-dialog input{width:100%;min-height:42px}
+    .workspace-create-dialog .workspace-create-hint{font-size:13px;color:var(--muted);margin:7px 0 0}
+    .workspace-create-dialog .workspace-create-hint.is-duplicate{background:var(--selection);color:var(--action);padding:6px 8px;border-radius:6px}
+    .workspace-create-dialog footer{padding-top:12px;border-top:1px solid var(--line);margin-top:15px}
+    .workspace-create-dialog [role=status]{font-size:13px;color:var(--muted);padding-top:5px;margin:0}
+    @media(max-width:720px){
+      .library-gallery>.topbar,.library-gallery>.topbar.rail-closed{grid-template-columns:auto minmax(0,1fr) auto auto}
+      .library-gallery>.topbar,.personal-library-layout{transition:none}
+      .personal-library-layout>main.workspace-admin{justify-self:stretch;width:100%;min-width:0}
+      .topbar .library-account{margin-right:6px}
+      .topbar .library-account .account-name{display:none}
+      .topbar .workspace-picker summary{max-width:calc(100vw - 180px)}
+      .workspace-view-content>.workspace-related-link{margin-bottom:8px}
+    }
 `));
   function setOpen(open){
     const keepFocus=document.activeElement===toggle;
@@ -1707,5 +1883,5 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
   narrow.addEventListener('change',applyPreference);
   sidebar.onkeydown=e=>{if(e.key==='Escape'&&narrow.matches){setOpen(false);toggle.focus();}};
   applyPreference();
-  return {...settings,upsertWorkspace};
+  return {...settings,upsertWorkspace,setCatalogContext:catalogView.setContext};
 }

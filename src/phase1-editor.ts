@@ -61,17 +61,36 @@ const fullTrialTransport=new URLSearchParams(location.search).get('previewTransp
 let pendingPage:AbortController|undefined;
 const company=new URLSearchParams(location.search).get('company');
 const editorApi=company?'/api/companies/'+encodeURIComponent(company)+'/drafts':'/api/editor-phase1/drafts';
+const editorLibraryLink=q<HTMLAnchorElement>('editor-library-link');
 if(company){
-  for(const id of ['editor-library-link','editor-brand'])q<HTMLAnchorElement>(id).href='/library.html?phase1=1&company='+encodeURIComponent(company);
+  const catalog='/library.html?'+new URLSearchParams({phase1:'1',company});
+  editorLibraryLink.href=catalog;
+  q<HTMLAnchorElement>('editor-brand').href=catalog;
+  if(!sharedPreview&&!paperOnly){
+    const scope=document.querySelector<HTMLMetaElement>('meta[name="flowdoc-workspace-name"]')?.content;
+    if(scope){
+      try{
+        const label=document.createElement('span');label.textContent=decodeURIComponent(scope);
+        editorLibraryLink.before(label,document.createTextNode(' / '));
+      }catch{/* Older Editor pages can still return to the catalog. */}
+    }
+  }
 }
 const newMode=!sharedPreview&&new URLSearchParams(location.search).get('new')==='1';
 let templateId = new URLSearchParams(location.search).get('id');
 const fromTemplate=new URLSearchParams(location.search).get('from');
-if(!sharedPreview&&!paperOnly&&fromTemplate&&/^[a-f0-9-]{36}$/.test(fromTemplate)){
-  const details=document.createElement('a');details.href=q<HTMLAnchorElement>('editor-library-link').href.split('#')[0]+'#'+fromTemplate;
-  details.textContent='รายละเอียดแม่แบบ';
-  q('editor-library-link').after(document.createTextNode('　/　'),details);
+let editorDetailsLink:HTMLAnchorElement|undefined;
+function setEditorDetailsLink(id:string|null){
+  if(sharedPreview||paperOnly||!id||!/^[a-f0-9-]{36}$/i.test(id))return;
+  if(!editorDetailsLink){
+    editorDetailsLink=document.createElement('a');
+    editorDetailsLink.textContent='รายละเอียดโครงเอกสาร';
+    editorLibraryLink.after(document.createTextNode(' / '),editorDetailsLink);
+  }
+  const url=new URL(editorLibraryLink.href);url.hash=id;
+  editorDetailsLink.href=url.href;
 }
+setEditorDetailsLink(fromTemplate??(company?templateId:null));
 let endpoint=sharedPreview?'/shared-preview/api':editorApi+'/'+encodeURIComponent(templateId??'');
 let createKey:string|undefined;
 let formatWorkspace:Ref|undefined;
@@ -4418,7 +4437,9 @@ refreshPreview.addEventListener('click',()=>{cancelPreview();void loadPreview();
 function historyReplaceDraft(id:string){
   const params=new URLSearchParams({id});
   if(company)params.set('company',company);
+  if(fromTemplate)params.set('from',fromTemplate);
   window.history.replaceState(null,'','/phase1-editor.html?'+params);
+  if(company)setEditorDetailsLink(fromTemplate??id);
 }
 if(sharedPreview){
   q('editor-brand').removeAttribute('href');

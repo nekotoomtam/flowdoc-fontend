@@ -299,3 +299,12 @@ dialog{background:var(--surface)}
 .company-release-panel label[hidden]{display:none}
 .company-release-panel select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 8px}
 .company-release-panel #company-release-status{flex-basis:100%;font-size:12px;color:var(--muted)}
+.document-version-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;margin:14px 0 0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--line)}
+.document-version-summary>div{min-width:0;padding:10px 14px;background:var(--surface)}
+.document-version-summary dt{color:var(--muted);font-size:13px}
+.document-version-summary dd{margin:3px 0 0;font-weight:650;overflow-wrap:anywhere}
+.document-version-summary dd small{display:block;color:var(--muted);font-weight:400}
+.document-context-actions,.document-workspace-links{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.document-context-actions:not(:has(.document-workspace-links:empty)):not(:empty),.document-context-actions:has(button){margin:10px 0}
+.document-context-link{color:var(--action);font-weight:600;padding:6px 0}
+@media(max-width:520px){.document-version-summary{grid-template-columns:1fr}}

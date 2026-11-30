@@ -657,8 +657,8 @@ async function mountInvitations(spaces,settings,login){
         details.textContent='“'+item.name+'” · '+displayName+' · ร่างปัจจุบันและ '+item.versions+' รุ่น';
         const note=document.createElement('p');
         note.textContent=restore
-          ?'กู้คืนโครงแล้วต้องมอบสิทธิ์รายโครงใหม่ แท็กที่ให้สิทธิ์ทุกโครงจะครอบคลุมอีกครั้ง'
-          :'การย้ายจะถอนสิทธิ์รายโครงจากทุกแท็ก กู้คืนโครงได้ภายใน 30 วัน';
+          ?'เมื่อกู้คืน สมาชิกที่มีแท็กครอบคลุมทุกโครงจะกลับมาใช้โครงนี้ได้ หากต้องการให้สมาชิกที่ใช้สิทธิ์รายโครงหรือ API เข้าถึงอีก ให้มอบสิทธิ์ใหม่'
+          :'การย้ายจะถอนสิทธิ์รายโครงและสิทธิ์ API ของโครงนี้ หากกู้คืนจะต้องมอบสิทธิ์เหล่านี้ใหม่ กู้คืนได้ภายใน 30 วัน';
         const feedback=document.createElement('p');feedback.setAttribute('role','status');
         const footer=document.createElement('footer');
         const cancel=button('ยกเลิก',()=>modal.close());
@@ -780,28 +780,59 @@ async function mountInvitations(spaces,settings,login){
             row.onpointerenter=inspect;row.onclick=inspect;box.onfocus=inspect;
           }
           const selectors=[],applyRules=[];
+          const legacyApiActions=new Set(['list','read','edit','versions','schema','render']);
           function scopedAction(parent,key,name){
             const items=branch(parent,name),saved=scoped.rules.find(r=>r.action===key);
             const summary=items.previousElementSibling;
             summary.onfocus=summary.onpointerenter=summary.onclick=()=>show(key,name);
-            const checkbox=(text,checked)=>{
+            const checkbox=(text,checked,group=items)=>{
               const label=document.createElement('label'),box=document.createElement('input');
-              label.className='tag-action-choice';box.type='checkbox';box.checked=checked;label.append(box,text);items.append(label);
+              label.className='tag-action-choice';box.type='checkbox';box.checked=checked;label.append(box,text);group.append(label);
               const inspect=()=>show(key==='read'?'view':key,name);
               label.onpointerenter=inspect;box.onfocus=inspect;return box;
             };
             const all=checkbox('ทุกโครง รวมโครงใหม่',Boolean(saved?.all));
-            const docs=scoped.docs.map(d=>({id:d.id,box:checkbox(d.name,all.checked||Boolean(saved?.docs.includes(d.id)))}));
-            const sync=()=>{all.indeterminate=!all.checked&&docs.some(d=>d.box.checked);};
+            const docs=scoped.docs.map(doc=>({doc,box:checkbox(doc.name,all.checked||Boolean(saved?.docs.includes(doc.id)))}));
+            const canRegrant=scoped.legacyApi===true&&legacyApiActions.has(key);
+            const restored=canRegrant?docs.filter(({doc})=>doc.apiRegrantRequired===true):[];
+            let apiGroup;
+            if(restored.length){
+              apiGroup=node('fieldset','','tag-api-regrant');
+              apiGroup.append(node('legend','ให้ API ใช้โครงที่กู้คืนอีกครั้ง'),
+                node('p','ตัวเลือกนี้มีผลเฉพาะ API สมาชิกที่มีสิทธิ์ทุกโครงใช้โครงที่กู้คืนได้ตามสิทธิ์เดิม','muted'));
+              for(const entry of restored)entry.apiBox=checkbox(entry.doc.name,Boolean(saved?.docs.includes(entry.doc.id)),apiGroup);
+              items.append(apiGroup);
+            }
+            const sync=()=>{
+              all.indeterminate=!all.checked&&docs.some(d=>d.box.checked);
+              if(apiGroup)apiGroup.hidden=!all.checked;
+            };
             all.onchange=()=>{for(const d of docs)d.box.checked=all.checked;sync();};
-            for(const d of docs)d.box.onchange=()=>{all.checked=false;sync();};
+            for(const d of docs)d.box.onchange=()=>{
+              if(all.checked){
+                for(const entry of restored)if(entry!==d)entry.box.checked=entry.apiBox.checked;
+              }
+              all.checked=false;sync();
+            };
             applyRules.push(rules=>{
               const rule=rules.find(r=>r.action===key);
+              const ownRules=rules===scoped.rules;
               all.checked=Boolean(rule?.all);
-              for(const d of docs)d.box.checked=all.checked||Boolean(rule?.docs.includes(d.id));
+              for(const d of docs){
+                const selected=Boolean(rule?.docs.includes(d.doc.id));
+                const allowed=ownRules||!d.apiBox||d.apiBox.checked;
+                d.box.checked=all.checked||(selected&&allowed);
+              }
+              if(ownRules){
+                for(const entry of restored)entry.apiBox.checked=Boolean(saved?.docs.includes(entry.doc.id));
+              }
               sync();
             });
-            sync();selectors.push(()=>({action:key,all:all.checked,docs:all.checked?[]:docs.filter(d=>d.box.checked).map(d=>d.id)}));
+            sync();selectors.push(()=>{
+              const rule={action:key,all:all.checked,docs:all.checked?[]:docs.filter(d=>d.box.checked).map(d=>d.doc.id)};
+              if(canRegrant&&all.checked)rule.apiRestoredDocs=restored.filter(d=>d.apiBox.checked).map(d=>d.doc.id);
+              return rule;
+            });
           }
           if(scoped?.actions.includes('create')){
             action(libraryPage,'create','สร้างโครงในพื้นที่ทำงาน');
@@ -818,6 +849,11 @@ async function mountInvitations(spaces,settings,login){
           if(scoped?.actions?.includes('edit'))scopedAction(editorPage,'edit','แก้และบันทึกร่าง');
           if(scoped?.actions?.includes('versions'))scopedAction(libraryPage,'versions','ดูรุ่นที่เผยแพร่');
           if(scoped?.actions?.includes('publish'))scopedAction(libraryPage,'publish','เผยแพร่รุ่นเอกสาร');
+          if(scoped?.legacyApi){
+            const apiPage=branch(groups,'API แบบเดิม');
+            scopedAction(apiPage,'schema','อ่านโครงสร้างข้อมูลผ่าน API');
+            scopedAction(apiPage,'render','สร้าง PDF ผ่าน API');
+          }
           const dependency=document.createElement('small');
           dependency.textContent='การตรวจร่างต้องมีสิทธิ์เปิดโครงด้วย ซึ่งรับจากแท็กอื่นได้';editorPage.append(dependency);
           const count=document.createElement('small');
@@ -1104,6 +1140,9 @@ function mountWorkspaceApiKeys(content,workspaceId,node){
       name.value=draft.name;name.required=true;name.maxLength=60;field.append(name);
       const docs=node('fieldset','','key-choices key-doc-options');
       docs.append(node('legend','โครงที่ EzySuite ใช้ได้'));
+      if(item&&!item.templateIds.length){
+        docs.append(node('p','กุญแจนี้ยังไม่มีโครงที่อนุญาต เลือกโครงที่ต้องการให้ API ใช้','muted'));
+      }
       for(const doc of documents)docs.append(checkOption(doc.id,doc.name,draft.templateIds.includes(doc.id),documentDetails(doc)));
       for(const id of draft.templateIds.filter(id=>!documents.some(doc=>doc.id===id))){
         docs.append(checkOption(id,documentName(id),true,'โครงที่เคยเลือก'));
@@ -1937,6 +1976,10 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .permission-tree summary{cursor:pointer;font-weight:650;padding:8px 0}
     .permission-tree details>div{margin-inline-start:8px;padding-inline-start:13px;border-inline-start:1px solid var(--line)}
     .permission-tree small{margin:4px 0 10px}.company-panel .permission-tree>[role=status]{border:0;padding:0}
+    .tag-api-regrant{min-width:0;margin:8px 0 12px;border:1px solid var(--line);border-radius:8px;padding:8px}
+    .tag-api-regrant legend{padding:0 5px;font-weight:650}
+    .tag-api-regrant p{margin:0 0 4px;font-size:13px}
+    .tag-api-regrant[hidden]{display:none}
     .tag-builder .tag-action-choice{padding:8px;border-radius:6px;cursor:pointer}.tag-builder .tag-action-choice:hover,.tag-builder .tag-action-choice:focus-within{background:var(--selection)}
     .tag-builder input[type=checkbox]{width:18px;height:18px;flex:none;accent-color:var(--action)}
     @media(max-width:650px){.tag-builder .capability-explorer figure{position:static;grid-row:auto}}

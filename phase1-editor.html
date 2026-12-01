@@ -1,12 +1,28 @@
 <!doctype html>
 <html lang="th">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>จัดการโครง UAT · FlowDoc</title><link rel="stylesheet" href="/ui-colors.css"><link rel="stylesheet" href="/src/phase1-editor.css"><style>body[data-editor-opening] .editor-toolbar,body[data-editor-opening] #editor-badge{visibility:hidden}</style></head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>จัดการโครง UAT · FlowDoc</title><link rel="stylesheet" href="/ui-colors.css"><link rel="stylesheet" href="/src/phase1-editor.css"></head>
 <body data-editor-opening>
-<header class="topbar"><a id="editor-brand" class="brand" href="/library.html?phase1=1">▤ <span>FlowDoc</span></a><span id="editor-badge" class="badge">UAT · ฉบับทดสอบ · จัดโครง</span></header>
 <main>
-  <div class="title editor-title"><div><a id="editor-library-link" href="/library.html?phase1=1">‹ คลังโครงเอกสาร</a><h1 id="title">กำลังเปิดโครงเอกสาร</h1><p id="revision"></p></div>
-  <div class="editor-toolbar"><nav aria-label="โหมดเอกสาร"><button id="define-tab" aria-pressed="true">แก้โครง</button><button id="preview-tab" aria-pressed="false" disabled>ลองข้อมูล / Preview</button></nav><button id="save-structure" class="primary" type="button" disabled>บันทึกร่าง</button><button id="compare-saved" type="button" hidden>ทาบกับรุ่นที่ใช้อยู่</button></div></div>
-  <div id="structure-pending" class="structure-tools" hidden><strong>ฉบับร่างยังไม่ได้บันทึก</strong><button id="undo-structure" type="button">ย้อนขั้นล่าสุด</button><button id="discard-structure" type="button">ทิ้งการแก้โครง</button></div>
+  <header class="editor-title">
+    <div class="editor-document-context">
+      <div class="editor-breadcrumb">
+        <a id="editor-brand" href="/library.html?phase1=1">FlowDoc</a>
+        <span class="editor-crumb-trail"><a id="editor-library-link" href="/library.html?phase1=1">‹ คลังโครงเอกสาร</a></span>
+      </div>
+      <div class="editor-document-heading"><h1 id="title">กำลังเปิดโครงเอกสาร</h1><span id="editor-badge" hidden></span></div>
+      <p id="revision"></p>
+    </div>
+    <div class="editor-toolbar" id="editor-toolbar" hidden>
+      <nav aria-label="โหมดเอกสาร"><button id="define-tab" type="button" aria-pressed="true" aria-controls="editor">แก้โครง</button><button id="preview-tab" type="button" aria-pressed="false" aria-controls="preview maersk-import-preview" disabled>ลองข้อมูล / Preview</button></nav>
+      <div class="editor-work-actions">
+        <button id="compare-saved" type="button" hidden>ทาบกับรุ่นที่ใช้อยู่</button>
+        <button id="save-structure" class="primary" type="button" disabled>บันทึกร่าง</button>
+        <button id="review-company-draft" type="button" aria-describedby="company-review-status" hidden disabled>ยืนยันตรวจร่าง</button>
+      </div>
+    </div>
+    <p id="company-review-status" role="status"></p>
+    <div id="structure-pending" class="structure-tools" role="group" aria-label="การแก้โครงที่ยังไม่บันทึก" hidden><button id="undo-structure" type="button">ย้อนขั้นล่าสุด</button><button id="discard-structure" type="button">ทิ้งการแก้โครง</button></div>
+  </header>
   <p id="status" role="status"></p>
   <section id="draft-recovery" hidden>
     <p role="alert">สิทธิ์แก้ไขสิ้นสุดลงหรือโครงนี้ใช้ไม่ได้แล้ว การแก้ไขยังอยู่ในหน้านี้ กรุณาเก็บข้อความก่อนปิด</p>

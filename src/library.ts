@@ -7,6 +7,7 @@ import {showPublishedApi} from './published-api';
 import {setupPdfImportDialog} from './import-pdf-dialog';
 import covers from './library-covers.json';
 import {installUiTheme} from './ui-theme';
+import {libraryCardCovers,type CoverEdition} from './library-card-covers';
 
 installUiTheme();
 
@@ -29,7 +30,7 @@ type TemplateSummary = {
 
 const search = document.querySelector<HTMLInputElement>('#search')!;
 const refresh = document.querySelector<HTMLButtonElement>('#refresh')!;
-const cards = document.querySelector('#cards')!;
+const cards = document.querySelector<HTMLElement>('#cards')!;
 const count = document.querySelector('#count')!;
 const status = document.querySelector('#status')!;
 const detail = document.querySelector<HTMLDialogElement>('#detail')!;
@@ -40,6 +41,7 @@ const paperIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 </svg>`;
 
 const phase1 = new URLSearchParams(location.search).get('phase1') === '1';
+const workspaceCardCovers=phase1&&document.querySelector('meta[name="flowdoc-account"]')?libraryCardCovers(cards):undefined;
 let company = phase1 && new URLSearchParams(location.search).get('company');
 let catalogRequest=0;
 let companyOwner=false;
@@ -884,6 +886,12 @@ function openEditor(item: TemplateSummary) {
   location.assign('/phase1-editor.html?'+params);
 }
 
+function coverEdition(item:TemplateSummary):CoverEdition|undefined{
+  const published=company?item.publishedVersions?.[0]:undefined;
+  if(published && Number.isSafeInteger(published) && published>0)return {kind:'published',number:published};
+  if((!company||item.canRead===true)&&item.revision!==null&&item.revision>0)return {kind:'draft',number:item.revision};
+}
+
 function card(item: TemplateSummary) {
   const element = document.createElement('article');
   element.className = 'card';
@@ -904,12 +912,19 @@ function card(item: TemplateSummary) {
   paper.className = 'paper';
   paper.innerHTML = paperIcon; // Constant icon. Database fields are rendered as text.
   paper.append(text('span', 'ยังไม่มีภาพตัวอย่าง'));
+  const edition=workspaceCardCovers&&coverEdition(item);
+  if(edition){
+    const fallback=paper.cloneNode(true) as HTMLElement;
+    fallback.classList.add('card-cover-fallback');
+    fallback.querySelector('span')!.textContent='กำลังโหลดภาพ';
+    thumbnail.append(fallback);
+  }
   const cover=phase1&&(!company||item.canRead)&&covers.find(c=>c.templateId===item.templateId&&c.revision===item.revision);
   if(cover){
     const image=new Image();
     image.alt='หน้าแรกของ '+item.name;
     image.loading='lazy';image.decoding='async';image.className='cover-image';
-    image.onerror=()=>thumbnail.replaceChildren(paper);
+    image.onerror=()=>image.replaceWith(paper);
     image.src='/library-covers/'+cover.artifact;
     thumbnail.append(image);
   }else thumbnail.append(paper);
@@ -932,6 +947,14 @@ function card(item: TemplateSummary) {
     }
   }
   caption.prepend(text('span',latest?'แม่แบบที่เผยแพร่':accessLabel(item),'card-kind'));
+  if(edition){
+    const label=edition.kind==='published'?'รุ่นเผยแพร่ '+edition.number:'ฉบับร่าง · บันทึกครั้งที่ '+edition.number;
+    caption.append(text('span',label,'card-cover-edition'));
+    caption.append(text('span','เปิดภาพตัวอย่างไม่ได้','card-cover-status'));
+    element.classList.add('with-card-cover');
+    element.dataset.coverKind=edition.kind;
+    workspaceCardCovers!.add(element,item.templateId,company||null,edition);
+  }
   if(!open.disabled)caption.append(text('span','เปิดแม่แบบ →','card-link'));
   open.append(thumbnail, caption);
 
@@ -974,6 +997,7 @@ function render() {
   const shown = items.filter(item => [item.name, item.docKey].some(value => value.toLowerCase().includes(query)));
   count.textContent = available ? shown.length + ' รายการ' : '';
   const ordered=[...shown].sort((a,b)=>Number(Boolean(b.publishedVersions?.length))-Number(Boolean(a.publishedVersions?.length))||a.name.localeCompare(b.name,'th'));
+  workspaceCardCovers?.reset();
   cards.replaceChildren(...ordered.map(card));
   if (!loading && available && !shown.length) {
     cards.append(text('p', query ? 'ไม่พบโครงเอกสารที่ตรงกับคำค้น' : 'ยังไม่มีโครงเอกสารในคลัง', 'empty'));

@@ -11,6 +11,19 @@ button:not(:where(#paper *,#preview-paper *)),input:not(:where(#paper *,#preview
 @media(max-width:850px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:560px){main{padding:18px 14px 35px}.hero,.toolbar{align-items:flex-start;flex-direction:column}.hero{padding:20px}.cards{grid-template-columns:1fr}.controls{width:100%}.controls input{width:auto;flex:1}}
 .thumbnail:has(.cover-image){background:var(--workspace);overflow:hidden}
 .cover-image{display:block;max-width:90%;width:auto;height:189px;object-fit:contain;background:var(--paper-bg);box-shadow:0 2px 8px color-mix(in srgb,var(--shadow-color,var(--ink)) 22%,transparent)}
+.library-card-cover,.card-cover-fallback,.card-cover-edition,.card-cover-status{display:none}
+#cards[data-view=grid] .card{--card-cover-height:clamp(185px,15vw,225px)}
+#cards[data-view=grid] .card .thumbnail{height:var(--card-cover-height);place-items:center;padding:0}
+#cards[data-view=grid] .with-card-cover .thumbnail>:not(.card-cover-fallback){display:none}
+#cards[data-view=grid] .with-card-cover .card-cover-fallback{display:flex}
+#cards[data-view=grid] .with-card-cover:not([data-cover-state=loading]) .card-cover-fallback span{display:none}
+#cards[data-view=grid] .with-card-cover[data-cover-state=ready] .card-cover-fallback{visibility:hidden}
+#cards[data-view=grid] .library-card-cover{display:block;visibility:hidden;position:absolute;top:12px;left:12px;width:calc(100% - 24px);height:calc(var(--card-cover-height) - 24px);border:0;pointer-events:none}
+#cards[data-view=grid] [data-cover-state=ready] .library-card-cover{visibility:visible}
+#cards[data-view=grid] .with-card-cover .caption :is(.card-kind,.meta){display:none}
+#cards[data-view=grid] .card-cover-edition{display:inline-block;padding:2px 7px;border-radius:5px;background:var(--selection);color:var(--selection-text);font-size:12px}
+#cards[data-view=grid] [data-cover-kind=published] .card-cover-edition{background:var(--active-version-bg);color:var(--active-version)}
+#cards[data-view=grid] [data-cover-state=unavailable] .card-cover-status{display:block;color:var(--warning);font-size:12px}
 
 dialog.with-compare{width:min(1260px,96vw);max-height:94vh;overflow:auto}
 #baseline-controls button,#baseline-controls select{margin:4px}

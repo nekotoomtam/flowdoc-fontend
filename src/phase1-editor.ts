@@ -42,13 +42,17 @@ const q = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const title = q('title'), status = q('status'), editor = q('editor'), tree = q('tree'), paper = q('paper'), variables = q('variables');
 const form = q<HTMLFormElement>('rename'), input = q<HTMLInputElement>('section-name'), save = q<HTMLButtonElement>('save');
 const defineTab = q<HTMLButtonElement>('define-tab'), previewTab = q<HTMLButtonElement>('preview-tab');
+const saveDraft=q<HTMLButtonElement>('save-structure'), reviewButton=q<HTMLButtonElement>('review-company-draft');
+const workbar=q('editor-toolbar'), editorBadge=q('editor-badge'), reviewNotice=q('company-review-status');
 const conflict = q('conflict'), previewPanel = q('preview'), previewStatus = q('preview-status'), previewPaper = q('preview-paper');
 const previous = q<HTMLButtonElement>('previous-page'), next = q<HTMLButtonElement>('next-page'), refreshPreview = q<HTMLButtonElement>('refresh-preview');
 const jump=q<HTMLInputElement>('jump-page');
 const sharedPreview=location.pathname==='/shared-preview';
 const paperOnly=!sharedPreview&&new URLSearchParams(location.search).get('view')==='paper';
 const paperVersion=paperOnly?new URLSearchParams(location.search).get('version'):null;
+const paperCover=paperOnly&&new URLSearchParams(location.search).get('cover')==='1';
 if(paperOnly)document.body.classList.add('library-paper');
+if(paperCover)document.body.classList.add('library-paper-cover');
 const sharedPreviewHeaders:Record<string,string>=sharedPreview?{
   'X-FlowDoc-Preview-Share':location.hash.slice(1),
   'X-FlowDoc-Preview-Session':crypto.randomUUID()
@@ -897,6 +901,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   sheet.dataset.widthPt=String(width);sheet.dataset.heightPt=String(height);
   sheet.style.width='calc('+width+' * var(--sheet-pt))';
   sheet.style.minHeight=unit(height);
+  if(paperCover)sheet.style.height=unit(height);
   sheet.dataset.pageSize=layout?.size??'A4';
   const body=element('div');body.className='definition-body';
   if(root.section.source.kind==='blank'){
@@ -1006,7 +1011,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     return pages;
   }
   const authored=partition([...body.children] as HTMLElement[]);
-  for(const [index,blocks] of authored.entries()){
+  for(const [index,blocks] of (paperCover?authored.slice(0,1):authored).entries()){
     const page=index===0?sheet:sheet.cloneNode(false) as HTMLElement;
     const content=index===0?body:body.cloneNode(false) as HTMLElement;
     content.replaceChildren(...blocks);
@@ -1349,30 +1354,36 @@ async function readDraftContext(){
   }catch{/* The draft remains available if the library is offline. */}
 }
 function updateDraftHeader(){
-  if(!draft||paperOnly||sharedPreview||draft.readOnly)return;
+  if(!draft||paperOnly||sharedPreview)return;
+  const dirty=isDirty()||!!pendingSave;
   const origin=draftContext?.source?'ร่างจากรุ่น '+draftContext.source:'ฉบับร่างปัจจุบัน';
   const state=accessLost?'ไม่มีสิทธิ์บันทึก':hasConflict?'มีฉบับใหม่กว่า':isSaving?'กำลังบันทึก':pendingSave?'รอยืนยันผลบันทึก':isDirty()?'มีการแก้ไขที่ยังไม่บันทึก':draft.revision?'บันทึกครั้งที่ '+draft.revision:'ยังไม่บันทึก';
   q('revision').textContent=[origin,state,draftContext?.active?'ระบบรับงานใช้รุ่น '+draftContext.active:''].filter(Boolean).join(' · ');
-  q('editor-badge').textContent=showingPreview?'Preview ฉบับร่าง':'แก้ฉบับร่าง';
-  compareSaved.hidden=!draftContext?.active;
-  compareSaved.disabled=isDirty()||!!pendingSave||isSaving||hasConflict||!draft.revision;
+  editorBadge.hidden=!draft.readOnly;
+  editorBadge.textContent=draft.readOnly?'อ่านอย่างเดียว':'';
+  const canReview=Boolean(company&&draft.canReview);
+  defineTab.textContent=draft.readOnly?'ดูโครง':'แก้โครง';
+  previewTab.textContent=draft.readOnly&&canReview?'ตรวจร่าง / Preview':'ลองข้อมูล / Preview';
+  saveDraft.hidden=!!draft.readOnly||(showingPreview&&!dirty&&!isSaving);
+  saveDraft.classList.toggle('primary',!showingPreview);
+  saveDraft.disabled=!dirty||isSaving||hasConflict||!!draft.readOnly;
+  saveDraft.textContent=isSaving?'กำลังบันทึก…':pendingSave?'ลองบันทึกอีกครั้ง':'บันทึกร่าง';
+  reviewButton.hidden=!canReview||!showingPreview;
+  reviewButton.disabled=!canReview||!!draft.reviewBlocked||dirty||isSaving||hasConflict||reviewButton.dataset.locked==='true';
+  reviewButton.classList.toggle('primary',showingPreview&&!reviewButton.disabled);
+  reviewButton.title=dirty?'บันทึกการแก้ไขก่อนยืนยันตรวจร่าง':'';
+  compareSaved.hidden=!draftContext?.active||!!draft.readOnly;
+  compareSaved.disabled=dirty||isSaving||hasConflict||!draft.revision;
   compareSaved.title=compareSaved.disabled?'บันทึกร่างก่อนทาบ':'เทียบโครงที่บันทึกกับรุ่นที่ระบบรับงานใช้อยู่';
+  workbar.hidden=false;
 }
 function refreshButtons(){
   const dirty=isDirty()||!!pendingSave;
-  const reviewButton=document.querySelector<HTMLButtonElement>('#review-company-draft');
-  if(reviewButton){
-    reviewButton.disabled=draft.reviewBlocked===true||!draft.canReview||dirty||isSaving||hasConflict||reviewButton.dataset.locked==='true';
-    reviewButton.title=dirty?'บันทึกการแก้ไขก่อนยืนยันตรวจร่าง':'';
-  }
   if(liveLine)liveLine.view.setProps({editable:()=>!isSaving&&!hasConflict&&!draft.readOnly});
   updateDraftHeader();
   q('structure-pending').hidden=!dirty;
   if(dirty)window.addEventListener('beforeunload',confirmNavigation);
   else window.removeEventListener('beforeunload',confirmNavigation);
-  const saveDraft=q<HTMLButtonElement>('save-structure');
-  saveDraft.disabled=!dirty||isSaving||hasConflict||!!draft.readOnly;
-  saveDraft.textContent=pendingSave&&!isSaving?'ลองบันทึกอีกครั้ง':'บันทึกร่าง';
   q<HTMLButtonElement>('undo-structure').disabled=isSaving||hasConflict||!history.length;
   q<HTMLButtonElement>('discard-structure').disabled=isSaving||!!pendingSave||hasConflict||!savedDefinition;
   q<HTMLButtonElement>('add-section').disabled=isSaving||hasConflict||!!draft.readOnly;
@@ -1390,7 +1401,8 @@ function showDraft(data: Draft, keep?: Ref) {
   title.textContent=data.name;
   q('revision').textContent=data.revision?'Model 20 · Revision '+data.revision:'Model 20 · ฉบับร่างใหม่';
   q('creation-steps').hidden=Boolean(templateId)||!creationMode();
-  q('editor-badge').textContent=data.readOnly?'อ่านอย่างเดียว':'แก้โครงเอกสาร';
+  delete reviewButton.dataset.locked;
+  reviewNotice.textContent=!paperOnly&&company&&data.canReview&&data.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':'';
   const prior=new Map(roots.map(root=>[root.section,root]));
   roots=data.definition.sections.map(section=>prior.get(section)??outline(section));
   outlines=new Map();
@@ -1445,27 +1457,23 @@ function showDraft(data: Draft, keep?: Ref) {
   editor.hidden=showingPreview;
   measuredPaper.update(data.definition,data.tableMeasurement && templateId && !paperVersion && !paperOnly ? endpoint+(company?'/measurements':'/measured-paper') : '',data.revision);
   document.body.dataset.revision=String(data.revision);
-  if(company){
-    const review=document.querySelector<HTMLButtonElement>('#review-company-draft')??document.createElement('button');
-    const notice=document.getElementById('company-review-status')??document.createElement('span');
-    notice.id='company-review-status';
-    notice.setAttribute('role','status');
-    review.id='review-company-draft';review.textContent='ยืนยันตรวจร่าง';review.className='primary';
-    delete review.dataset.locked;
-    review.disabled=data.reviewBlocked===true||!data.canReview||isDirty()||isSaving||hasConflict;
-    notice.textContent=data.canReview&&data.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':'';
-    review.hidden=!data.canReview;
-    review.onclick=async()=>{
-      review.dataset.locked='true';review.disabled=true;
-      try{
-        const r=await fetch(endpoint+'/reviews',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:data.revision})});
-        notice.textContent=r.ok?'บันทึกการตรวจร่าง '+data.revision+' แล้ว':r.status===403?'สิทธิ์ตรวจร่างถูกถอนแล้ว':r.status===409?'ร่างเปลี่ยนรุ่นแล้ว กรุณาเปิดใหม่':'บันทึกการตรวจไม่ได้';
-        review.dataset.locked=String(r.status===403||r.status===409);refreshButtons();
-      }catch{notice.textContent='ติดต่อ Service ไม่สำเร็จ ลองอีกครั้ง';delete review.dataset.locked;refreshButtons();}
-    };
-    if(!review.isConnected)q('editor-badge').after(review,notice);
-  }
 }
+reviewButton.onclick=async()=>{
+  if(reviewButton.hidden||reviewButton.disabled)return;
+  const reviewed=draft;
+  reviewButton.dataset.locked='true';reviewButton.disabled=true;
+  try{
+    const response=await fetch(endpoint+'/reviews',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:reviewed.revision})});
+    if(draft!==reviewed||!reviewButton.isConnected)return;
+    reviewNotice.textContent=response.ok?'บันทึกการตรวจร่าง '+reviewed.revision+' แล้ว':response.status===403?'สิทธิ์ตรวจร่างถูกถอนแล้ว':response.status===409?'ร่างเปลี่ยนรุ่นแล้ว กรุณาเปิดใหม่':'บันทึกการตรวจไม่ได้';
+    reviewButton.dataset.locked=String(response.status===403||response.status===409);
+  }catch{
+    if(draft!==reviewed||!reviewButton.isConnected)return;
+    reviewNotice.textContent='ติดต่อ Service ไม่สำเร็จ ลองอีกครั้ง';
+    delete reviewButton.dataset.locked;
+  }
+  updateDraftHeader();
+};
 const dialog=q<HTMLDialogElement>('structure-dialog'), actionForm=q<HTMLFormElement>('structure-form');
 type FormField={key:string;label:string;options?:[string,string][];value?:string;numeric?:boolean;multiline?:boolean};
 type FormControls=Map<string,HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>;
@@ -3018,12 +3026,9 @@ async function checkEditingAccess(){
     if(rights.canReview!==!!draft.canReview||!!rights.reviewBlocked!==!!draft.reviewBlocked){
       draft.reviewBlocked=rights.reviewBlocked;
       draft.canReview=rights.canReview;
-      const review=document.querySelector<HTMLButtonElement>('#review-company-draft');
-      if(review){
-        review.hidden=!rights.canReview;delete review.dataset.locked;
-        q('company-review-status').textContent=rights.canReview&&rights.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':rights.canReview?'คุณยืนยันตรวจร่างนี้ได้แล้ว':'สิทธิ์ตรวจร่างถูกถอนแล้ว';
-        refreshButtons();
-      }
+      delete reviewButton.dataset.locked;
+      reviewNotice.textContent=rights.canReview&&rights.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':rights.canReview?'คุณยืนยันตรวจร่างนี้ได้แล้ว':'สิทธิ์ตรวจร่างถูกถอนแล้ว';
+      updateDraftHeader();
     }
   }catch{/* A network interruption cannot establish a change in permissions. */}
   finally{checkingAccess=false;}
@@ -3108,12 +3113,13 @@ async function saveStructure(){
       ...(result.value.docKey?{docKey:result.value.docKey}:{})}:savedDefinition;
     await readSectionBackgrounds().catch(()=>{sectionBackgroundEnabled=false;sectionBackgrounds={};});
     showDraft({...result.value,definition,excelPreview:result.value.excelPreview??draft.excelPreview,importSample:draft.importSample,importImages:draft.importImages},keep);
+    if(showingPreview)openPreview();
     status.textContent=newer?'ยืนยันการบันทึกครั้งก่อนแล้ว · ยังมีการแก้ไขใหม่ที่ต้องบันทึก':'บันทึกร่างแล้ว · ครั้งที่ '+draft.revision;
     afterPaint('flowdoc:structure-save',started,{revision:draft.revision});
   }catch{status.textContent='ยังยืนยันผลบันทึกไม่ได้ · กดลองบันทึกอีกครั้ง';}
   finally{isSaving=false;refreshButtons();}
 }
-q('save-structure').addEventListener('click',()=>void saveStructure());
+saveDraft.addEventListener('click',()=>void saveStructure());
 async function readDraft() {
   const response=await fetch(paperVersion?endpoint+'/versions/'+encodeURIComponent(paperVersion):endpoint,{headers:{...sharedPreviewHeaders,...editorAccountHeaders},signal:AbortSignal.timeout(15000)});
   workingPreviewEnabled=response.headers.get('X-FlowDoc-Working-Preview')==='1';
@@ -3154,15 +3160,25 @@ async function load() {
       changeMode('preview');return;
     }
     if(paperOnly){
-      if(!paperVersion)await readSectionBackgrounds().catch(()=>{sectionBackgrounds={};});
-      showDraft({...data,readOnly:true});
+      if(!paperVersion){
+        const assets=paperCover?readBackgroundAssets():readSectionBackgrounds();
+        await assets.catch(()=>{sectionBackgrounds={};});
+      }
+      const readOnlyDraft={...data,readOnly:true};
+      if(paperCover){
+        draft=readOnlyDraft;
+        paper.replaceChildren(drawSectionPaper(outline(data.definition.sections[0])));
+        editor.hidden=false;
+        document.body.dataset.revision=String(data.revision);
+      }else showDraft(readOnlyDraft);
       paper.inert=true;paper.classList.remove('show-guides');
-      fitMode=new URLSearchParams(location.search).get('fit')==='page'?'page':'width';fitPaper();
+      fitMode=paperCover||new URLSearchParams(location.search).get('fit')==='page'?'page':'width';fitPaper();
       await document.fonts.ready;fitPaper();
       // Allow one laid-out paper frame before the parent removes its cover.
       if(window.parent!==window)await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
       window.parent.postMessage({type:'flowdoc-paper-ready',revision:data.revision,fingerprint:data.fingerprint},location.origin);return;
     }
+    const openForReview=!draft&&company&&data.readOnly&&data.canReview;
     previewInputsPending=true;
     showDraft(data);
     delete document.body.dataset.editorOpening;
@@ -3188,7 +3204,8 @@ async function load() {
     afterPaint('flowdoc:open-definition',started,{revision:data.revision});
     const offset=fromCard-performance.timeOrigin;
     if(fromCard&&offset<=started&&started-offset<20000)afterPaint('flowdoc:open-from-library',offset<0?0:offset,{revision:data.revision,navigationMs:offset<0?-offset:0});
-    if(showingPreview)openPreview();
+    if(openForReview&&draft.canReview&&!previewTab.disabled)changeMode('preview');
+    else if(showingPreview)openPreview();
   }catch(error){
     if(sharedPreview){
       title.textContent='เปิด Preview ไม่ได้';
@@ -4479,9 +4496,8 @@ function historyReplaceDraft(id:string){
 }
 if(sharedPreview){
   q('editor-brand').removeAttribute('href');
-  q('editor-badge').textContent='Preview ที่แชร์';
+  editorBadge.textContent='Preview ที่แชร์';editorBadge.hidden=false;
   q('editor-library-link').hidden=true;
-  document.querySelector<HTMLElement>('.editor-toolbar')!.hidden=true;
   document.title='Preview ที่แชร์ · FlowDoc';
   void load();
 }else if(newMode&&!templateId){

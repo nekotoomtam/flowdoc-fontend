@@ -124,11 +124,16 @@ function sectionBackgroundImage(id:string|undefined){
   const setting=id&&sectionBackgrounds[id];
   return setting?sectionBackgroundUrl(setting.sha256):undefined;
 }
+function setSheetBackground(sheet:HTMLElement,id:string|undefined){
+  const background=sectionBackgroundImage(id);
+  sheet.style.backgroundImage=background?'url("'+background+'")':'';
+  sheet.style.backgroundSize=background?'100% 100%':'';
+}
 function updateSheetBackgrounds(){
-  for(const [outline,sheet] of sectionSheets){
-    const background=sectionBackgroundImage(outline.section.id);
-    sheet.style.backgroundImage=background?'url("'+background+'")':'';
-    sheet.style.backgroundSize='100% 100%';
+  for(const [outline,section] of sectionSheets){
+    for(const sheet of section.querySelectorAll<HTMLElement>(':scope > .definition-sheet')){
+      setSheetBackground(sheet,outline.section.id);
+    }
   }
 }
 let backgroundRequest=0,publicationRequest=0;
@@ -136,8 +141,11 @@ async function readBackgroundAssets(){
   if(sharedPreview||!templateId)return;
   const request=++backgroundRequest;
   const response=await fetch(sectionBackgroundUrl(),{signal:AbortSignal.timeout(8000)});
-  const values=response.ok?(await response.json()).value:{};
-  if(request===backgroundRequest){sectionBackgroundEnabled=response.ok;sectionBackgrounds=values;}
+  const result=response.ok?await response.json():null;
+  if(request===backgroundRequest){
+    sectionBackgroundEnabled=response.ok&&result?.editable!==false;
+    sectionBackgrounds=result?.value??{};
+  }
 }
 async function readPublicationAccess(){
   if(sharedPreview||!templateId)return;
@@ -586,8 +594,7 @@ function visibleTreeRoots(){
 }
 function drawSectionPaper(root: Outline, preferred?: Format) {
   const sheet=element('div');sheet.className='definition-sheet';sheet.dataset.sectionId=root.id;
-  const background=sectionBackgroundImage(root.section.id);
-  if(background){sheet.style.backgroundImage='url("'+background+'")';sheet.style.backgroundSize='100% 100%';}
+  setSheetBackground(sheet,root.section.id);
   const switcher=element('div');switcher.className='definition-section-tools structure-tools';
   const layout=draft.definition.pageLayouts?.[root.section.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
   const [short,long]=paperSizes[layout?.size??'A4']??paperSizes.A4;

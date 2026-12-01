@@ -43,6 +43,16 @@ function isWorkspaceIdentity(value){
   return value&&['company','workspaceId','displayName'].every(key=>typeof value[key]==='string'&&value[key].length);
 }
 
+function conflictMessage(code){
+  return ({
+    TAG_NAME_TAKEN:'ชื่อแท็กนี้มีอยู่แล้วใน Workspace นี้ กรุณาใช้ชื่ออื่น',
+    TAG_RULES_CHANGED:'สิทธิ์ของแท็กเปลี่ยนไป กรุณาโหลดสิทธิ์ล่าสุดก่อนบันทึก',
+    TAG_SHARED_RESTRICTION:'สิทธิ์นี้เกี่ยวข้องกับแท็กที่แชร์ไว้ กรุณาตรวจการมอบสิทธิ์ก่อนแก้',
+    TAG_IN_USE:'แท็กนี้ยังถูกใช้ผ่านพื้นที่หรือทีมอื่น กรุณาตรวจการมอบสิทธิ์ก่อนลบ',
+    TAG_WRITE_RETRY:'มีการแก้สิทธิ์พร้อมกัน กรุณาลองทำรายการอีกครั้ง',
+  })[code]??'ข้อมูลเปลี่ยนไป กรุณาตรวจรายการล่าสุดแล้วลองอีกครั้ง';
+}
+
 const permissionName=action=>({
   create:'สร้างโครงเอกสาร',list:'ดูรายการในคลัง',read:'เปิดอ่านโครง',view:'เปิดดูโครงเอกสาร',
   review:'ยืนยันตรวจร่าง',edit:'แก้และบันทึกร่าง',versions:'ดูรุ่นที่เผยแพร่',publish:'เผยแพร่รุ่นเอกสาร',
@@ -64,7 +74,7 @@ if(location.pathname==='/'){
   });
   if(document.readyState==='complete')void mount();
   else window.addEventListener('DOMContentLoaded',mount,{once:true});
-}else if(location.pathname==='/phase1-editor.html'&&workspaceKey()&&new URLSearchParams(location.search).get('view')!=='paper'&&!document.querySelector('meta[name="flowdoc-workspace-name"]')){
+}else if(location.pathname==='/phase1-editor.html'&&workspaceKey()&&new URLSearchParams(location.search).get('view')!=='paper'){
   const company=workspaceKey();
   void fetch('/api/workspaces',{signal:AbortSignal.timeout(8000)}).then(async response=>{
     if(!response.ok)return;
@@ -72,9 +82,11 @@ if(location.pathname==='/'){
     const space=items.find(item=>item.company===company);
     const back=document.querySelector('#editor-library-link');
     if(!space?.displayName||!back)return;
-    const label=document.createElement('span');
-    label.textContent=space.displayName;label.className='editor-workspace-name';
-    back.before(label,document.createTextNode(' / '));
+    const existing=document.querySelector('.editor-workspace-name');
+    const label=existing??document.createElement('span');
+    label.textContent=workspaceLabel(items,company);label.className='editor-workspace-name';
+    back.setAttribute('aria-label','กลับคลัง '+label.textContent);
+    if(!existing)back.before(label,document.createTextNode(' / '));
   }).catch(()=>{/* Existing Editor navigation still returns to this workspace. */});
 }
 async function mountCatalog(){
@@ -134,14 +146,20 @@ async function mountInvitations(spaces,settings,login){
     title.textContent=label;content.replaceChildren();status.textContent='';
     picker.closest('details').open=false;dialog.showModal();
   }
-  async function sendRequest(b,path,method,body,feedback=status){
+  async function sendRequest(b,path,method,body,feedback=status,onConflict){
     b.disabled=true;
     try{
       const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body??{})});
+      if(r.status===409){
+        const {code}=await r.json().catch(()=>({}));
+        feedback.textContent=conflictMessage(code);
+        onConflict?.(code);
+        return false;
+      }
       if(!r.ok)throw Error(String(r.status));
       return r.status;
     }catch(error){
-      feedback.textContent=error.message==='404'?'ไม่พบบัญชีหรือยังไม่ได้รับคำเชิญเข้าพื้นที่ทำงาน':error.message==='403'?'คุณไม่มีสิทธิ์ทำรายการนี้':error.message==='409'?'ชื่อนี้ถูกใช้แล้ว กรุณาเลือกชื่อใหม่':error.message==='400'?'ตรวจชื่ออีกครั้ง ใช้ตัวอักษรหรือตัวเลข ความยาวไม่เกิน 80 ตัว':'ติดต่อ Service ไม่สำเร็จ';
+      feedback.textContent=error.message==='404'?'ไม่พบรายการนี้ในพื้นที่ทำงาน':error.message==='403'?'คุณไม่มีสิทธิ์ทำรายการนี้':error.message==='400'?'ตรวจข้อมูลก่อนส่งอีกครั้ง':'ติดต่อ Service ไม่สำเร็จ';
       return false;
     }finally{b.disabled=false;}
   }
@@ -241,7 +259,7 @@ async function mountInvitations(spaces,settings,login){
   const requested=new URLSearchParams(location.search).get('manage');
   async function showNavigation(){
     const company=workspaceKey();
-    let displayName=workspaceName(spaces,company);
+    let displayName=workspaceLabel(spaces,company);
     const space=management.find(item=>item.company===company);
     const base=space?'/api/companies/'+encodeURIComponent(space.company):'';
     const views=new Map();
@@ -257,11 +275,17 @@ async function mountInvitations(spaces,settings,login){
     const receipt=company?workspaceReceipt(login,company):null;
     settings.setCatalogContext({...context,receipt});
     window.dispatchEvent(new CustomEvent('flowdoc:workspace-context',{detail:context}));
-    if(space?.isOwner&&isWorkspaceIdentity(workspace))settings.setWorkspace(workspace);
-    window.addEventListener('flowdoc:workspace-renamed',event=>{
-      if(event.detail.company!==company)return;
-      displayName=event.detail.displayName;
+    if(space?.isOwner&&isWorkspaceIdentity(workspace))settings.setWorkspace({...workspace,label:displayName});
+    window.addEventListener('flowdoc:workspace-identities',()=>{
+      const label=workspaceLabel(spaces,company);
+      if(displayName===label)return;
+      displayName=label;
       context.displayName=displayName;
+      if(canEditReview)settings.setReviewRules({url:base+'/review-rules',name:displayName});
+      if(space?.isOwner&&isWorkspaceIdentity(workspace)){
+        const latest=spaces.find(item=>item.workspaceId===workspace.workspaceId);
+        settings.setWorkspace({...latest,label:displayName});
+      }
       settings.setCatalogContext({...context,receipt:null});
       window.dispatchEvent(new CustomEvent('flowdoc:workspace-context',{detail:context}));
     });
@@ -284,7 +308,7 @@ async function mountInvitations(spaces,settings,login){
     function open(label){
       title.textContent=label;content.replaceChildren();status.textContent='';
     }
-    const send=(control,url,method,body)=>sendRequest(control,url,method,body,status);
+    const send=(control,url,method,body,onConflict)=>sendRequest(control,url,method,body,status,onConflict);
     {
       const delegated=await fetch('/management/assigned-tags').catch(()=>null);
       if(delegated?.ok){
@@ -292,7 +316,7 @@ async function mountInvitations(spaces,settings,login){
         if(customer===company||!company){
           addView('team','แท็กที่ทีมมอบ',async()=>{
             const {showTeamTags}=await import('/team-tag-removal.js');
-            await showTeamTags({open,content,status,button,displayName:workspaceName(spaces,customer)});
+            await showTeamTags({open,content,status,button,displayName:workspaceLabel(spaces,customer)});
           });
         }
       }
@@ -873,11 +897,17 @@ async function mountInvitations(spaces,settings,login){
             source.append(select);form.prepend(fields);fields.append(label,source);
           }
           const submit=document.createElement('button');submit.textContent='บันทึกแท็ก';submit.className='primary';
-          const footer=document.createElement('footer');footer.append(count,submit);form.append(footer);content.append(form);input.focus();
+          const reload=button('โหลดสิทธิ์ล่าสุด',()=>editTag(tag));
+          reload.hidden=true;
+          const footer=document.createElement('footer');footer.append(count,reload,submit);form.append(footer);content.append(form);input.focus();
           form.onsubmit=async e=>{
             e.preventDefault();
-            const ok=scoped?await send(submit,base+'/tag-scopes','PUT',{name:input.value,create:!tag,revision:scoped.revision,rules:selectors.map(get=>get())})
-              :await send(submit,base+'/tags','POST',{name:input.value,actions:choices.filter(c=>c.checked).map(c=>c.value)});
+            const onConflict=code=>{
+              if(code==='TAG_NAME_TAKEN')input.focus();
+              if(code==='TAG_RULES_CHANGED'){reload.hidden=false;reload.focus();}
+            };
+            const ok=scoped?await send(submit,base+'/tag-scopes','PUT',{name:input.value,create:!tag,revision:scoped.revision,rules:selectors.map(get=>get())},onConflict)
+              :await send(submit,base+'/tags','POST',{name:input.value,actions:choices.filter(c=>c.checked).map(c=>c.value)},onConflict);
             if(ok){await list();status.textContent='บันทึกแท็กแล้ว';}
           };
         }
@@ -906,7 +936,11 @@ async function mountInvitations(spaces,settings,login){
               const confirm=button('ยืนยันลบแท็ก',async()=>{
                 confirm.disabled=cancel.disabled=true;
                 const r=await fetch(base+'/tag-scopes/'+encodeURIComponent(tag),{method:'DELETE'}).catch(()=>null);
-                if(!r?.ok){error.textContent=r?.status===409?'แท็กนี้มีการมอบผ่านพื้นที่หรือทีมอื่น กรุณาตรวจการมอบสิทธิ์ก่อนลบ':'ลบแท็กไม่สำเร็จ กรุณาตรวจข้อมูลอีกครั้ง';confirm.disabled=cancel.disabled=false;return;}
+                if(!r?.ok){
+                  const {code}=r?.status===409?await r.json().catch(()=>({})):{};
+                  error.textContent=r?.status===409?conflictMessage(code):'ลบแท็กไม่สำเร็จ กรุณาตรวจข้อมูลอีกครั้ง';
+                  confirm.disabled=cancel.disabled=false;return;
+                }
                 modal.close();await list();status.textContent='ลบแท็กแล้ว';
               });
               modal.oncancel=e=>{if(confirm.disabled)e.preventDefault();};
@@ -1009,8 +1043,7 @@ async function mountInvitations(spaces,settings,login){
     }
     open(currentView.label);
     document.title=currentView.label+' · '+displayName+' · FlowDoc';
-    window.addEventListener('flowdoc:workspace-renamed',event=>{
-      if(event.detail.company!==company)return;
+    window.addEventListener('flowdoc:workspace-identities',()=>{
       if(requested!=='trash')previous.textContent=displayName;
       document.title=currentView.label+' · '+displayName+' · FlowDoc';
     });
@@ -1022,6 +1055,29 @@ async function mountInvitations(spaces,settings,login){
     }
   }
   await showNavigation();
+  const initialAccess=JSON.stringify([spaces,management]);
+  let checkingAccess=false;
+  async function refreshAccess(){
+    if(document.hidden||checkingAccess)return;
+    checkingAccess=true;
+    try{
+      const options={cache:'no-store',signal:AbortSignal.timeout(8000)};
+      const [spacesReply,managementReply]=await Promise.all([
+        fetch('/api/workspaces',options),fetch('/api/company-management',options)
+      ]);
+      if(spacesReply.status===401||managementReply.status===401){location.replace('/');return;}
+      if(!spacesReply.ok||!managementReply.ok)return;
+      const [{items:freshSpaces},{items:freshManagement}]=await Promise.all([spacesReply.json(),managementReply.json()]);
+      const company=workspaceKey();
+      if(company&&!freshSpaces.some(item=>item.company===company)){location.replace(libraryUrl(null));return;}
+      const busy=document.querySelector('dialog[open],.workspace-view-content form');
+      if(JSON.stringify([freshSpaces,freshManagement])!==initialAccess&&!busy){location.reload();return;}
+      if(!requested&&!busy)document.querySelector('#refresh')?.click();
+    }catch{/* A network failure cannot confirm a change in access. */}
+    finally{checkingAccess=false;}
+  }
+  window.addEventListener('focus',()=>void refreshAccess());
+  document.addEventListener('visibilitychange',()=>void refreshAccess());
 }
 
 function mountWorkspaceApiKeys(content,workspaceId,node){
@@ -1491,7 +1547,7 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
   const activeDirty=()=>({appearance:appearanceDirty,workspace:workspaceDirty,review:reviewDirty})[current]();
 
   function updateWorkspaceScope(){
-    const scope='Workspace · '+(workspace?.displayName??rules?.name??'');
+    const scope='Workspace · '+(workspace?.label??workspace?.displayName??rules?.name??'');
     workspaceNav.querySelector('h3').textContent=scope;
     workspacePanel.querySelector('.settings-scope').textContent=scope;
     reviewPanel.querySelector('.settings-scope').textContent=scope;
@@ -1655,9 +1711,11 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     if(index<0)spaces.push(updates);
     else spaces[index]={...spaces[index],...updates};
     renderPicker();
+    setLibraryTitle();
+    window.dispatchEvent(new Event('flowdoc:workspace-identities'));
   }
   function setLibraryTitle(){
-    document.title='คลังโครงเอกสาร'+(company?' · '+workspaceName(spaces,company):'')+' · FlowDoc';
+    document.title='คลังโครงเอกสาร'+(company?' · '+workspaceLabel(spaces,company):'')+' · FlowDoc';
   }
   renderPicker();setLibraryTitle();
   window.addEventListener('flowdoc:workspace-unavailable',e=>{
@@ -1715,8 +1773,6 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     restoreFocus(){(summary.getClientRects().length?summary:toggle).focus({preventScroll:true});},
     onWorkspaceRenamed(updated){
       upsertWorkspace(updated);
-      if(!document.querySelector('main.workspace-admin'))setLibraryTitle();
-      window.dispatchEvent(new CustomEvent('flowdoc:workspace-renamed',{detail:updated}));
     }
   });
   settingsButton.onclick=()=>{account.open=false;settings.open();};

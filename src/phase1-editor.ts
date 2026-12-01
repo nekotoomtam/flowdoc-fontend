@@ -71,7 +71,7 @@ if(company){
     const scope=document.querySelector<HTMLMetaElement>('meta[name="flowdoc-workspace-name"]')?.content;
     if(scope){
       try{
-        const label=document.createElement('span');label.textContent=decodeURIComponent(scope);
+        const label=document.createElement('span');label.textContent=decodeURIComponent(scope);label.className='editor-workspace-name';
         editorLibraryLink.before(label,document.createTextNode(' / '));
       }catch{/* Older Editor pages can still return to the catalog. */}
     }

@@ -93,6 +93,7 @@ async function mountCatalog(){
   {
     const account=document.querySelector('meta[name="flowdoc-account"]');
     const user=account?{login:decodeURIComponent(account.content)}:await (await fetch('/api/personal/me')).json();
+    window.flowdocTheme?.configure(user.login);
     const catalogView=prepareCatalog(user.login);
     const logout=document.createElement('button');logout.textContent='ออกจากระบบ';
     logout.onclick=async()=>{const r=await fetch('/logout',{method:'POST'});if(r.ok||r.status===401)location.replace('/');};
@@ -1488,7 +1489,7 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
     <div class="settings-layout">
       <nav aria-label="หมวดการตั้งค่า">
         <input type="search" aria-label="ค้นหาค่าตั้ง" placeholder="ค้นหาค่าตั้ง">
-        <div class="settings-app-nav"><h3>ตัวแอป</h3><button type="button" value="appearance">การแสดงผล</button></div>
+        <div class="settings-app-nav"><h3>ตัวแอป</h3><button type="button" value="appearance">การแสดงผล</button><button type="button" value="theme" hidden>ธีมและสี</button></div>
         <div class="settings-workspace-nav" hidden>
           <h3></h3>
           <button type="button" value="workspace" hidden>ข้อมูลพื้นที่ทำงาน</button>
@@ -1507,6 +1508,12 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
           <label class="settings-row"><span>มุมมองคลัง<small>เลือกระหว่างรายการกับการ์ด</small></span>
             <select aria-label="มุมมองคลัง"><option value="list">รายการ</option><option value="grid">การ์ด</option></select>
           </label>
+        </section>
+        <section aria-labelledby="settings-theme-title" hidden>
+          <p class="settings-scope">ตัวแอป</p>
+          <h3 id="settings-theme-title" tabindex="-1">ธีมและสี</h3>
+          <p class="settings-description">ใช้กับหน้าจอ FlowDoc ของบัญชีนี้ในเบราว์เซอร์นี้</p>
+          <div data-theme-controls></div>
         </section>
         <section aria-labelledby="settings-workspace-title" hidden>
           <p class="settings-scope"></p>
@@ -1530,21 +1537,24 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
     </div>`;
   document.body.append(dialog);
   const find=selector=>dialog.querySelector(selector);
-  const [appearance,workspacePanel,reviewPanel]=dialog.querySelectorAll('.settings-content section');
+  const [appearance,themePanel,workspacePanel,reviewPanel]=dialog.querySelectorAll('.settings-content section');
   const workspaceInput=workspacePanel.querySelector('input');
   const [sidebarSelect,catalogSelect,reviewSelect]=dialog.querySelectorAll('select');
   const search=find('input[type="search"]'),footerStatus=find('footer [role="status"]');
   const save=find('footer button'),close=find('header button'),retry=find('.settings-retry');
   const appNav=find('.settings-app-nav'),workspaceNav=find('.settings-workspace-nav');
+  const appearanceButton=appNav.querySelector('[value="appearance"]'),themeButton=appNav.querySelector('[value="theme"]');
   const workspaceButton=workspaceNav.querySelector('[value="workspace"]'),reviewButton=workspaceNav.querySelector('[value="review"]');
   const reviewRow=reviewSelect.closest('label');
   appearance.querySelector('.settings-description').textContent='การแสดงผลของบัญชี '+login+' ในเบราว์เซอร์นี้';
   let current='appearance',workspace=null,rules=null,initialAppearance=[],initialReview=null,saving=false,request=0;
+  const theme=window.flowdocTheme?.editor(find('[data-theme-controls]'),()=>{footerStatus.textContent='';updateSave();});
   const appearanceDirty=()=>sidebarSelect.value!==initialAppearance[0]||catalogSelect.value!==initialAppearance[1];
   const workspaceNameInput=()=>workspaceInput.value.trim().normalize('NFC');
   const workspaceDirty=()=>workspace!==null&&workspaceNameInput()!==workspace.displayName;
   const reviewDirty=()=>initialReview!==null&&reviewSelect.value!==initialReview;
-  const activeDirty=()=>({appearance:appearanceDirty,workspace:workspaceDirty,review:reviewDirty})[current]();
+  const themeDirty=()=>Boolean(theme?.dirty());
+  const activeDirty=()=>({appearance:appearanceDirty,theme:themeDirty,workspace:workspaceDirty,review:reviewDirty})[current]();
 
   function updateWorkspaceScope(){
     const scope='Workspace · '+(workspace?.label??workspace?.displayName??rules?.name??'');
@@ -1555,7 +1565,9 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
 
   function renderNav(){
     const term=search.value.trim().toLocaleLowerCase('th');
-    appNav.hidden=!('ตัวแอป การแสดงผล แถบซ้าย มุมมองคลัง รายการ การ์ด'.includes(term));
+    appearanceButton.hidden=!('ตัวแอป การแสดงผล แถบซ้าย มุมมองคลัง รายการ การ์ด'.includes(term));
+    themeButton.hidden=!theme||!('ตัวแอป ธีมและสี สว่าง มืด พื้น แผง เมนูซ้าย แถบบน ปุ่มหลัก'.includes(term));
+    appNav.hidden=appearanceButton.hidden&&themeButton.hidden;
     workspaceButton.hidden=!workspace||!('workspace '+workspace.displayName+' ข้อมูลพื้นที่ทำงาน ชื่อพื้นที่ทำงาน เปลี่ยนชื่อ'.toLocaleLowerCase('th').includes(term));
     reviewButton.hidden=!rules||!('workspace '+rules.name+' กติกา การตรวจร่าง ผู้ร่วมแก้ ผู้ตรวจ'.toLocaleLowerCase('th').includes(term));
     workspaceNav.hidden=workspaceButton.hidden&&reviewButton.hidden;
@@ -1565,11 +1577,12 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
       else button.removeAttribute('aria-current');
     }
   }
-  function updateSave(){save.disabled=saving||!activeDirty()||(current==='workspace'&&!workspaceNameInput());}
+  function updateSave(){save.disabled=saving||!activeDirty()||(current==='workspace'&&!workspaceNameInput())||(current==='theme'&&!theme?.valid());}
   function select(view){
-    current=(view==='review'&&rules)||(view==='workspace'&&workspace)?view:'appearance';
-    appearance.hidden=current!=='appearance';workspacePanel.hidden=current!=='workspace';reviewPanel.hidden=current!=='review';
+    current=(view==='review'&&rules)||(view==='workspace'&&workspace)||(view==='theme'&&theme)?view:'appearance';
+    appearance.hidden=current!=='appearance';themePanel.hidden=current!=='theme';workspacePanel.hidden=current!=='workspace';reviewPanel.hidden=current!=='review';
     footerStatus.textContent='';
+    if(current==='theme')theme.show();
     renderNav();updateSave();
     dialog.querySelector('.settings-content section:not([hidden]) h3').focus({preventScroll:true});
     if(current==='review'&&initialReview===null)void loadReview();
@@ -1597,6 +1610,7 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
   function open(view='appearance'){
     if(dialog.open){select(view);return;}
     initialAppearance=[getSidebar(),catalogView.get()];
+    theme?.open();
     [sidebarSelect.value,catalogSelect.value]=initialAppearance;
     workspaceInput.value=workspace?.displayName??'';
     initialReview=null;reviewRow.hidden=true;retry.hidden=true;
@@ -1605,11 +1619,17 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
   }
   function requestClose(){
     if(saving)return;
-    if((appearanceDirty()||workspaceDirty()||reviewDirty())&&!window.confirm('ปิดการตั้งค่าและละทิ้งค่าที่ยังไม่ได้บันทึก?'))return;
+    if((appearanceDirty()||themeDirty()||workspaceDirty()||reviewDirty())&&!window.confirm('ปิดการตั้งค่าและละทิ้งค่าที่ยังไม่ได้บันทึก?'))return;
     ++request;dialog.close();
   }
   save.onclick=async()=>{
     if(saving||!activeDirty())return;
+    if(current==='theme'){
+      if(!theme?.valid())return;
+      try{theme.save();footerStatus.textContent='บันทึกธีมแล้ว';}
+      catch{footerStatus.textContent='บันทึกธีมในเบราว์เซอร์นี้ไม่ได้';}
+      updateSave();return;
+    }
     if(current==='appearance'){
       try{
         if(sidebarSelect.value!==initialAppearance[0])saveSidebar(sidebarSelect.value);
@@ -1653,7 +1673,7 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
       updateSave();
     }
   };
-  for(const control of dialog.querySelectorAll('select'))control.onchange=()=>{footerStatus.textContent='';updateSave();};
+  for(const control of [sidebarSelect,catalogSelect,reviewSelect])control.onchange=()=>{footerStatus.textContent='';updateSave();};
   workspaceInput.oninput=()=>{footerStatus.textContent='';updateSave();};
   workspaceInput.onkeydown=event=>{if(event.key==='Enter'&&!save.disabled){event.preventDefault();save.click();}};
   for(const button of dialog.querySelectorAll('nav button'))button.onclick=()=>select(button.value);
@@ -1855,7 +1875,7 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .personal-library-layout main{max-width:1400px;justify-self:center;padding:clamp(24px,4vw,60px)}
     .personal-library-layout .hero{margin-bottom:24px;align-items:center}
     .personal-library-layout .hero h1{font-size:clamp(26px,3vw,40px);line-height:1.25}
-    .catalog-panel{background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 4px 18px #163b3008}
+    .catalog-panel{background:var(--ui-panel);color:var(--ui-content-ink);border:1px solid var(--line);border-radius:16px;box-shadow:0 4px 18px #163b3008}
     .catalog-panel .toolbar{margin:0;padding:16px 20px;align-items:center}
     .catalog-panel #search{width:min(310px,48%);min-width:0}
     .catalog-panel #status:empty{display:none}
@@ -1896,7 +1916,7 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .library-gallery>.topbar{position:sticky;top:0;z-index:5}
     .personal-library-layout #library-sidebar{display:flex;flex-direction:column;position:sticky;top:62px;align-self:start;height:calc(100dvh - 62px);padding-bottom:8px;z-index:3}
     #library-sidebar .library-account{margin:auto 0 0;border-top:1px solid var(--line);padding-top:8px}
-    #library-sidebar .library-account summary{height:44px;width:100%;border:0;border-radius:8px;display:flex;align-items:center;gap:8px;padding:5px;background:transparent;color:var(--ink);font:inherit}
+    #library-sidebar .library-account summary{height:44px;width:100%;border:0;border-radius:8px;display:flex;align-items:center;gap:8px;padding:5px;background:transparent;color:var(--ui-sidebar-ink);font:inherit}
     #library-sidebar .library-account summary:is(:hover,:focus-visible){background:var(--selection)}
     .account-avatar{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--action);color:white;font-weight:650;flex:none}
     .account-name{white-space:nowrap;overflow:hidden}
@@ -1983,7 +2003,7 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .company-panel .member-row>div{min-width:0}.company-panel strong,.company-panel small{display:block}.company-panel small{color:var(--muted)}
     .company-panel .member-row a{color:var(--action);display:block;flex:1;padding:6px 0;text-decoration:none}.company-panel .member-row a:hover{text-decoration:underline}
     .company-panel form{display:grid;gap:18px;margin:20px 0;text-align:left;max-width:520px}.company-panel label{display:grid;gap:6px}.company-panel input{width:100%;box-sizing:border-box}.company-panel form button{justify-self:start}
-    .company-panel button{padding:8px 14px}.company-panel button.primary{background:var(--action);color:var(--on-header)}
+    .company-panel button{padding:8px 14px}.company-panel button.primary{background:var(--ui-primary-bg);color:var(--ui-primary-ink)}
     .company-panel [role=status]{margin:0;padding:12px 26px;border-top:1px solid var(--line)}.company-panel [role=status]:empty{display:none}
     @media(max-width:650px){dialog.company-panel{width:calc(100% - 16px);height:min(680px,calc(100dvh - 24px));border-radius:12px}.company-panel>header,.company-panel [role=status]{padding:12px 16px}.company-content{padding:16px;scrollbar-gutter:auto}.company-panel .member-row{flex-wrap:wrap}}
     .company-panel .tag-action-choice{display:flex;align-items:center;gap:8px}.company-panel .tag-action-choice input{width:auto}
@@ -2050,7 +2070,7 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .library-gallery>.topbar{grid-template-columns:var(--rail) minmax(0,auto) minmax(0,1fr) auto}
     .library-gallery>.topbar.rail-closed{grid-template-columns:60px minmax(0,auto) minmax(0,1fr) auto}
     .notification-toggle{grid-column:4;grid-row:1;margin-right:12px}
-    #library-sidebar .library-settings{margin-top:auto;display:flex;align-items:center;gap:10px;height:44px;padding:0 12px;color:var(--ink);background:transparent;border:0}
+    #library-sidebar .library-settings{margin-top:auto;display:flex;align-items:center;gap:10px;height:44px;padding:0 12px;color:var(--ui-sidebar-ink);background:transparent;border:0}
     #library-sidebar .library-settings:hover{background:var(--selection)}
     #library-sidebar .library-account{margin-top:4px}
     @media(max-width:600px){
@@ -2061,7 +2081,7 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     }`));
   design.append(document.createTextNode(`
 
-    .flowdoc-settings{box-sizing:border-box;width:min(960px,calc(100% - 40px));max-width:none;height:min(590px,calc(100% - 32px));max-height:none;border:1px solid var(--line);border-radius:16px;padding:0;overflow:hidden;color:var(--ink);background:var(--surface);box-shadow:0 22px 84px #102e274a}
+    .flowdoc-settings{box-sizing:border-box;width:min(960px,calc(100% - 40px));max-width:none;height:min(590px,calc(100% - 32px));max-height:none;border:1px solid var(--line);border-radius:16px;padding:0;overflow:hidden;color:var(--ui-content-ink);background:var(--ui-panel);box-shadow:0 22px 84px #102e274a}
     .flowdoc-settings[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
     .flowdoc-settings::backdrop{background:#102e277d}
     .flowdoc-settings>header{padding:14px 22px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line)}
@@ -2088,6 +2108,23 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .flowdoc-settings [hidden]{display:none!important}
     .flowdoc-settings :focus-visible{outline:2px solid var(--action);outline-offset:2px}
     .flowdoc-settings .settings-content h3:focus-visible{outline:none}
+    .theme-groups{display:flex;flex-wrap:wrap;gap:6px;padding:8px 0 12px}
+    .theme-groups button[aria-pressed=true]{background:var(--selection);color:var(--selection-text);border-color:var(--selection-border)}
+    .theme-workbench{display:grid;grid-template-columns:minmax(160px,1fr) minmax(175px,1fr);gap:16px;align-items:start;padding-bottom:12px}
+    .theme-workbench h4{font-size:14px;margin:0 0 6px}
+    .theme-color-row{display:grid;grid-template-columns:minmax(0,1fr) 34px 84px;gap:5px;align-items:center;margin:0 0 8px}
+    .theme-color-row input[type=color]{width:34px;height:36px;padding:2px;border:1px solid var(--line);border-radius:6px;background:var(--ui-panel);cursor:pointer}
+    .theme-color-row input[type=text]{min-height:36px;font:13px monospace}
+    .theme-color-row input[aria-invalid=true]{border-color:var(--error)}
+    .theme-sample{overflow:hidden;display:grid;grid-template-columns:72px 1fr;grid-template-rows:auto 1fr;min-height:130px;border:1px solid var(--line);border-radius:9px;font-size:12px}
+    .theme-sample-topbar{grid-column:1/-1;padding:8px 10px;font-weight:700;background:var(--ui-topbar-bg);color:var(--ui-topbar-ink)}
+    .theme-sample-sidebar{padding:10px 6px;background:var(--ui-sidebar-bg);color:var(--ui-sidebar-ink);border-inline-end:1px solid var(--line)}
+    .theme-sample-content{padding:10px;background:var(--ui-canvas);color:var(--ui-content-ink)}
+    .theme-sample-primary{display:inline-block;background:var(--ui-primary-bg);color:var(--ui-primary-ink);border-radius:4px;padding:3px 6px;margin-top:4px}
+    .theme-sample-panel{background:var(--ui-panel);border:1px solid var(--line);border-radius:5px;padding:6px;margin-top:8px}
+    .theme-probe{position:absolute;visibility:hidden}
+    [data-theme-feedback]{margin:0 0 12px;color:var(--warning)}
+    @media(max-width:720px){.theme-workbench{grid-template-columns:1fr}}
     @media(max-width:620px){
       .flowdoc-settings{width:calc(100% - 16px);height:calc(100% - 16px);border-radius:13px}
       .flowdoc-settings>header{padding:12px 15px}
@@ -2095,21 +2132,23 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
       .flowdoc-settings nav{max-height:32vh;border-inline-end:0;border-bottom:1px solid var(--line);padding:9px 12px}
       .flowdoc-settings nav h3{margin:7px 3px 0}
       .flowdoc-settings nav button{width:auto;min-height:36px}
-      .flowdoc-settings .settings-content{padding:15px}
+      .flowdoc-settings .settings-content{display:grid;grid-template-rows:minmax(0,1fr) auto;overflow:hidden;padding:0}
+      .flowdoc-settings .settings-content>section{min-height:0;overflow:auto;padding:15px}
+      .flowdoc-settings .settings-content>footer{padding:10px 15px}
       .flowdoc-settings .settings-row{grid-template-columns:1fr;gap:6px}
     }
     .library-gallery{--rail:232px}
-    .library-gallery>.topbar,.library-gallery>.topbar.rail-closed{height:62px;grid-template-columns:var(--rail) minmax(0,1fr) auto;grid-template-rows:62px;background:var(--surface);color:var(--ink);border-bottom:1px solid var(--line)}
+    .library-gallery>.topbar,.library-gallery>.topbar.rail-closed{height:62px;grid-template-columns:var(--rail) minmax(0,1fr) auto;grid-template-rows:62px;background:var(--ui-topbar-bg);color:var(--ui-topbar-ink);border-bottom:1px solid var(--line)}
     .library-gallery>.topbar.rail-closed{grid-template-columns:auto minmax(0,1fr) auto}
-    .topbar .library-wordmark,.topbar .workspace-picker,.topbar .notification-toggle{color:var(--ink)}
+    .topbar .library-wordmark,.topbar .workspace-picker,.topbar .notification-toggle{color:var(--ui-topbar-ink)}
     .topbar .workspace-picker summary{max-width:min(50vw,450px)}
     .workspace-picker summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .topbar .workspace-picker summary:hover,.topbar button.library-menu-toggle:hover,.topbar button.notification-toggle:hover{background:var(--selection)}
     .topbar .notification-toggle{grid-column:3;margin-right:18px;background:transparent;border-color:var(--line)}
     .library-wordmark::before{color:var(--action)}
-    .personal-library-layout #library-sidebar{top:62px;height:calc(100dvh - 62px);padding:20px 12px 8px;background:var(--surface);gap:4px}
+    .personal-library-layout #library-sidebar{top:62px;height:calc(100dvh - 62px);padding:20px 12px 8px;background:var(--ui-sidebar-bg);color:var(--ui-sidebar-ink);gap:4px}
     #library-sidebar a:not(.workspace-link){display:none}
-    #library-sidebar .workspace-link{box-shadow:none;display:flex;align-items:center;gap:10px;background:transparent;color:var(--ink);font-size:14px;font-weight:600;padding:10px;min-height:42px;box-sizing:border-box;white-space:nowrap}
+    #library-sidebar .workspace-link{box-shadow:none;display:flex;align-items:center;gap:10px;background:transparent;color:var(--ui-sidebar-ink);font-size:14px;font-weight:600;padding:10px;min-height:42px;box-sizing:border-box;white-space:nowrap}
     #library-sidebar .workspace-link::before{display:none}
     #library-sidebar .workspace-link:hover{background:var(--workspace)}
     #library-sidebar .workspace-link[aria-current=page]{background:var(--selection);color:var(--selection-text)}
@@ -2135,10 +2174,10 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .workspace-subnav .workspace-link{min-height:36px;border-radius:7px}
     .workspace-subnav .workspace-link[aria-current]{background:var(--selection);font-weight:650;color:var(--selection-text)}
     .workspace-tabs .workspace-link:hover,.workspace-subnav .workspace-link:hover{background:var(--selection)}
-    .workspace-view{box-sizing:border-box;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:clamp(16px,3vw,30px)}
+    .workspace-view{box-sizing:border-box;background:var(--ui-panel);color:var(--ui-content-ink);border:1px solid var(--line);border-radius:14px;padding:clamp(16px,3vw,30px)}
     .workspace-view>.workspace-view-content>h3{margin:20px 0 4px}
     .workspace-view .member-row:last-child{border-bottom:0}
-    .workspace-view .member-row h3{color:var(--ink);margin:0 0 3px;font-size:16px}
+    .workspace-view .member-row h3{color:var(--ui-content-ink);margin:0 0 3px;font-size:16px}
     .workspace-view>[role=status]{border:0;padding:0 0 12px}
     .workspace-view .member-row strong{font-size:15px}
     .workspace-view .member-row small,.workspace-view .access-row{font-size:14px}
@@ -2194,13 +2233,13 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .library-gallery>.topbar,.library-gallery>.topbar.rail-closed{grid-template-columns:var(--rail) minmax(0,1fr) auto auto}
     .library-gallery>.topbar.rail-closed{grid-template-columns:auto minmax(0,1fr) auto auto}
     .topbar .library-account{grid-column:4;grid-row:1;margin:0 18px 0 0}
-    .topbar .library-account summary{display:flex;align-items:center;gap:8px;width:auto;min-height:40px;padding:4px 8px;border:0;border-radius:8px;background:transparent;color:var(--ink);font:inherit}
+    .topbar .library-account summary{display:flex;align-items:center;gap:8px;width:auto;min-height:40px;padding:4px 8px;border:0;border-radius:8px;background:transparent;color:var(--ui-topbar-ink);font:inherit}
     .topbar .library-account summary:hover,.topbar .library-account summary:focus-visible{background:var(--selection)}
     .topbar .library-account>div{z-index:11}
     .topbar .library-account button{display:flex;align-items:center;gap:7px}
     .topbar .notification-toggle{margin-right:5px}
     #library-sidebar .workspace-admin-entry{margin-top:17px}
-    #library-sidebar .workspace-admin-entry a:not([aria-current]):not(:hover){color:var(--ink)}
+    #library-sidebar .workspace-admin-entry a:not([aria-current]):not(:hover){color:var(--ui-sidebar-ink)}
     #library-sidebar .workspace-admin-entry small{padding:2px 10px 6px}
     .rail-closed #library-sidebar .workspace-admin-entry small{display:none}
     .workspace-catalog-context{color:var(--action);font-size:13px;font-weight:700;margin:0 0 6px;overflow-wrap:anywhere}
@@ -2233,7 +2272,7 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .key-copy-row input{flex:1 1 230px;font-family:ui-monospace,Consolas,monospace;font-size:13px}
     .key-card-actions{margin-top:12px}
     button.key-remove{color:#912f31}
-    .workspace-key-dialog{box-sizing:border-box;width:min(640px,calc(100% - 24px));max-width:none;max-height:90dvh;overflow:auto;padding:20px 24px;border:1px solid var(--line);border-radius:16px;color:var(--ink);background:var(--surface);box-shadow:0 22px 84px #102e274a}
+    .workspace-key-dialog{box-sizing:border-box;width:min(640px,calc(100% - 24px));max-width:none;max-height:90dvh;overflow:auto;padding:20px 24px;border:1px solid var(--line);border-radius:16px;color:var(--ui-content-ink);background:var(--ui-panel);box-shadow:0 22px 84px #102e274a}
     .workspace-key-dialog::backdrop{background:#102e277d}
     .workspace-key-dialog header h2{margin:0;font-size:24px}
     .workspace-key-dialog .key-step{color:var(--action);font-size:13px;font-weight:650;margin:0 0 4px}
@@ -2242,7 +2281,7 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .key-dialog-body>p:first-child{margin-top:0}
     .workspace-key-dialog footer{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding-top:12px;border-top:1px solid var(--line)}
     .workspace-key-dialog button{min-height:40px;padding:7px 12px}
-    .workspace-key-dialog button.primary{background:var(--action);color:var(--on-header)}
+    .workspace-key-dialog button.primary{background:var(--ui-primary-bg);color:var(--ui-primary-ink)}
     .workspace-key-dialog .workspace-danger{background:#912f31;color:white}
     .key-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
     .key-choices{min-width:0;margin:8px 0 0;padding:9px;border:1px solid var(--line);border-radius:10px}

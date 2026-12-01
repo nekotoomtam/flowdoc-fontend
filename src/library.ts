@@ -6,6 +6,9 @@ import {baselineCompare,paperView,type Paper} from './baseline-compare';
 import {showPublishedApi} from './published-api';
 import {setupPdfImportDialog} from './import-pdf-dialog';
 import covers from './library-covers.json';
+import {installUiTheme} from './ui-theme';
+
+installUiTheme();
 
 type TemplateSummary = {
   templateId: string;

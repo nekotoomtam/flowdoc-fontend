@@ -1,4 +1,4 @@
-
+const blankLabel=key=>'‹'+key+'›';
 
 export function previewInput(sample,paths=[],definition){
   if(!Array.isArray(paths)||paths.length>50000)throw Error('invalid_blank_fields');
@@ -19,7 +19,7 @@ export function previewInput(sample,paths=[],definition){
       if(Object.values(fields??{}).some(field=>field.computed&&Object.values(field.computed.inputs).includes(key)))continue;
     }
     const marker=prefix+marks.size;
-    marks.set(marker,'{{'+key+'}}');parent[key]=marker;
+    marks.set(marker,blankLabel(key));parent[key]=marker;
   }
   return {input,marks};
 }
@@ -120,7 +120,7 @@ export function markBlankNumbers(definition,resolved,paths=[]){
       if(authored.length!==node.children.length)continue;
       for(const [i,field] of authored.entries()){
         if(field.type==='field-ref'&&node.children[i].type==='text'&&empty.has(JSON.stringify(inputPath(context,field)))){
-          node.children[i].text='{{'+field.key+'}}';
+          node.children[i].text=blankLabel(field.key);
         }
       }
     }
@@ -161,7 +161,7 @@ export function trialBindings(definition,resolved,sample,draw,openOccurrence){
       if(!edit?.valid)continue;
       // A split line must occur at this exact source position. Fail closed on synthetic text.
       if(edit.blank){
-        if(line.text && ('{{'+JSON.parse(edit.key).at(-1)+'}}').includes(line.text))edit.commands.push({line,start:0,pageIndex});
+        if(line.text&&blankLabel(JSON.parse(edit.key).at(-1)).includes(line.text))edit.commands.push({line,start:0,pageIndex});
         else edit.valid=false;
         continue;
       }

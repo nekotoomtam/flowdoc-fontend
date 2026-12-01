@@ -39,6 +39,63 @@ function workspaceLabel(spaces,key){
   return name+' · '+id.slice(0,length);
 }
 
+async function renderAccountLibrary({spaces,management,content,status,node}){
+  status.textContent='กำลังรวมโครงเอกสารจากพื้นที่ทำงาน…';
+  async function loadItems(path){
+    const result=await fetch(path,{signal:AbortSignal.timeout(10000)});
+    if(!result.ok)throw Error('Catalog unavailable');
+    const {items}=await result.json();
+    if(!Array.isArray(items))throw Error('Catalog unavailable');
+    return items;
+  }
+  const sources=spaces.flatMap(({company})=>{
+    const base=company?'/api/companies/'+encodeURIComponent(company):'/api/editor-phase1';
+    const entries=[{company,path:base+'/catalog',trash:false}];
+    const access=management.find(item=>item.company===company);
+    if(company&&access?.isOwner&&access.documentScopes&&access.canCreateTag){
+      entries.push({company,path:base+'/document-trash',trash:true});
+    }
+    return entries;
+  });
+  const results=await Promise.allSettled(sources.map(source=>loadItems(source.path)));
+  let total=0;
+  const unavailable=[];
+  for(const [index,source] of sources.entries()){
+    const name=workspaceLabel(spaces,source.company);
+    const groupLabel=source.trash?name+' · ถังขยะ':name;
+    const result=results[index];
+    if(result.status==='rejected'){
+      unavailable.push(groupLabel);
+      continue;
+    }
+    const items=source.trash?result.value.filter(item=>item.trashedAt):result.value;
+    if(!items.length)continue;
+    const group=node('section','','account-library-group');
+    group.append(node('h2',groupLabel));
+    for(const item of items){
+      const id=source.trash?item.id:item.templateId;
+      const count=source.trash?item.versions:item.publishedVersions?.length??0;
+      const row=node('div','','member-row');
+      row.dataset.accountDocument=id;
+      const description=node('div');
+      const meta=source.trash?'อยู่ในถังขยะ · '+count+' รุ่น':count?'เผยแพร่แล้ว '+count+' รุ่น':'ยังไม่เผยแพร่';
+      description.append(node('strong',item.name),node('small',meta));
+      row.append(description);
+      if(source.trash||item.canRead!==false||count){
+        const link=node('a',source.trash?'ดูในถังขยะ':'เปิดโครง','workspace-related-link');
+        link.href=source.trash?libraryUrl(source.company,'trash'):exactDocumentLink(source.company,id);
+        link.setAttribute('aria-label',link.textContent+' '+item.name);
+        row.append(link);
+      }
+      group.append(row);
+      total++;
+    }
+    content.append(group);
+  }
+  status.textContent=(total?total+' โครงเอกสาร':'ไม่มีโครงเอกสารที่แสดงได้')+
+    (unavailable.length?' · โหลดไม่สำเร็จ '+unavailable.join(', '):'');
+}
+
 function isWorkspaceIdentity(value){
   return value&&['company','workspaceId','displayName'].every(key=>typeof value[key]==='string'&&value[key].length);
 }
@@ -985,6 +1042,13 @@ async function mountInvitations(spaces,settings,login){
         row.append(detail,back);content.append(row);
       }
     });
+    const accountLibraryLabel='คลังบัญชี '+login;
+    if(management.some(item=>item.isOwner)){
+      addView('account-library',accountLibraryLabel,()=>renderAccountLibrary({spaces,management,content,status,node}));
+      const accountLibrary=destination('account-library',accountLibraryLabel,'folder');
+      if(requested==='account-library')accountLibrary.setAttribute('aria-current','page');
+      nav.append(accountLibrary);
+    }
     if(views.has('members'))adminGroups.push({id:'members',label:'สมาชิก',views:['members']});
     const rights=['tags','access','history','team'].filter(id=>views.has(id));
     if(rights.length)adminGroups.push({id:rights[0],label:'สิทธิ์การเข้าถึง',views:rights});
@@ -1019,7 +1083,9 @@ async function mountInvitations(spaces,settings,login){
     const previous=document.createElement('a');
     previous.href=libraryUrl(company);
     previous.textContent=requested==='trash'?'คลังโครงเอกสาร':displayName;
-    crumb.append(previous,' / '+(requested==='trash'?'ถังขยะ':requested==='integration'?'การเชื่อมต่อ API':'ดูแล Workspace'));
+    const sectionLabel=requested==='account-library'?accountLibraryLabel:
+      requested==='trash'?'ถังขยะ':requested==='integration'?'การเชื่อมต่อ API':'ดูแล Workspace';
+    crumb.append(previous,' / '+sectionLabel);
     page.append(crumb,title);
     if(group){
       if(group.views.length>1){
@@ -2250,6 +2316,9 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .workspace-related-link:hover{background:var(--selection)}
     .workspace-row-actions{flex-wrap:wrap}
     .workspace-view-content>.workspace-related-link{margin-bottom:14px}
+    .account-library-group+.account-library-group{margin-top:22px;padding-top:14px;border-top:1px solid var(--line)}
+    .account-library-group h2{color:var(--ink);font-size:17px;margin:0 0 4px}
+    .account-library-group .member-row a{flex:0 0 auto;padding:7px 11px}
     .integration-intro{padding-bottom:14px;margin-bottom:4px;border-bottom:1px solid var(--line)}
     .integration-intro h3{margin-top:0}
     .workspace-keys{padding-bottom:18px;margin-bottom:20px;border-bottom:1px solid var(--line)}

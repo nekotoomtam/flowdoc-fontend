@@ -48,7 +48,11 @@ const conflict = q('conflict'), previewPanel = q('preview'), previewStatus = q('
 const previous = q<HTMLButtonElement>('previous-page'), next = q<HTMLButtonElement>('next-page'), refreshPreview = q<HTMLButtonElement>('refresh-preview');
 const jump=q<HTMLInputElement>('jump-page');
 const sharedPreview=location.pathname==='/shared-preview';
-const paperOnly=!sharedPreview&&new URLSearchParams(location.search).get('view')==='paper';
+const editorQuery=new URLSearchParams(location.search);
+const company=editorQuery.get('company');
+const editorView=editorQuery.get('view');
+const paperOnly=!sharedPreview&&editorView==='paper';
+const readPreviewRequested=!sharedPreview&&Boolean(company)&&editorView==='preview';
 const paperVersion=paperOnly?new URLSearchParams(location.search).get('version'):null;
 const paperCover=paperOnly&&new URLSearchParams(location.search).get('cover')==='1';
 if(paperOnly)document.body.classList.add('library-paper');
@@ -58,13 +62,12 @@ const sharedPreviewHeaders:Record<string,string>=sharedPreview?{
   'X-FlowDoc-Preview-Session':crypto.randomUUID()
 }:{};
 const shareUnavailable='ลิงก์หมดอายุหรือถูกยกเลิกแล้ว กรุณาขอลิงก์ใหม่';
-const benchmark=!sharedPreview&&sessionStorage.getItem('flowdoc:benchmark-preview')==='1';
+const benchmark=!sharedPreview&&!readPreviewRequested&&sessionStorage.getItem('flowdoc:benchmark-preview')==='1';
 const canvasPreview=new URLSearchParams(location.search).get('previewRenderer')==='canvas';
 const resumablePreview=!sharedPreview&&new URLSearchParams(location.search).get('previewEngine')==='resume';
 const fullTrialTransport=new URLSearchParams(location.search).get('previewTransport')==='full'||
   sessionStorage.getItem('flowdoc:full-trial-transport')==='1';
 let pendingPage:AbortController|undefined;
-const company=new URLSearchParams(location.search).get('company');
 const editorApi=company?'/api/companies/'+encodeURIComponent(company)+'/drafts':'/api/editor-phase1/drafts';
 const editorLibraryLink=q<HTMLAnchorElement>('editor-library-link');
 if(company){
@@ -2994,8 +2997,11 @@ function closeRevokedDraft(){
   localParagraphInput.clear();
   q<HTMLTextAreaElement>('recovery-text').value=changed.join('\n\n');
   q('recovery-label').hidden=q('copy-recovery').hidden=!changed.length;
-  recovery.querySelector('[role=alert]')!.textContent=changed.length?'สิทธิ์เปิดโครงนี้สิ้นสุดลง เก็บข้อความที่แก้ก่อนออกจากหน้านี้':'สิทธิ์เปิดโครงนี้สิ้นสุดลง';
-  const home=document.createElement('a');home.href='/library.html?phase1=1';home.textContent='กลับคลังส่วนตัว';
+  recovery.querySelector('[role=alert]')!.textContent=changed.length?'สิทธิ์เปิดโครงนี้สิ้นสุดลง เก็บข้อความที่แก้ก่อนออกจากหน้านี้':
+    readPreviewRequested?'เปิด Preview ไม่ได้ กรุณาตรวจสิทธิ์จากคลังโครงเอกสาร':'สิทธิ์เปิดโครงนี้สิ้นสุดลง';
+  const home=document.createElement('a');
+  home.href=readPreviewRequested?(editorDetailsLink?.href??editorLibraryLink.href):'/library.html?phase1=1';
+  home.textContent=readPreviewRequested?(editorDetailsLink?'กลับรายละเอียดโครงเอกสาร':'กลับคลังโครงเอกสาร'):'กลับคลังส่วนตัว';
   recovery.append(home);recovery.hidden=false;
   document.querySelectorAll('dialog[open]').forEach(dialog=>(dialog as HTMLDialogElement).close());
   document.body.replaceChildren(recovery);document.title='สิทธิ์เปิดโครงสิ้นสุดลง · FlowDoc';
@@ -3179,6 +3185,7 @@ async function load() {
       window.parent.postMessage({type:'flowdoc-paper-ready',revision:data.revision,fingerprint:data.fingerprint},location.origin);return;
     }
     const openForReview=!draft&&company&&data.readOnly&&data.canReview;
+    const openForReader=!draft&&readPreviewRequested&&data.readOnly&&!data.canReview&&data.revision>0;
     previewInputsPending=true;
     showDraft(data);
     delete document.body.dataset.editorOpening;
@@ -3204,7 +3211,7 @@ async function load() {
     afterPaint('flowdoc:open-definition',started,{revision:data.revision});
     const offset=fromCard-performance.timeOrigin;
     if(fromCard&&offset<=started&&started-offset<20000)afterPaint('flowdoc:open-from-library',offset<0?0:offset,{revision:data.revision,navigationMs:offset<0?-offset:0});
-    if(openForReview&&draft.canReview&&!previewTab.disabled)changeMode('preview');
+    if(!previewTab.disabled&&((openForReview&&draft.canReview)||(openForReader&&draft.readOnly&&!draft.canReview)))changeMode('preview');
     else if(showingPreview)openPreview();
   }catch(error){
     if(sharedPreview){
@@ -3212,7 +3219,7 @@ async function load() {
       status.textContent=error instanceof Error&&error.message===shareUnavailable?shareUnavailable:'โหลด Preview ไม่สำเร็จ กรุณาลองใหม่';
     }else{
       q('retry-draft').hidden=paperOnly;
-      status.textContent='เปิดร่างไม่ได้ กรุณาลองอีกครั้ง';
+      status.textContent=readPreviewRequested?'เปิด Preview ไม่ได้ กรุณาลองใหม่หรือกลับรายละเอียดโครงเอกสาร':'เปิดร่างไม่ได้ กรุณาลองอีกครั้ง';
       if(paperOnly)window.parent.postMessage({type:'flowdoc-paper-failed'},location.origin);
     }
   }finally{
@@ -4139,6 +4146,7 @@ function queueWorkerPreview(trial:Trial,current:()=>boolean,usable:()=>boolean){
 async function loadPreview(trial?:Trial,current=()=>true,usable=current,structure=0,fields?:ReadonlyMap<string,HTMLTextAreaElement>) {
   if(!draft||pendingPreview||!showingPreview||(isDirty()&&!workingPreview()))return;
   const started=performance.now(), revision=draft.revision, fingerprint=draft.fingerprint;
+  const readerPreview=readPreviewRequested&&draft.readOnly&&!draft.canReview;
   clearPreviewIssue();issuePreviewId=undefined;
   const request=new AbortController();pendingPreview=request;
   refreshPreview.disabled=true;
@@ -4170,7 +4178,10 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     if(!usable()||pendingPreview!==request)return;
     if(response.status===409){
       if(workerActive||probing)disableWorker();
-      previewStatus.textContent='ฉบับนี้มี revision ใหม่กว่าในระบบ กรุณาโหลดฉบับล่าสุด';return;}
+      previewStatus.textContent=readerPreview?'ร่างเปลี่ยนแล้ว กรุณากลับรายละเอียดโครงเอกสารแล้วเปิด Preview อีกครั้ง':
+        'ฉบับนี้มี revision ใหม่กว่าในระบบ กรุณาโหลดฉบับล่าสุด';
+      return;
+    }
     if(!response.ok){
       if(workerActive||probing)disableWorker();
       const detail=data.issues?.slice(0,4).map(issue=>{
@@ -4179,12 +4190,16 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
           message==='Lookup name not found'?'ไม่พบชื่อในชุดอ้างอิง':message==='Lookup name is empty'?'ชื่อในชุดอ้างอิงว่าง':issue.code;
         return (issue.path??'ข้อมูล')+' · '+label;
       }).join(' / ');
-      if(pendingPreview===request&&current())previewStatus.textContent=response.status===410?shareUnavailable:
-        response.status===429?'Engine กำลังจัดหน้าอีกชุด ลองใหม่เมื่อพร้อม':
-        data.error==='invalid_image'?'เปิดภาพไม่ได้ กรุณาเลือกไฟล์ PNG หรือ JPEG ที่ถูกต้อง':
-        data.error==='resume_preview_disabled'?'แล็บนี้ยังไม่ได้เปิดการจัดหน้าต่อจากจุดพัก':
-        data.error==='font_not_ready'?'ฟอนต์ของโครงยังใช้จัดหน้าไม่ได้':
-        detail?'ตรวจค่าตัวแปร · '+detail:'จัดหน้าทดลองไม่สำเร็จ';
+      if(pendingPreview===request&&current()){
+        previewStatus.textContent=response.status===410?shareUnavailable:
+          response.status===429?'Engine กำลังจัดหน้าอีกชุด ลองใหม่เมื่อพร้อม':
+          data.error==='invalid_image'?'เปิดภาพไม่ได้ กรุณาเลือกไฟล์ PNG หรือ JPEG ที่ถูกต้อง':
+          data.error==='resume_preview_disabled'?'แล็บนี้ยังไม่ได้เปิดการจัดหน้าต่อจากจุดพัก':
+          data.error==='font_not_ready'?'ฟอนต์ของโครงยังใช้จัดหน้าไม่ได้':
+          readerPreview&&response.status>=500?'ระบบจัดหน้า Preview ยังไม่พร้อม กรุณาลองจัดหน้าใหม่':
+          detail?'ตรวจค่าตัวแปร · '+detail:'จัดหน้าทดลองไม่สำเร็จ';
+        if(readerPreview&&(response.status===429||response.status>=500))refreshPreview.hidden=false;
+      }
       return;
     }
     if(!response.ok||!data.pages?.length||data.revision!==revision||data.fingerprint!==fingerprint)throw Error('Preview unavailable');
@@ -4205,6 +4220,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     issuePreviewId=trial&&current()?data.previewId:undefined;
     previewHasBlankMarkers=!!trial?.blanks.length&&!data.blankMarkersOmitted;
     if(pendingPreview!==request)return;
+    if(readerPreview&&current())refreshPreview.hidden=true;
     const blankHint=data.blankMarkersOmitted?' · เติมช่องว่างได้จากแบบฟอร์ม':'';
     previewStatus.textContent=current()?(printAccurate?'หน้าที่จะออก PDF · ':'')+(working?'ตัวอย่างที่ยังไม่บันทึก · ':'ตัวอย่างฉบับร่าง · ')+data.pageCount+' หน้า'+blankHint:
       'แสดงผลจัดหน้าล่าสุดระหว่างพิมพ์ · กำลังจัดหน้าต่อ…';
@@ -4212,7 +4228,10 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
   }catch{
     if(!request.signal.aborted&&pendingPreview===request){
       if(workerActive||probing)disableWorker();
-      if(current())previewStatus.textContent='จัดหน้าทดลองไม่สำเร็จ ลองจัดหน้าใหม่อีกครั้ง';
+      if(current()){
+        previewStatus.textContent='จัดหน้าทดลองไม่สำเร็จ ลองจัดหน้าใหม่อีกครั้ง';
+        if(readerPreview)refreshPreview.hidden=false;
+      }
     }
   }finally{
     if(pendingPreview===request){pendingPreview=undefined;refreshPreview.disabled=false;showPreviewIssue();}
@@ -4486,7 +4505,11 @@ defineTab.addEventListener('click',()=>changeMode('define'));
 previous.addEventListener('click',()=>void goPage(pageIndex-1));
 next.addEventListener('click',()=>void goPage(pageIndex+1));
 jump.addEventListener('change',()=>{if(jump.checkValidity()&&jump.value)void goPage(Number(jump.value)-1);});
-refreshPreview.addEventListener('click',()=>{cancelPreview();void loadPreview();});
+refreshPreview.addEventListener('click',()=>{
+  cancelPreview();
+  if(readPreviewRequested&&trialForm)trialForm.refresh();
+  else void loadPreview();
+});
 function historyReplaceDraft(id:string){
   const params=new URLSearchParams({id});
   if(company)params.set('company',company);

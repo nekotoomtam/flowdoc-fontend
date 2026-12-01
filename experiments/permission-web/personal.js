@@ -229,19 +229,24 @@ async function mountInvitations(spaces,settings,login){
     if(!items.length)status.textContent='ยังไม่มีคำเชิญรอรับ';
     const invitationSpaces=[...spaces,...items.filter(item=>!spaces.some(space=>space.company===item.company))];
     for(const item of items){
-      const row=document.createElement('p');
+      const row=document.createElement('div');row.className='workspace-invitation-row';
       const label=workspaceLabel(invitationSpaces,item.company);
-      row.append(label+' เชิญคุณเข้าร่วมพื้นที่ทำงาน ');
+      const info=document.createElement('div'),name=document.createElement('strong'),detail=document.createElement('p');
+      name.textContent=label;detail.textContent='คำเชิญเข้าร่วม Workspace';
+      info.append(name,detail);
       const accept=button('รับคำเชิญ',async()=>{
         if(!await sendRequest(accept,'/api/invitations/'+encodeURIComponent(item.id)+'/accept','POST'))return;
         const link=document.createElement('a');
         workspaceReceipt(login,item.company,'joined');
-        link.href=libraryUrl(item.company);link.textContent='เปิด '+label;
-        row.replaceChildren('เข้าร่วมแล้ว · ',link);
+        link.href=libraryUrl(item.company);link.textContent='เปิด Workspace';
+        link.setAttribute('aria-label','เปิด '+label);link.className='workspace-related-link';
+        detail.textContent='เข้าร่วมแล้ว · เปิดดูโครงที่คุณมีสิทธิ์';
+        detail.setAttribute('role','status');
+        row.dataset.accepted='true';accept.replaceWith(link);link.focus({preventScroll:true});
         settings.upsertWorkspace({kind:'company',company:item.company,workspaceId:item.workspaceId,displayName:item.displayName});
         void updateCount();
       });
-      row.append(accept);content.append(row);
+      accept.className='primary';row.append(info,accept);content.append(row);
     }
   });
   bell.className='notification-toggle';bell.setAttribute('aria-haspopup','dialog');header.append(bell);
@@ -518,16 +523,29 @@ async function mountInvitations(spaces,settings,login){
       view.replaceChildren(fields,body);
       let request=0;
       let removal=null;
-      function renderAction(row,was){
+      function currentBlock(row,current){
+        if(row.action==='review'&&current?.review?.blocker==='independent_reviewer_required'){
+          return 'ผู้ตรวจต้องเป็นคนอื่น เพราะสมาชิกคนนี้ร่วมแก้ร่างปัจจุบัน';
+        }
+        if(row.action==='publish'&&row.allowed&&current){
+          if(!current.revision)return 'บันทึกร่างก่อนเผยแพร่';
+          if(current.review?.required&&!current.review.evidenceMatchesCurrent)return 'ต้องยืนยันตรวจร่างครั้งนี้ก่อนเผยแพร่';
+        }
+        if(row.action==='review'&&row.allowed&&current?.review?.blocker==='no_draft')return 'บันทึกร่างก่อนยืนยันตรวจร่าง';
+      }
+      function renderAction(row,was,current){
         const line=node('div','','access-row');
-        const status=row.allowed?(was?'คงสิทธิ์':'ได้สิทธิ์'):(was?'เสียสิทธิ์':'ไม่มีสิทธิ์');
+        const blocked=currentBlock(row,current);
+        const status=blocked?'ติดเงื่อนไข':row.allowed?(was?'คงสิทธิ์':'ได้สิทธิ์'):(was?'เสียสิทธิ์':'ไม่มีสิทธิ์');
         line.dataset.allowed=String(row.allowed);
+        if(blocked)line.dataset.blocked='true';
         line.append(node('strong',permissionName(row.action)),node('span',status,'access-state'));
         const sources=[...new Set(row.sources.map(source=>sourceText(source)+(source.via==='edit'&&row.action==='read'?' (จากสิทธิ์แก้ร่าง)':'')))];
         if(sources.length){
           const caption=row.action==='review'&&!row.allowed?'มีแท็กตรวจ แต่ยังขาดสิทธิ์เปิดอ่าน · ':'';
           line.append(node('small',caption+sources.join(' / '),'access-sources'));
         }
+        if(blocked)line.append(node('p',blocked,'access-condition'));
         return line;
       }
       async function load(message=''){
@@ -540,7 +558,9 @@ async function mountInvitations(spaces,settings,login){
         const memberLogin=member.value;
         const personPath=base+'/members/'+encodeURIComponent(memberLogin);
         const query=removal?'?'+new URLSearchParams({removeKind:removal.kind,issuer:removal.issuer,tag:removal.tag}):'';
-        body.textContent='กำลังตรวจสิทธิ์…';
+        const pending=node('p','กำลังตรวจสิทธิ์…','access-scope');
+        pending.setAttribute('role','status');
+        body.append(pending);
         const response=await fetch(personPath+'/document-access/'+encodeURIComponent(doc.value)+query).catch(()=>null);
         if(!view.isConnected||token!==request)return;
         if(!response?.ok){
@@ -560,7 +580,7 @@ async function mountInvitations(spaces,settings,login){
         }
         picker.onchange=()=>{removal=picker.value===''?null:state.removals[Number(picker.value)];void load();};
         options.append(picker);
-        if(state.removals.length)body.append(options);
+        if(state.removals.length){options.classList.add('access-removal-picker');body.append(options);}
         const list=node('div','','access-results');
         const previous=new Map(state.actions.map(row=>[row.action,row.allowed]));
         const rights=removal?state.after:state.actions;
@@ -575,8 +595,34 @@ async function mountInvitations(spaces,settings,login){
           const rest=rights.filter(row=>!row.allowed&&!previous.get(row.action));
           for(const row of [...lost,...remaining,...rest])list.append(renderAction(row,previous.get(row.action)));
         }else{
-          body.append(heading('สิทธิ์ของ '+memberLogin));
-          for(const row of rights)list.append(renderAction(row,false));
+          const overview=node('div','','access-overview');
+          const identity=node('div');
+          identity.append(heading('สิทธิ์ของ '+memberLogin),node('p',state.document.name,'access-document'));
+          if(state.current?.revision){
+            const review=state.current.review;
+            const reviewStatus=review?.evidenceMatchesCurrent?' · ตรวจแล้ว':review?.required?' · รอตรวจ':'';
+            identity.append(node('small','ร่างที่บันทึกครั้งที่ '+state.current.revision+reviewStatus,'access-revision'));
+          }
+          overview.append(identity);
+          if(space.isOwner&&space.members?.some(m=>m.login===memberLogin&&m.accepted&&!m.isOwner)){
+            const grant=node('a','มอบสิทธิ์','workspace-related-link');
+            grant.href=workspaceRoute(company,'members',{memberId:memberLogin,giveAccess:'1'});
+            overview.append(grant);
+          }
+          body.append(overview);
+          for(const [label,actions] of [
+            ['การมองเห็น',['list','read','versions']],
+            ['การทำงานกับร่าง',['edit','review']],
+            ['การเผยแพร่',['publish','pin']]
+          ]){
+            const group=node('section','','access-action-group');
+            group.append(node('h4',label));
+            for(const action of actions){
+              const row=rights.find(item=>item.action===action);
+              if(row)group.append(renderAction(row,false,state.current));
+            }
+            list.append(group);
+          }
         }
         body.append(list);
         if(removal){
@@ -612,18 +658,109 @@ async function mountInvitations(spaces,settings,login){
       title.textContent='เชิญสมาชิก';
       status.textContent='';
       const form=document.createElement('form'),field=document.createElement('label'),login=document.createElement('input');
-      field.textContent='ชื่อบัญชี FlowDoc';login.required=true;login.placeholder='กรอกชื่อบัญชี';field.append(login);
-      const submit=document.createElement('button');submit.textContent='ส่งคำเชิญ';submit.className='primary';
-      form.append(field,submit);form.onsubmit=async e=>{
+      form.className='workspace-people-invite';
+      field.textContent='ชื่อบัญชี FlowDoc';login.required=true;login.autocomplete='off';login.placeholder='กรอกชื่อบัญชีที่มีอยู่';field.append(login);
+      const submit=document.createElement('button');submit.type='submit';submit.textContent='ส่งคำเชิญ';submit.className='primary';
+      const commands=node('div','','workspace-people-actions');
+      commands.append(button('กลับไปรายชื่อ',roster),submit);
+      form.append(field,node('p','เมื่อผู้รับตอบรับจากกระดิ่งคำเชิญ คุณจะให้สิทธิ์กับโครงที่เขาต้องใช้ได้','workspace-people-muted'),commands);
+      form.onsubmit=async e=>{
         e.preventDefault();const name=login.value.trim();if(!name)return login.focus({preventScroll:true});
         const result=await send(submit,base+'/invitations','POST',{login:name});
         if(result){
           const latest=await roster();
-          if(latest)status.textContent=result===201?'ส่งคำเชิญให้ '+name+' แล้ว':
-            latest.members.some(m=>m.login===name&&m.accepted)?name+' เป็นสมาชิกอยู่แล้ว':name+' มีคำเชิญรอตอบรับอยู่แล้ว';
+          if(latest){
+            status.textContent=result===201?'ส่งคำเชิญให้ '+name+' แล้ว · รอตอบรับ':
+              latest.members.some(m=>m.login===name&&m.accepted)?name+' เป็นสมาชิกอยู่แล้ว':name+' มีคำเชิญรอตอบรับอยู่แล้ว';
+            title.focus({preventScroll:true});
+          }
         }
       };
-      content.replaceChildren(button('‹ กลับไปที่รายชื่อ',roster),form);login.focus({preventScroll:true});
+      content.replaceChildren(form);login.focus({preventScroll:true});
+    }
+    function documentScopeLabels(docs){
+      const counts=new Map();
+      for(const {name} of docs)counts.set(name,(counts.get(name)??0)+1);
+      return new Map(docs.map(({id,name})=>[id,counts.get(name)>1?name+' · '+id.slice(0,8):name]));
+    }
+    function describeScopes(rules,docs){
+      const names=documentScopeLabels(docs);
+      const list=node('dl','','workspace-people-scopes');
+      for(const rule of rules.filter(rule=>rule.all||rule.docs.length)){
+        const scope=rule.action==='create'?'พื้นที่ทำงานนี้':rule.all?'ทุกโครง รวมโครงใหม่':
+          rule.docs.map(id=>names.get(id)??id).join(' · ');
+        list.append(node('dt',permissionName(rule.action)),node('dd',scope));
+      }
+      return list;
+    }
+    function openMemberAccess(latest,member,suggestedTag){
+      title.textContent='สิทธิ์ของ '+member.login;
+      status.textContent='';
+      const toolbar=node('div','','workspace-people-toolbar');
+      toolbar.append(node('p','เลือกแท็กที่จะมอบใน '+displayName,'workspace-people-muted'),button('กลับไปรายชื่อ',roster));
+      const tags=node('div','','workspace-people-grants');
+      const creatable=latest.canCreateTag&&latest.documentScopes;
+      if(creatable){
+        const link=destination('tags','สร้างชุดสิทธิ์');
+        link.href=workspaceRoute(company,'tags',{memberId:member.login,newTag:'1'});
+        link.classList.add('workspace-related-link');toolbar.append(link);
+      }
+      content.replaceChildren(toolbar,tags);
+      const manageable=[...latest.tags].sort((left,right)=>Number(right===suggestedTag)-Number(left===suggestedTag));
+      const assignable=manageable.some(tag=>!member.tags.includes(tag)&&latest.tagActions?.[tag]?.length);
+      if(!assignable)tags.append(node('p',creatable?'ยังไม่มีแท็กพร้อมมอบเพิ่มเติม สร้างชุดสิทธิ์แล้วกลับมาเลือกได้':'ยังไม่มีแท็กพร้อมมอบเพิ่มเติม','workspace-people-muted'));
+      let pending;
+      async function confirmGrant(tag,info,trigger){
+        pending?.remove();
+        const review=node('div','','workspace-people-grant-review');
+        const feedback=node('p');
+        feedback.setAttribute('role','status');
+        review.append(feedback);info.append(review);pending=review;
+        if(latest.isOwner&&latest.documentScopes){
+          feedback.textContent='กำลังอ่านขอบเขตของแท็ก…';
+          const response=await fetch(base+'/tag-scopes?tag='+encodeURIComponent(tag)).catch(()=>null);
+          if(!review.isConnected)return;
+          if(!response?.ok){feedback.textContent='อ่านขอบเขตไม่สำเร็จ กดลองให้สิทธิ์อีกครั้ง';return;}
+          const {rules,docs}=await response.json();
+          if(!review.isConnected)return;
+          const scope=describeScopes(rules,docs);
+          if(!scope.childElementCount){feedback.textContent='แท็กนี้ยังไม่มีสิทธิ์ที่ใช้งานได้';return;}
+          review.append(scope);
+        }
+        feedback.textContent='มอบแท็ก '+tagName(tag)+' ให้ '+member.login+'?';
+        const commands=node('div','','workspace-people-actions');
+        const cancel=button('ยกเลิก',()=>{review.remove();trigger.focus();});
+        const confirm=button('ยืนยันให้สิทธิ์',async()=>{
+          const locked=[cancel,...tags.querySelectorAll('.workspace-people-grant>button:enabled')];
+          for(const control of locked)control.disabled=true;
+          const ok=await send(confirm,base+'/members/'+encodeURIComponent(member.login)+'/tags/'+encodeURIComponent(tag),'PUT');
+          for(const control of locked)control.disabled=false;
+          if(!ok||!review.isConnected)return;
+          if(await roster())status.textContent='มอบแท็ก '+tagName(tag)+' ให้ '+member.login+' แล้ว';
+          title.focus({preventScroll:true});
+        });
+        confirm.className='primary';
+        commands.append(cancel,confirm);review.append(commands);confirm.focus({preventScroll:true});
+      }
+      for(const tag of manageable){
+        const active=member.tags.includes(tag);
+        const line=node('div','','member-row workspace-people-grant');
+        const info=node('div');
+        const actions=latest.tagActions?.[tag];
+        const abilities=node('small',actions?.length?actions.map(permissionName).join(' · '):'ยังไม่ได้กำหนดความสามารถ');
+        abilities.id='company-tag-ability-'+tags.children.length;
+        info.append(node('strong',tagName(tag)),abilities);
+        const change=button(active?'ถอนแท็ก':'มอบแท็ก',()=>{
+          if(active)void confirmDirectTag(member.login,tag);
+          else void confirmGrant(tag,info,change);
+        });
+        change.disabled=!Array.isArray(actions)||(!active&&!actions.length);
+        change.classList.toggle('primary',!active&&tag===suggestedTag&&!change.disabled);
+        change.setAttribute('aria-describedby',abilities.id);
+        change.setAttribute('aria-label',change.textContent+' '+tagName(tag));
+        line.append(info,change);tags.append(line);
+      }
+      title.focus({preventScroll:true});
     }
     async function roster(){
       title.textContent=label;status.textContent='กำลังโหลดรายชื่อ…';
@@ -632,74 +769,58 @@ async function mountInvitations(spaces,settings,login){
       content.replaceChildren();
       if(!latest?.members){status.textContent='โหลดรายชื่อไม่ได้';content.append(button('ลองอีกครั้ง',roster));return;}
       status.textContent='';
-      if(latest.canInvite){const invite=button('เชิญสมาชิก',inviteForm);invite.className='primary';content.append(invite);}
+      const toolbar=node('div','','workspace-people-toolbar');
+      toolbar.append(node('p','ดูคำเชิญและสิทธิ์ที่ Workspace มอบให้สมาชิก','workspace-people-muted'));
+      if(latest.canInvite){const invite=button('เชิญสมาชิก',inviteForm);invite.className='primary';toolbar.append(invite);}
+      const people=node('div','','workspace-people-roster');
+      content.append(toolbar,people);
       const controls=latest.isOwner&&space.documentScopes?await import('/company-offboarding.js'):null;
-      const offboard=args=>controls.offboardingControl({company:displayName,base,title,content,status,button,back:roster,...args});
-      for(const accepted of [true,false]){
-        const members=latest.members.filter(m=>m.accepted===accepted);
+      if(!people.isConnected)return latest;
+      const offboard=args=>controls.offboardingControl({company:displayName,base,title,content,status,button,back:roster,permissionName,tagName,...args});
+      const direct=m=>m.tags.some(tag=>!Array.isArray(latest.tagActions?.[tag])||latest.tagActions[tag].length);
+      const groups=[
+        ['owner','เจ้าของพื้นที่',m=>m.isOwner],
+        ['needs-access','รอให้สิทธิ์',m=>!m.isOwner&&m.accepted&&!direct(m)],
+        ['ready','สมาชิกที่มีสิทธิ์',m=>!m.isOwner&&m.accepted&&direct(m)],
+        ['pending','คำเชิญรอตอบรับ',m=>!m.isOwner&&!m.accepted],
+      ];
+      for(const [kind,groupName,include] of groups){
+        const members=latest.members.filter(include);
         if(!members.length)continue;
-        content.append(heading((accepted?'สมาชิก':'รอตอบรับ')+' · '+members.length));
+        const group=node('section','','workspace-people-group');
+        group.dataset.memberGroup=kind;
+        const label=node('h2',groupName),count=node('span',String(members.length),'workspace-people-count');
+        const groupHeader=node('header','','workspace-people-group-title');
+        groupHeader.append(label,count);group.append(groupHeader);people.append(group);
         for(const m of members){
-          const row=document.createElement('div'),person=document.createElement('div'),name=document.createElement('strong'),sub=document.createElement('small');
-          row.className='member-row';name.textContent=m.login;sub.textContent=accepted?[...(m.isOwner?['เจ้าของพื้นที่']:[]),...m.tags.map(tagName)].join(' · ')||'ยังไม่มีแท็กจากพื้นที่':'ส่งคำเชิญแล้ว';
-          person.append(name,sub);row.append(person);content.append(row);
-          const actions=document.createElement('div');actions.className='workspace-row-actions';
-          if(accepted&&canAudit&&!m.isOwner){
+          const row=node('div','','member-row workspace-people-row');
+          const person=node('div','','workspace-people-person');
+          const avatar=node('span',Array.from(m.login)[0]?.toLocaleUpperCase(),'workspace-people-avatar');
+          avatar.setAttribute('aria-hidden','true');
+          const info=node('div','','workspace-people-person-info');
+          const sub=m.isOwner?'มีสิทธิ์จากสถานะเจ้าของ':!m.accepted?'รอผู้รับตอบรับจากกระดิ่งคำเชิญ':
+            direct(m)?'แท็กที่ Workspace มอบให้':'ยังไม่มีสิทธิ์ที่ Workspace มอบโดยตรง';
+          info.append(node('strong',m.login),node('small',sub));
+          if(m.accepted&&!m.isOwner&&m.tags.length){
+            const chips=node('div','','workspace-people-tags');
+            for(const tag of m.tags)chips.append(node('span',tagName(tag)));
+            info.append(chips);
+          }
+          person.append(avatar,info);row.append(person);group.append(row);
+          const actions=node('div','','workspace-row-actions workspace-people-actions');
+          if(m.accepted&&!m.isOwner&&(latest.tags.length||latest.canCreateTag&&latest.documentScopes)){
+            const edit=button(direct(m)?'จัดการสิทธิ์':'ให้สิทธิ์',()=>openMemberAccess(latest,m));
+            edit.setAttribute('aria-label',edit.textContent+' '+m.login);
+            if(!direct(m))edit.className='primary';
+            actions.append(edit);
+          }
+          if(m.accepted&&canAudit&&!m.isOwner){
             const access=destination('access','ตรวจสิทธิ์','list');
             access.href=workspaceRoute(company,'access',{memberId:m.login});
             access.setAttribute('aria-label','ตรวจสิทธิ์ของ '+m.login);
             access.classList.add('workspace-related-link');actions.append(access);
           }
           row.append(actions);
-          if(accepted&&latest.tags.length){
-            const edit=button('จัดการแท็ก',()=>{
-              title.textContent='แท็กของ '+m.login;status.textContent='';
-              content.replaceChildren(button('‹ กลับไปที่รายชื่อ',roster),heading('แท็กที่ '+displayName+' มอบให้'));
-              if(m.isOwner){const note=document.createElement('p');note.textContent='สิทธิ์เจ้าของพื้นที่คงอยู่แม้ถอนแท็กทั้งหมด';content.append(note);}
-              const explorer=document.createElement('div'),tags=document.createElement('div');
-              const {preview,show}=capabilityPreview();
-              explorer.className='capability-explorer';tags.className='capability-tags';
-              explorer.append(tags,preview);content.append(explorer);
-              let selected;
-              function explain(control,action,label){
-                if(control===selected)return;
-                selected?.setAttribute('aria-pressed','false');selected=control;control.setAttribute('aria-pressed','true');
-                show(action,label);
-              }
-              for(const tag of latest.tags){
-                const active=m.tags.includes(tag),line=document.createElement('div'),name=document.createElement('strong');
-                line.className='member-row';name.textContent=tagName(tag);
-                const info=document.createElement('div'),abilities=document.createElement('small');
-                const actions=latest.tagActions?.[tag];
-                const ordered=Array.isArray(actions)?actions:[];
-                abilities.className='capability-list';
-                if(!ordered.length)abilities.textContent=Array.isArray(actions)?'ยังไม่ได้กำหนดความสามารถ':'โหลดความสามารถของแท็กไม่ได้';
-                for(const action of ordered){
-                  const label=permissionName(action);
-                  const control=button(label,()=>explain(control,action,label));
-                  control.setAttribute('aria-pressed','false');
-                  control.onpointerenter=e=>{if(e.pointerType==='mouse')explain(control,action,label);};
-                  control.onfocus=()=>explain(control,action,label);
-                  abilities.append(control);
-                  if(!selected)explain(control,action,label);
-                }
-                abilities.id='company-tag-ability-'+tags.children.length;
-                info.append(name,abilities);
-                const change=button(active?'ถอนแท็ก':'มอบแท็ก',async()=>{
-                  if(active){
-                    await confirmDirectTag(m.login,tag);
-                    return;
-                  }
-                  if(await send(change,base+'/members/'+encodeURIComponent(m.login)+'/tags/'+encodeURIComponent(tag),'PUT')){
-                    await roster();status.textContent=(active?'ถอน':'มอบ')+'แท็ก'+tagName(tag)+' · '+m.login;
-                  }
-                });
-                change.disabled=!Array.isArray(actions);
-                change.setAttribute('aria-describedby',abilities.id);
-                change.setAttribute('aria-label',change.textContent+tagName(tag));line.append(info,change);tags.append(line);
-              }
-            });edit.setAttribute('aria-label','จัดการแท็กของ '+m.login);actions.append(edit);
-          }
           if(controls&&!m.isOwner){
             const more=document.createElement('details'),trigger=document.createElement('summary');
             more.className='workspace-row-menu';trigger.textContent='⋯';
@@ -717,8 +838,10 @@ async function mountInvitations(spaces,settings,login){
       }
       if(controls){
         const teams=await fetch(base+'/offboarding/teams').catch(()=>null);
+        if(!people.isConnected)return latest;
         if(!teams?.ok){status.textContent='โหลดทีมที่ได้รับมอบหมายไม่ได้';return latest;}
         const {teams:items}=await teams.json();
+        if(!people.isConnected)return latest;
         if(items.length){content.append(heading('ทีมที่ได้รับมอบหมาย'));for(const team of items)content.append(offboard({team}));}
       }
       return latest;
@@ -809,12 +932,19 @@ async function mountInvitations(spaces,settings,login){
     }
     if(space){
       if(space.members)addView('members','สมาชิก',async()=>{
-        await roster();
+        const latest=await roster();
         const url=new URL(location.href);
-        if(space.canInvite&&url.searchParams.get('invite')==='1'){
+        if(latest?.canInvite&&url.searchParams.get('invite')==='1'){
           url.searchParams.delete('invite');
           history.replaceState(history.state,'',url);
           inviteForm();
+        }else if(latest&&url.searchParams.get('giveAccess')==='1'){
+          const member=latest.members.find(item=>item.login===url.searchParams.get('memberId')&&item.accepted&&!item.isOwner);
+          const tag=url.searchParams.get('accessTag');
+          for(const key of ['giveAccess','memberId','accessTag'])url.searchParams.delete(key);
+          history.replaceState(history.state,'',url);
+          if(member&&(latest.tags.length||latest.canCreateTag&&latest.documentScopes))openMemberAccess(latest,member,tag);
+          else status.textContent='สมาชิกหรือสิทธิ์จัดการเปลี่ยนไป กรุณาตรวจรายชื่อล่าสุด';
         }
       });
       if(canAudit){
@@ -825,20 +955,28 @@ async function mountInvitations(spaces,settings,login){
       }
     }
     if(space&&(space.tags.length||space.canCreateTag))addView('tags','แท็กและสิทธิ์',async()=>{
-      async function list(){
+      const opening=new URLSearchParams(location.search);
+      const accessRecipient=opening.get('newTag')==='1'?opening.get('memberId'):null;
+      async function list(recipient=null){
         const r=await fetch('/api/company-management').catch(()=>null);
         const fresh=r?.ok?(await r.json()).items.find(x=>x.company===company):null;
         content.replaceChildren();
-        if(!fresh){status.textContent='โหลดแท็กไม่ได้';content.append(button('ลองอีกครั้ง',list));return;}
+        if(!fresh){status.textContent='โหลดแท็กไม่ได้';content.append(button('ลองอีกครั้ง',()=>list(recipient)));return;}
         title.textContent='แท็กและสิทธิ์';
-        async function editTag(tag){
+        async function editTag(tag,member=null){
           let scoped;
           if(fresh.documentScopes){
             const response=await fetch(base+'/tag-scopes?tag='+encodeURIComponent(tag??'')).catch(()=>null);
             if(!response?.ok){status.textContent='โหลดขอบเขตโครงเอกสารไม่ได้';return;}
             scoped=await response.json();
           }
-          title.textContent=tag?'แก้สิทธิ์ · '+tag:'สร้างแท็ก';content.replaceChildren(button('‹ กลับไปที่แท็ก',list));status.textContent='';
+          title.textContent=tag?'แก้สิทธิ์ · '+tag:'สร้างแท็ก';
+          const back=member?destination('members','กลับไปให้สิทธิ์ '+member.login):button('กลับไปที่แท็ก',()=>list());
+          if(member){
+            back.href=workspaceRoute(company,'members',{memberId:member.login,giveAccess:'1'});
+            back.classList.add('workspace-related-link');
+          }
+          content.replaceChildren(back);status.textContent='';
           const form=document.createElement('form'),label=document.createElement('label'),input=document.createElement('input');
           label.textContent='ชื่อแท็ก';input.required=true;input.maxLength=80;input.value=tag??'';input.readOnly=Boolean(tag);label.append(input);form.append(label);
           form.className='tag-builder';
@@ -940,8 +1078,13 @@ async function mountInvitations(spaces,settings,login){
           dependency.textContent='การตรวจร่างต้องมีสิทธิ์เปิดโครงด้วย ซึ่งรับจากแท็กอื่นได้';editorPage.append(dependency);
           const count=document.createElement('small');
           count.setAttribute('role','status');
-          const updateCount=()=>{count.textContent='เลือก '+(scoped?selectors.map(get=>get()).filter(r=>r.all||r.docs.length).length:choices.filter(box=>box.checked).length)+' สิทธิ์';};
-          groups.addEventListener('change',updateCount);updateCount();
+          let scopeReview,sourceSelect;
+          const updateCount=()=>{
+            const rules=scoped?selectors.map(get=>get()).filter(rule=>rule.all||rule.docs.length):[];
+            count.textContent='เลือก '+(scoped?rules.length:choices.filter(box=>box.checked).length)+' สิทธิ์';
+            if(scopeReview)scopeReview.replaceChildren(rules.length?describeScopes(rules,scoped.docs):node('p','ยังไม่ได้เลือกสิทธิ์','workspace-people-muted'));
+          };
+          groups.addEventListener('change',updateCount);
           if(scoped){
             const fields=document.createElement('div'),source=document.createElement('label'),select=document.createElement('select');
             fields.className='tag-fields';source.textContent='ใช้สิทธิ์จากแท็กต้นแบบ';
@@ -952,22 +1095,95 @@ async function mountInvitations(spaces,settings,login){
               for(const apply of applyRules)apply(rules);
               updateCount();
             };
+            sourceSelect=select;
             source.append(select);form.prepend(fields);fields.append(label,source);
           }
-          const submit=document.createElement('button');submit.textContent='บันทึกแท็ก';submit.className='primary';
-          const reload=button('โหลดสิทธิ์ล่าสุด',()=>editTag(tag));
+          if(scoped&&!tag){
+            if(member)form.prepend(node('p','สร้างแท็กสำหรับ '+member.login+' แล้วกลับไปยืนยันการมอบสิทธิ์','workspace-people-muted'));
+            const presets=[
+              {label:'ผู้แก้ร่าง',actions:['list','edit']},
+              {label:'ผู้ตรวจร่าง',actions:['list','read','review']},
+              {label:'ผู้เผยแพร่',actions:['list','read','publish']},
+            ].filter(preset=>preset.actions.every(action=>scoped.actions.includes(action)));
+            if(presets.length&&scoped.docs.length){
+              const panel=node('fieldset','','access-preset');
+              panel.append(node('legend','ชุดสิทธิ์เริ่มต้น'));
+              const role=node('label','เลือกชุดสิทธิ์','access-preset-role'),preset=node('select');
+              preset.add(new Option('เลือกชุดสิทธิ์',''));
+              preset.setAttribute('aria-label','เลือกชุดสิทธิ์');
+              for(const [index,item] of presets.entries())preset.add(new Option(item.label,String(index)));
+              role.append(preset);
+              const documentChoices=node('div','','access-preset-docs');
+              const docLabels=documentScopeLabels(scoped.docs);
+              const checks=scoped.docs.map(doc=>{
+                const input=node('input'),field=node('label');
+                input.type='checkbox';input.value=doc.id;field.append(input,docLabels.get(doc.id));
+                documentChoices.append(field);return input;
+              });
+              const feedback=node('p','','workspace-people-muted');
+              feedback.setAttribute('role','status');
+              const apply=button('ใส่สิทธิ์ในแท็ก',()=>{
+                const selection=presets[Number(preset.value)];
+                const docs=checks.filter(box=>box.checked).map(box=>box.value);
+                if(preset.value===''||!docs.length)return;
+                const rules=selection.actions.map(action=>({action,all:false,docs}));
+                for(const load of applyRules)load(rules);
+                sourceSelect.value='';
+                updateCount();
+                feedback.textContent='เลือกสิทธิ์แบบ '+selection.label+' สำหรับ '+docs.length+' โครงแล้ว';
+              });
+              const update=()=>{
+                const selection=preset.value===''?null:presets[Number(preset.value)];
+                apply.disabled=!selection||!checks.some(box=>box.checked);
+                feedback.textContent=selection?selection.actions.map(permissionName).join(' · '):'กำหนดสิทธิ์ด้วยตัวเองได้จากรายการด้านล่าง';
+              };
+              preset.onchange=update;documentChoices.onchange=update;update();
+              const docsGroup=node('div','','access-preset-documents');
+              const docsLabel=node('strong','โครงที่ให้สิทธิ์');docsLabel.id='access-preset-docs-label';
+              documentChoices.setAttribute('role','group');
+              documentChoices.setAttribute('aria-labelledby',docsLabel.id);
+              docsGroup.append(docsLabel,documentChoices);
+              panel.append(role,docsGroup,feedback,apply);form.insertBefore(panel,explorer);
+              const custom=node('details','','access-preset-custom');
+              custom.append(node('summary','ปรับสิทธิ์รายรายการ'));
+              explorer.before(custom);custom.append(explorer);
+            }
+            const review=node('section','','workspace-people-scope-review');
+            scopeReview=node('div');review.append(node('h3','ขอบเขตที่จะบันทึก'),scopeReview);form.append(review);
+          }
+          updateCount();
+          const submit=document.createElement('button');submit.type='submit';submit.textContent='บันทึกแท็ก';submit.className='primary';
+          const reload=button('โหลดสิทธิ์ล่าสุด',()=>editTag(tag,member));
           reload.hidden=true;
           const footer=document.createElement('footer');footer.append(count,reload,submit);form.append(footer);content.append(form);input.focus();
           form.onsubmit=async e=>{
             e.preventDefault();
+            if(submit.disabled)return;
+            const rules=scoped?selectors.map(get=>get()):[];
+            if(member&&!rules.some(rule=>rule.all||rule.docs.length)){
+              status.textContent='เลือกสิทธิ์ให้แท็กนี้ก่อนบันทึก';
+              return;
+            }
             const onConflict=code=>{
               if(code==='TAG_NAME_TAKEN')input.focus();
               if(code==='TAG_RULES_CHANGED'){reload.hidden=false;reload.focus();}
             };
-            const ok=scoped?await send(submit,base+'/tag-scopes','PUT',{name:input.value,create:!tag,revision:scoped.revision,rules:selectors.map(get=>get())},onConflict)
+            const ok=scoped?await send(submit,base+'/tag-scopes','PUT',{name:input.value,create:!tag,revision:scoped.revision,rules},onConflict)
               :await send(submit,base+'/tags','POST',{name:input.value,actions:choices.filter(c=>c.checked).map(c=>c.value)},onConflict);
-            if(ok){await list();status.textContent='บันทึกแท็กแล้ว';}
+            if(ok){
+              if(member){
+                location.assign(workspaceRoute(company,'members',{memberId:member.login,giveAccess:'1',accessTag:input.value.trim()}));
+              }else{await list();status.textContent='บันทึกแท็กแล้ว';}
+            }
           };
+        }
+        if(recipient&&fresh.canCreateTag&&fresh.documentScopes){
+          const member=fresh.members.find(item=>item.login===recipient&&item.accepted&&!item.isOwner);
+          const url=new URL(location.href);
+          for(const key of ['newTag','memberId'])url.searchParams.delete(key);
+          history.replaceState(history.state,'',url);
+          if(member){await editTag(null,member);return;}
+          status.textContent='สมาชิกเปลี่ยนไป กรุณาตรวจรายชื่อก่อนสร้างแท็ก';
         }
         if(fresh.canCreateTag){
           const create=button('สร้างแท็ก',()=>editTag(null));create.className='primary';content.append(create);
@@ -1011,7 +1227,7 @@ async function mountInvitations(spaces,settings,login){
           }content.append(row);
         }
       }
-      await list();
+      await list(accessRecipient);
     });
 
     if(context.canReadGuide)addView('integration','การเชื่อมต่อ API',async()=>{
@@ -2095,6 +2311,28 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .access-row+.access-row{border-top:1px solid var(--line)}
     .access-state{grid-column:3;grid-row:1;color:var(--muted)}
     .access-row[data-allowed=true] .access-state{color:var(--action)}
+    .access-row[data-blocked=true] .access-state{background:var(--warning-bg);color:var(--warning);padding:2px 7px;border-radius:5px}
+    .access-condition{grid-column:1/-1;color:var(--warning);font-size:13px;margin:0 0 2px}
+    .access-overview{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 16px;margin:10px 0;border:1px solid var(--line);border-radius:11px;background:var(--surface-subtle)}
+    .access-overview h3{margin:0;overflow-wrap:anywhere}
+    .workspace-invitation-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:12px 14px;margin-bottom:8px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:10px}
+    .workspace-invitation-row[data-accepted=true]{border-color:var(--selection-border)}
+    .workspace-invitation-row strong{color:var(--ui-content-ink);overflow-wrap:anywhere}
+    .workspace-invitation-row p{margin:2px 0 0;color:var(--muted)}
+    .access-document{margin:3px 0 1px;color:var(--ui-content-ink);overflow-wrap:anywhere}
+    .access-revision{color:var(--muted)}
+    .access-removal-picker{max-width:25rem;margin-bottom:12px}
+    .access-action-group{margin-top:12px;padding:10px 14px;border:1px solid var(--line);border-radius:11px}
+    .access-action-group h4{margin:0 0 4px;padding-bottom:5px;border-bottom:1px solid var(--line);font-size:14px}
+    .workspace-offboarding{max-width:44rem}
+    .workspace-offboarding section{display:grid;gap:8px}
+    .workspace-offboard-impact{display:grid;gap:8px;margin:12px 0}
+    .workspace-offboard-impact aside{padding:13px 15px;border:1px solid var(--line);border-radius:10px;background:var(--surface-subtle)}
+    .workspace-offboard-impact :is(h3,p,ul){margin:0}
+    .workspace-offboard-impact ul{padding-inline-start:1.25em;color:var(--muted);overflow-wrap:anywhere}
+    .workspace-offboard-impact .offboard-warning{background:var(--warning-bg);color:var(--warning);border-color:var(--warning-edge)}
+    .workspace-offboard-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+    .workspace-offboard-actions .offboard-confirm:enabled{color:var(--error);border-color:var(--error-edge);background:var(--error-bg);font-weight:700}
     .access-sources{grid-column:2;grid-row:1;overflow-wrap:anywhere}
     .access-scope{color:var(--muted);font-size:14px}
     .access-footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -2251,6 +2489,56 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .workspace-view>[role=status]{border:0;padding:0 0 12px}
     .workspace-view .member-row strong{font-size:15px}
     .workspace-view .member-row small,.workspace-view .access-row{font-size:14px}
+    .workspace-people-toolbar,.workspace-people-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+    .workspace-people-toolbar{justify-content:flex-end;padding-bottom:14px}
+    .workspace-people-toolbar>p{flex:1;min-width:min(230px,100%);margin:0}
+    .workspace-people-muted{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+    .workspace-people-roster{display:grid;gap:14px}
+    .workspace-people-group,.workspace-people-grants{min-width:0;border:1px solid var(--line);border-radius:12px}
+    .workspace-people-group-title{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--surface-subtle);border-radius:11px 11px 0 0}
+    .workspace-people-group-title h2{margin:0;font-size:14px;font-weight:700;color:var(--ui-content-ink)}
+    .workspace-people-count,.workspace-people-tags span{padding:1px 8px;border:1px solid var(--line);border-radius:999px;color:var(--muted);background:var(--ui-panel);font-size:12px}
+    .workspace-people-group[data-member-group=needs-access] .workspace-people-group-title{background:var(--selection);border-color:var(--selection-border)}
+    .workspace-view .workspace-people-row,.workspace-view .workspace-people-grant{padding:12px 14px}
+    .workspace-people-person{display:flex;align-items:center;gap:10px;flex:1}
+    .workspace-people-person-info{min-width:0}
+    .workspace-people-avatar{width:34px;height:34px;display:grid;place-items:center;flex:none;border-radius:50%;background:var(--selection);color:var(--selection-text);font-weight:700}
+    .workspace-people-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+    .workspace-people-invite{display:grid;gap:10px;max-width:480px}
+    .workspace-people-invite label,.access-preset-role{display:grid;gap:5px;font-weight:650}
+    .workspace-people-invite .workspace-people-actions{justify-content:flex-end}
+    .workspace-people-invite p,.access-preset p{margin:0}
+    .workspace-people-grants:empty{display:none}
+    .workspace-people-grants>.workspace-people-muted{margin:0;padding:12px 14px}
+    .workspace-people-grant{align-items:flex-start!important}
+    .workspace-people-grant>div{flex:1}
+    .workspace-people-grant-review,.workspace-people-scope-review{display:grid;gap:8px;margin:8px 0;padding:10px 12px;border:1px solid var(--selection-border);border-radius:8px;background:var(--surface-subtle)}
+    .workspace-people-grant-review p,.workspace-people-scope-review h3,.workspace-people-scope-review p{margin:0}
+    .workspace-people-scopes{display:grid;grid-template-columns:minmax(110px,max-content) minmax(0,1fr);gap:4px 12px;margin:0}
+    .workspace-people-scopes dt{font-weight:650}
+    .workspace-people-scopes dd{margin:0;color:var(--muted);overflow-wrap:anywhere}
+    .access-preset{min-width:0;display:grid;gap:10px;margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-subtle)}
+    .access-preset legend{padding:0 5px;font-weight:700}
+    .access-preset button{justify-self:start}
+    .access-preset-role select{width:100%;min-height:38px;padding:6px 9px;border:1px solid var(--control-line);border-radius:7px}
+    @media(min-width:1000px){
+      .access-preset{grid-template-columns:minmax(180px,.75fr) minmax(0,1.25fr);align-items:start;column-gap:16px}
+      .access-preset-documents{grid-column:2;grid-row:1/span 3}
+      .access-preset>:is(p,button){grid-column:1}
+    }
+    .access-preset-docs{max-height:145px;overflow:auto;display:grid;gap:4px;margin-top:4px;padding:5px;background:var(--ui-panel);border:1px solid var(--line);border-radius:8px}
+    .access-preset-docs label{display:flex;align-items:flex-start;gap:8px;padding:4px;overflow-wrap:anywhere}
+    .access-preset-docs input[type=checkbox]{width:16px;height:16px;flex:0 0 16px;margin:3px 0 0;accent-color:var(--ui-primary-bg)}
+    .access-preset-custom{padding:8px 12px;border:1px solid var(--line);border-radius:8px}
+    .access-preset-custom summary{cursor:pointer;font-weight:650}
+    .access-preset-custom .capability-explorer{margin-top:8px}
+    @media(max-width:560px){
+      .workspace-people-toolbar{justify-content:flex-start}
+      .workspace-people-toolbar>p,.workspace-people-person{flex-basis:100%}
+      .workspace-people-row>.workspace-people-actions:empty{display:none}
+      .workspace-people-scopes{grid-template-columns:minmax(0,1fr)}
+      .workspace-people-scopes dd:not(:last-child){margin-bottom:4px}
+    }
     .workspace-view .workspace-tag-columns,.workspace-view .workspace-tag-row{display:grid;grid-template-columns:minmax(115px,1fr) minmax(0,2.8fr) 124px;gap:12px;align-items:center}
     .workspace-tag-columns{margin-top:22px;padding:8px 2px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);font-weight:650}
     .workspace-tag-row small{line-height:1.65}

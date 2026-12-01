@@ -482,13 +482,16 @@ function showDocumentUtility(item:TemplateSummary){
   updateDocumentVersionSummary(item);updateDocumentWorkspaceLinks(item);
   if(!item.readOnly||item.canRead!==true)return;
   const route='/api/companies/'+encodeURIComponent(company)+'/drafts/'+encodeURIComponent(item.templateId)+'/access';
-  void fetch(route,{signal:AbortSignal.timeout(8000)}).then(async response=>{
-    if(!response.ok||!detail.open||!contextual.isConnected)return;
+  return fetch(route,{signal:AbortSignal.timeout(8000)}).then(async response=>{
+    if(!response.ok||!detail.open||!contextual.isConnected)return false;
     const rights=await response.json();
-    if(rights?.canReview!==true||!detail.open||!contextual.isConnected)return;
-    const review=button('เปิดเพื่อตรวจร่าง',()=>openEditor(item));
-    review.classList.add('primary');contextual.prepend(review);
-  }).catch(()=>{/* The Editor always rechecks review permission on entry. */});
+    if(!detail.open||!contextual.isConnected)return false;
+    if(rights?.canReview===true){
+      const review=button('เปิดเพื่อตรวจร่าง',()=>openEditor(item));
+      review.classList.add('primary');contextual.prepend(review);
+    }
+    return rights?.canRead===true&&rights.readOnly===true&&rights.canReview===false;
+  }).catch(()=>false);
 }
 
 window.addEventListener('flowdoc:workspace-context',event=>{
@@ -705,7 +708,7 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
   },{signal});
   void refresh();
 }
-function showTemplate(item:TemplateSummary,selectedVersion?:number){
+function showTemplate(item:TemplateSummary,selectedVersion?:number,readerPreview?:Promise<boolean>){
   const panel=document.querySelector<HTMLElement>('#baseline-controls')!;
   const board=text('div','','template-board'),rail=text('aside','','template-rail'),pages=text('div','','paper-stage-stack');
   let stage=text('section','','template-stage');
@@ -751,7 +754,15 @@ function showTemplate(item:TemplateSummary,selectedVersion?:number){
       const screen=comparisonLayout('ทาบรุ่น '+version+' กับฉบับร่าง',restore,papers);panel.replaceChildren(summary,screen);screen.querySelector('button')?.focus();
     }));
     commands[0]?.classList.add('primary');
-    stage.replaceChildren(version&&phase1&&!company?publishedHeader(version,()=>showPublishedApi(stage,item,version,item.issuerVersion,restore),commands):paperHeader(version?'รุ่น '+version+' · อ่านอย่างเดียว':item.readOnly?'ต้นฉบับ':'ฉบับร่างปัจจุบัน',...commands));
+    const header=version&&phase1&&!company?publishedHeader(version,()=>showPublishedApi(stage,item,version,item.issuerVersion,restore),commands):paperHeader(version?'รุ่น '+version+' · อ่านอย่างเดียว':item.readOnly?'ต้นฉบับ':'ฉบับร่างปัจจุบัน',...commands);
+    stage.replaceChildren(header);
+    if(!version&&item.revision!==null&&item.revision>0&&readerPreview)void readerPreview.then(allowed=>{
+      if(!allowed||!detail.open||stage.firstElementChild!==header||!header.isConnected)return;
+      const tools=header.querySelector('.paper-commands')!;
+      const preview=button('ลองข้อมูล / Preview',()=>openEditor(item,'preview'));
+      if(!tools.childElementCount)preview.classList.add('primary');
+      tools.prepend(preview);
+    });
     if(phase1&&(version||item.revision!==null)){
       const surface=definitionPaper(item,version);stage.append(surface);
       if(company){
@@ -858,7 +869,7 @@ function openDetails(item: TemplateSummary, updating=false, initialVersion?:numb
   detail.classList.add('template-detail');
   detail.classList.remove('with-compare');
   if(!detail.open){listScroll=window.scrollY;detail.show();}
-  showDocumentUtility(item);
+  const readerPreview=showDocumentUtility(item);
   if(!updating){
     detail.querySelector('.company-publication-result')?.remove();
     document.querySelector<HTMLButtonElement>('#return-library')!.focus({preventScroll:true});
@@ -870,7 +881,7 @@ function openDetails(item: TemplateSummary, updating=false, initialVersion?:numb
   if(copy&&active&&(item===copy||item.relatedDrafts?.some(link=>link.id===copy.templateId))){
     compareSavedDraft(item,copy,active);return;
   }
-  if(!company&&item.libraryVersions)void showBaseline(item);else showTemplate(item,selected);
+  if(!company&&item.libraryVersions)void showBaseline(item);else showTemplate(item,selected,readerPreview);
 }
 
 function closeMenus(except?: HTMLDetailsElement) {
@@ -879,10 +890,11 @@ function closeMenus(except?: HTMLDetailsElement) {
   }
 }
 
-function openEditor(item: TemplateSummary) {
+function openEditor(item: TemplateSummary,view?:'preview') {
   try{sessionStorage.setItem('flowdoc:open:'+item.templateId, String(performance.timeOrigin + performance.now()));}catch{/* Editor navigation does not need timing storage. */}
   const params=new URLSearchParams({id:item.templateId,from:location.hash.slice(1)||item.templateId});
   if(company)params.set('company',company);
+  if(view)params.set('view',view);
   location.assign('/phase1-editor.html?'+params);
 }
 

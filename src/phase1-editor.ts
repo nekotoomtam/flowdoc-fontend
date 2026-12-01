@@ -36,7 +36,7 @@ type DrawPage = {
 type TrialTab = {occurrence:string;pageIndex:number};
 type PreviewEdit = {previous?:TrialTab;next?:TrialTab;key:string;occurrence:string;start:number;end:number;blank?:boolean;contentWidth?:number;align?:string;clusters:[number,number,number][]};
 type WorkerFont={releaseId:string;faceId:string;weight:number;style:string;sha256:string};
-type Preview = {workerFonts?:WorkerFont[];priorityPages?:[number,DrawPage][];confirmedPages?:number[];formulaResults?:{instanceKey:string;values:Record<string,number>}[];fieldPages?:Record<string,number>;trialPatchBase?:boolean;pageKeys?:(string|null)[];pageSizes?:[number,number,string][];pageIndex?:number;previewId?:string;revision: number; fingerprint: string; engineVersion: string; engineMs: number; renderMs: number; layoutHash: string; renderPath?:string; pageCount: number; pages: DrawPage[]; paged?:boolean; entryCount?:number; imagePlacements?:number};
+type Preview = {workerFonts?:WorkerFont[];priorityPages?:[number,DrawPage][];confirmedPages?:number[];formulaResults?:{instanceKey:string;values:Record<string,number>}[];fieldPages?:Record<string,number>;trialPatchBase?:boolean;blankMarkersOmitted?:boolean;pageKeys?:(string|null)[];pageSizes?:[number,number,string][];pageIndex?:number;previewId?:string;revision: number; fingerprint: string; engineVersion: string; engineMs: number; renderMs: number; layoutHash: string; renderPath?:string; pageCount: number; pages: DrawPage[]; paged?:boolean; entryCount?:number; imagePlacements?:number};
 type ServiceReply = {ok: boolean; value?: Draft; expiresAt?:string; issues?: {code: string; path?:string}[]};
 const q = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id)! as T;
 const title = q('title'), status = q('status'), editor = q('editor'), tree = q('tree'), paper = q('paper'), variables = q('variables');
@@ -3966,7 +3966,7 @@ function disableWorker(){
   positionPaperEditor();
 }
 function probeWorker(result:Preview,trial:Trial){
-  if(result.pageCount<3||result.engineVersion!=='0.6.0'||previewWorker||rejectedWorker===trialVersion||!eligibleWorkerTrial(trial)||!result.workerFonts?.length||!result.layoutHash)return;
+  if(result.pageCount<3||result.blankMarkersOmitted||result.engineVersion!=='0.6.0'||previewWorker||rejectedWorker===trialVersion||!eligibleWorkerTrial(trial)||!result.workerFonts?.length||!result.layoutHash)return;
   const digests=new Map([[400,'b8150084e25734e6f31696c57ff009f5564efa09d295848b717d9e2328c0311d'],[300,'d6b2e60fb81aa933aaf61564e41732a5ab2cdcaafffac5242ea72cbc1f9e2722']]);
   if(result.workerFonts.some(f=>digests.get(f.weight)!==f.sha256||f.style!=='normal'))return;
   verifiedFonts=result.workerFonts;
@@ -3977,7 +3977,7 @@ function probeWorker(result:Preview,trial:Trial){
 function eligibleWorkerTrial(trial:Trial){
   return !!company&&!printAccurate&&!workingPreview()&&!sharedPreview&&!paperOnly&&!draft.readOnly&&
     !isDirty()&&!draft.importSourcePages&&!trial.images.length&&!trial.numberBlanks?.length&&!trialStructureHasFormulas&&
-    !fullTrialTransport&&!resumablePreview&&typeof Worker!=='undefined';
+    !Object.keys(sectionBackgrounds).length&&!fullTrialTransport&&!resumablePreview&&typeof Worker!=='undefined';
 }
 function requiresServiceFields(definition:Definition){
   function dependsOnService(schema:Schema|undefined):boolean{
@@ -4186,9 +4186,10 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     if(current())trialForm?.setFormulaResults(data.formulaResults??[]);
     if(formSelection)void locateFormField(formSelection.key,formSelection.label,false);
     issuePreviewId=trial&&current()?data.previewId:undefined;
-    previewHasBlankMarkers=!!trial?.blanks.length;
+    previewHasBlankMarkers=!!trial?.blanks.length&&!data.blankMarkersOmitted;
     if(pendingPreview!==request)return;
-    previewStatus.textContent=current()?(printAccurate?'หน้าที่จะออก PDF · ':'')+(working?'ตัวอย่างที่ยังไม่บันทึก · ':'ตัวอย่างฉบับร่าง · ')+data.pageCount+' หน้า':
+    const blankHint=data.blankMarkersOmitted?' · เติมช่องว่างได้จากแบบฟอร์ม':'';
+    previewStatus.textContent=current()?(printAccurate?'หน้าที่จะออก PDF · ':'')+(working?'ตัวอย่างที่ยังไม่บันทึก · ':'ตัวอย่างฉบับร่าง · ')+data.pageCount+' หน้า'+blankHint:
       'แสดงผลจัดหน้าล่าสุดระหว่างพิมพ์ · กำลังจัดหน้าต่อ…';
     afterPaint('flowdoc:engine-preview',started,{revision,pageCount:data.pageCount,engineMs:data.engineMs,renderMs:data.renderMs,layoutHash:data.layoutHash,renderPath:data.renderPath});
   }catch{

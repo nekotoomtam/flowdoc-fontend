@@ -13,6 +13,7 @@ import {mountTrial} from './editor-trial';
 import {issuePanel, type IssueContext} from './editor-api-issue';
 import {installTrialExport} from './editor-trial-export';
 import {installPreviewShare} from './editor-preview-share';
+import {draftSaveRequest,draftChangedAfterRequest,draftSaveNeedsRetry} from './editor-draft-save';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 import type {Trial} from './editor-trial';
 
@@ -92,7 +93,10 @@ function setEditorDetailsLink(id:string|null){
 }
 setEditorDetailsLink(fromTemplate??(company?templateId:null));
 let endpoint=sharedPreview?'/shared-preview/api':editorApi+'/'+encodeURIComponent(templateId??'');
-let createKey:string|undefined;
+let pendingSave:ReturnType<typeof draftSaveRequest>|undefined;
+const editorAccount=document.querySelector<HTMLMetaElement>('meta[name="flowdoc-editor-account"]')?.content;
+const editorLogin=document.querySelector<HTMLMetaElement>('meta[name="flowdoc-editor-login"]')?.content;
+const editorAccountHeaders:Record<string,string>=editorAccount?{'X-FlowDoc-Editor-Account':editorAccount}:{};
 let formatWorkspace:Ref|undefined;
 let formatSizeObserver:ResizeObserver|undefined;
 const creationMode=()=>Boolean(formatWorkspace)||newMode||Boolean(draft?.importSourcePages||draft?.docKey?.startsWith('editor-draft-'));
@@ -1320,7 +1324,7 @@ type CatalogEntry={templateId:string;relatedDrafts?:{id:string;source:number}[];
 let draftContext:{parent:string;source?:number;active?:number}|undefined;
 const compareSaved=q<HTMLButtonElement>('compare-saved');
 compareSaved.onclick=()=>{
-  if(!draftContext||!templateId||isDirty()||isSaving||hasConflict)return;
+  if(!draftContext||!templateId||isDirty()||pendingSave||isSaving||hasConflict)return;
   const query=new URLSearchParams({phase1:'1',compareDraft:templateId});
   location.assign('/library.html?'+query+'#'+draftContext.parent);
 };
@@ -1340,15 +1344,15 @@ async function readDraftContext(){
 function updateDraftHeader(){
   if(!draft||paperOnly||sharedPreview||draft.readOnly)return;
   const origin=draftContext?.source?'ร่างจากรุ่น '+draftContext.source:'ฉบับร่างปัจจุบัน';
-  const state=accessLost?'ไม่มีสิทธิ์บันทึก':hasConflict?'มีฉบับใหม่กว่า':isSaving?'กำลังบันทึก':isDirty()?'มีการแก้ไขที่ยังไม่บันทึก':draft.revision?'บันทึกครั้งที่ '+draft.revision:'ยังไม่บันทึก';
+  const state=accessLost?'ไม่มีสิทธิ์บันทึก':hasConflict?'มีฉบับใหม่กว่า':isSaving?'กำลังบันทึก':pendingSave?'รอยืนยันผลบันทึก':isDirty()?'มีการแก้ไขที่ยังไม่บันทึก':draft.revision?'บันทึกครั้งที่ '+draft.revision:'ยังไม่บันทึก';
   q('revision').textContent=[origin,state,draftContext?.active?'ระบบรับงานใช้รุ่น '+draftContext.active:''].filter(Boolean).join(' · ');
   q('editor-badge').textContent=showingPreview?'Preview ฉบับร่าง':'แก้ฉบับร่าง';
   compareSaved.hidden=!draftContext?.active;
-  compareSaved.disabled=isDirty()||isSaving||hasConflict||!draft.revision;
+  compareSaved.disabled=isDirty()||!!pendingSave||isSaving||hasConflict||!draft.revision;
   compareSaved.title=compareSaved.disabled?'บันทึกร่างก่อนทาบ':'เทียบโครงที่บันทึกกับรุ่นที่ระบบรับงานใช้อยู่';
 }
 function refreshButtons(){
-  const dirty=isDirty();
+  const dirty=isDirty()||!!pendingSave;
   const reviewButton=document.querySelector<HTMLButtonElement>('#review-company-draft');
   if(reviewButton){
     reviewButton.disabled=draft.reviewBlocked===true||!draft.canReview||dirty||isSaving||hasConflict||reviewButton.dataset.locked==='true';
@@ -1359,9 +1363,11 @@ function refreshButtons(){
   q('structure-pending').hidden=!dirty;
   if(dirty)window.addEventListener('beforeunload',confirmNavigation);
   else window.removeEventListener('beforeunload',confirmNavigation);
-  q<HTMLButtonElement>('save-structure').disabled=!dirty||isSaving||hasConflict;
+  const saveDraft=q<HTMLButtonElement>('save-structure');
+  saveDraft.disabled=!dirty||isSaving||hasConflict||!!draft.readOnly;
+  saveDraft.textContent=pendingSave&&!isSaving?'ลองบันทึกอีกครั้ง':'บันทึกร่าง';
   q<HTMLButtonElement>('undo-structure').disabled=isSaving||hasConflict||!history.length;
-  q<HTMLButtonElement>('discard-structure').disabled=isSaving||hasConflict||!savedDefinition;
+  q<HTMLButtonElement>('discard-structure').disabled=isSaving||!!pendingSave||hasConflict||!savedDefinition;
   q<HTMLButtonElement>('add-section').disabled=isSaving||hasConflict||!!draft.readOnly;
   previewTab.disabled=previewInputsPending||((dirty||!templateId)&&!workingPreview())||isSaving||hasConflict;
   previewTab.title=previewTab.disabled?'บันทึกโครงก่อนลองข้อมูล':workingPreview()?'ดูโครงที่แก้ก่อนบันทึก':'ลองค่าตัวแปรบนกระดาษเสมือน';
@@ -2923,7 +2929,7 @@ q('undo-structure').addEventListener('click',()=>{
   status.textContent='ย้อนการแก้โครงขั้นล่าสุดแล้ว';
 });
 q('discard-structure').addEventListener('click',()=>{
-  if(isSaving||hasConflict||!savedDefinition)return;
+  if(isSaving||pendingSave||hasConflict||!savedDefinition)return;
   ask('ยกเลิกการแก้โครงทั้งหมด',[],()=>{
     localParagraphInput.clear();history.length=0;showDraft({...draft,definition:savedDefinition!},selection?.ref);
     status.textContent='กลับไปใช้โครงที่บันทึกล่าสุดแล้ว';
@@ -2986,7 +2992,7 @@ async function checkEditingAccess(){
   checkingAccess=true;
   const checkedDraft=draft;
   try{
-    const response=await fetch(endpoint+'/access',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+    const response=await fetch(endpoint+'/access',{cache:'no-store',headers:editorAccountHeaders,signal:AbortSignal.timeout(5000)});
     const denied=response.status===403||response.status===404;
     if(!denied&&!response.ok)return;
     const rights:{canRead:boolean;reviewBlocked?:boolean;canReview:boolean;readOnly:boolean}|undefined=denied?undefined:await response.json();
@@ -3019,16 +3025,57 @@ if(company&&!paperOnly&&!sharedPreview){
   window.setInterval(()=>void checkEditingAccess(),5000);
   window.addEventListener('focus',()=>void checkEditingAccess());
 }
-q('save-structure').addEventListener('click',async()=>{
-  if(!isDirty()||isSaving||hasConflict||draft.readOnly)return;
+const sessionDialog=q<HTMLDialogElement>('editor-session-dialog');
+const sessionForm=q<HTMLFormElement>('editor-session-form');
+const sessionPassword=q<HTMLInputElement>('editor-session-password');
+const sessionStatus=q('editor-session-status');
+let signingIn=false;
+function resumeEditorSession(){
+  status.textContent='เซสชันสิ้นสุดลง · การแก้ไขยังอยู่ในแท็บนี้';
+  if(!editorAccount||!editorLogin||sessionDialog.open)return;
+  q<HTMLInputElement>('editor-session-login').value=decodeURIComponent(editorLogin);
+  sessionStatus.textContent='';
+  sessionDialog.showModal();
+  sessionPassword.focus();
+}
+q('editor-session-cancel').onclick=()=>sessionDialog.close();
+sessionDialog.addEventListener('close',()=>{sessionPassword.value='';});
+sessionForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(signingIn)return;
+  signingIn=true;
+  const submit=sessionForm.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  submit.disabled=true;
+  sessionStatus.textContent='กำลังเข้าสู่ระบบ…';
+  try{
+    const body=JSON.stringify({login:q<HTMLInputElement>('editor-session-login').value,password:sessionPassword.value});
+    sessionPassword.value='';
+    const response=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json',...editorAccountHeaders},
+      body,signal:AbortSignal.timeout(15000)});
+    if(!sessionDialog.open)return;
+    if(!response.ok){
+      sessionStatus.textContent=response.status===401?'เข้าสู่บัญชีเดิมไม่สำเร็จ กรุณาตรวจรหัสผ่าน':
+        response.status===429?'ลองหลายครั้งแล้ว กรุณารอสักครู่':'เข้าสู่ระบบไม่ได้ในขณะนี้ การแก้ไขยังอยู่';
+      sessionPassword.focus();
+      return;
+    }
+    sessionDialog.close();
+    await saveStructure();
+  }catch{sessionStatus.textContent='ติดต่อระบบไม่ได้ การแก้ไขยังอยู่';}
+  finally{signingIn=false;submit.disabled=false;}
+});
+async function saveStructure(){
+  if((!isDirty()&&!pendingSave)||isSaving||hasConflict||draft.readOnly)return;
   const started=performance.now(), keep=selection?.ref;
   isSaving=true;refreshButtons();
   status.textContent='กำลังตรวจโครงกับ Core และบันทึก…';
   try{
-    const creating=!templateId;
-    const response=await fetch(creating?editorApi:endpoint+'/structure',{method:creating?'POST':'PUT',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({definition:draft.definition,expectedRevision:draft.revision,idempotencyKey:creating?(createKey??=crypto.randomUUID()):crypto.randomUUID()}),
-      signal:AbortSignal.timeout(20000)});
+    const attempt=pendingSave=draftSaveRequest(pendingSave,templateId?endpoint+'/structure':editorApi,
+      templateId?'PUT':'POST',draft.definition,draft.revision);
+    const response=await fetch(attempt.url,{method:attempt.method,headers:{'Content-Type':'application/json',...editorAccountHeaders},
+      body:attempt.body,signal:AbortSignal.timeout(20000)});
+    if(response.status===401){resumeEditorSession();return;}
+    if(!draftSaveNeedsRetry(response.status))pendingSave=undefined;
     if(company&&(response.status===403||response.status===404)){
       stopCompanyEditing();return;
     }
@@ -3036,25 +3083,32 @@ q('save-structure').addEventListener('click',async()=>{
     if(response.status===409&&result.issues?.[0]?.code==='STALE_CURRENT'){
       hasConflict=true;conflict.hidden=false;q<HTMLDetailsElement>('advanced-details').open=true;status.textContent='มีฉบับใหม่กว่า · การแก้โครงในหน้านี้ยังอยู่';return;
     }
-    if(!response.ok||!result.ok||!result.value){
+    if(!response.ok||!result.ok||!result.value?.definition||
+      (attempt.method==='PUT'&&result.value.templateId!==templateId)){
       const issue=result.issues?.[0];
-      status.textContent=issue?'Core ไม่รับโครงนี้ · '+issue.code+' · '+(issue.path??''):'ยังยืนยันผลบันทึกไม่ได้ · การแก้ยังอยู่';
+      status.textContent=issue&&!pendingSave?'Core ไม่รับโครงนี้ · '+issue.code+' · '+(issue.path??''):'ยังยืนยันผลบันทึกไม่ได้ · กดลองบันทึกอีกครั้ง';
       return;
     }
-    if(creating){
+    const newer=draftChangedAfterRequest(attempt,draft.definition);
+    pendingSave=undefined;
+    if(attempt.method==='POST'){
       templateId=result.value.templateId;endpoint=editorApi+'/'+encodeURIComponent(templateId);
       historyReplaceDraft(templateId);
     }
-    localParagraphInput.clear();history.length=0;savedDefinition=result.value.definition;cancelPreview();
+    if(!newer)localParagraphInput.clear();
+    history.length=0;savedDefinition=result.value.definition;cancelPreview();
+    const definition=newer?{...draft.definition,templateId:result.value.templateId,
+      ...(result.value.docKey?{docKey:result.value.docKey}:{})}:savedDefinition;
     await readSectionBackgrounds().catch(()=>{sectionBackgroundEnabled=false;sectionBackgrounds={};});
-    showDraft({...result.value,excelPreview:result.value.excelPreview??draft.excelPreview,importSample:draft.importSample,importImages:draft.importImages},keep);
-    status.textContent='บันทึกร่างแล้ว · ครั้งที่ '+draft.revision;
+    showDraft({...result.value,definition,excelPreview:result.value.excelPreview??draft.excelPreview,importSample:draft.importSample,importImages:draft.importImages},keep);
+    status.textContent=newer?'ยืนยันการบันทึกครั้งก่อนแล้ว · ยังมีการแก้ไขใหม่ที่ต้องบันทึก':'บันทึกร่างแล้ว · ครั้งที่ '+draft.revision;
     afterPaint('flowdoc:structure-save',started,{revision:draft.revision});
-  }catch{status.textContent='ยังยืนยันผลบันทึกไม่ได้ · การแก้ยังอยู่';}
+  }catch{status.textContent='ยังยืนยันผลบันทึกไม่ได้ · กดลองบันทึกอีกครั้ง';}
   finally{isSaving=false;refreshButtons();}
-});
+}
+q('save-structure').addEventListener('click',()=>void saveStructure());
 async function readDraft() {
-  const response=await fetch(paperVersion?endpoint+'/versions/'+encodeURIComponent(paperVersion):endpoint,{headers:sharedPreviewHeaders,signal:AbortSignal.timeout(15000)});
+  const response=await fetch(paperVersion?endpoint+'/versions/'+encodeURIComponent(paperVersion):endpoint,{headers:{...sharedPreviewHeaders,...editorAccountHeaders},signal:AbortSignal.timeout(15000)});
   workingPreviewEnabled=response.headers.get('X-FlowDoc-Working-Preview')==='1';
   cellRulesEnabled=response.headers.get('X-FlowDoc-Cell-Rules')==='1';
   if(sharedPreview&&response.status===410)throw Error(shareUnavailable);
@@ -3087,7 +3141,7 @@ async function load() {
   try{
     const data=await readDraft();
     cancelPreview();
-    hasConflict=false;localParagraphInput.clear();history.length=0;savedDefinition=data.definition;conflict.hidden=true;
+    pendingSave=undefined;hasConflict=false;localParagraphInput.clear();history.length=0;savedDefinition=data.definition;conflict.hidden=true;
     if(sharedPreview){
       templateId=data.templateId;draft=data;title.textContent=data.name;
       changeMode('preview');return;
@@ -4369,38 +4423,12 @@ function changeMode(mode:'define'|'preview') {
 form.addEventListener('submit',async event=>{
   event.preventDefault();
   const item=selection,label=input.value.trim();
-  if(!item||item.type!=='section'||!label||isSaving||hasConflict||isDirty()||draft.readOnly)return;
+  if(!item||item.type!=='section'||!label||!templateId||isSaving||hasConflict||isDirty()||pendingSave||draft.readOnly)return;
   if(label===item.section.label){status.textContent='ชื่อส่วนยังเหมือนเดิม';return;}
-  isSaving=true;refreshButtons();
-  status.textContent='กำลังบันทึก…';
-  try{
-    const change=company?{definition:{...draft.definition,sections:draft.definition.sections.map(section=>
-      section.id===item.id?{...section,label}:section)}}:{sectionId:item.id,label};
-    const response=await fetch(company?endpoint+'/structure':endpoint,{method:'PUT',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),
-      body:JSON.stringify({...change,expectedRevision:draft.revision,idempotencyKey:crypto.randomUUID()})});
-    if(company&&(response.status===404||response.status===403)){
-      hasConflict=true;
-      status.textContent='ชื่อส่วนยังไม่ได้บันทึก สิทธิ์แก้ไขหรือสถานะของโครงเปลี่ยนไป';
-      return;
-    }
-    const reply=await response.json() as ServiceReply;
-    if(response.status===409&&reply.issues?.[0]?.code==='STALE_CURRENT'){
-      hasConflict=true;conflict.hidden=false;q<HTMLDetailsElement>('advanced-details').open=true;
-      // Preserve the attempted text until the user explicitly reloads.
-      status.textContent='บันทึกไม่ได้ ฉบับที่เปิดอยู่เก่ากว่าฉบับล่าสุด';
-      return;
-    }
-    if(!response.ok||!reply.ok||!reply.value||reply.value.templateId!==templateId)throw Error('Save failed');
-    const data=reply.value;
-    savedDefinition=data.definition;
-    cancelPreview();showDraft(data,item.ref);
-    status.textContent='บันทึกแล้ว · Revision '+data.revision;
-    if(showingPreview)openPreview();
-  }catch{
-    status.textContent='ยังยืนยันผลบันทึกไม่ได้ ชื่อที่พิมพ์ยังอยู่';
-  }finally{
-    isSaving=false;refreshButtons();
-  }
+  const definition={...draft.definition,sections:draft.definition.sections.map(section=>
+    section.id===item.id?{...section,label}:section)};
+  stageDefinition(definition,item.ref,'rename-section');
+  await saveStructure();
 });
 // The library revalidates embedded papers. A paper opened directly has no parent to do it.
 if(paperOnly&&company&&templateId&&window.top===window&&document.querySelector('meta[name="flowdoc-company-paper-access"]')){

@@ -162,5 +162,20 @@
 <form id="inline-editor" hidden><label for="inline-value">แก้ข้อความบนกระดาษ</label><input id="inline-value" required><p id="inline-error" role="alert"></p><div><button type="submit" class="primary">ใช้ข้อความนี้</button><button id="inline-cancel" type="button">ยกเลิก</button></div></form>
 <dialog id="visual-definition-dialog"></dialog>
 <dialog id="structure-dialog"><form id="structure-form"></form></dialog>
+<dialog id="editor-session-dialog" aria-labelledby="editor-session-title">
+  <h2 id="editor-session-title">เข้าสู่ระบบเพื่อบันทึกร่าง</h2>
+  <p>การแก้ไขยังอยู่ในแท็บนี้ ใช้บัญชีเดิมเพื่อบันทึกต่อ</p>
+  <form id="editor-session-form" method="post" action="/login">
+    <label for="editor-session-login">บัญชี</label>
+    <input id="editor-session-login" name="login" autocomplete="username" readonly>
+    <label for="editor-session-password">รหัสผ่าน</label>
+    <input id="editor-session-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+    <p id="editor-session-status" role="status"></p>
+    <div class="structure-tools">
+      <button type="button" id="editor-session-cancel">ไว้ทีหลัง</button>
+      <button type="submit" class="primary">เข้าสู่ระบบและบันทึกต่อ</button>
+    </div>
+  </form>
+</dialog>
 <script type="module" src="/src/phase1-entry.ts"></script>
 </body></html>

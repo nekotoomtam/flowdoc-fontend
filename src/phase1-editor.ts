@@ -3243,6 +3243,7 @@ async function readDraft() {
 }
 function cancelPreview() {
   stopScheduledServicePreview();
+  setWaitingPaperField();
   authoritativePreview=undefined;authoritativeTrial=undefined;nextServicePreview=undefined;disposePreviewWorker();clearEditingPages();renderedTrial=undefined;
   issuePreviewId=undefined;
   pendingPreview?.abort();pendingPreview=undefined;
@@ -3657,6 +3658,7 @@ function beginPaperEdit(edit:PreviewEdit,offset:number,index:number){
   trialPaperValue.focus({preventScroll:true});
 }
 function closePaperEdit(){
+  trialForm?.flushPaperValue();
   paperEdit=undefined;paperDrag=undefined;paperBeforeInput=undefined;trialPaperValue.hidden=true;
   positionPaperEditor();
 }
@@ -3672,6 +3674,7 @@ function syncPaperEdit(composing:boolean,direction?:TrialTailDirection){
   let previous:unknown=renderedTrial;
   if(canUndo)for(const part of JSON.parse(key))previous=(previous as Record<string,unknown>)?.[part];
   stopScheduledServicePreview();
+  setWaitingPaperField();
   trialForm?.write(key,value,readFocus,composing,direction);
   if(canUndo&&previous===value){
     restoreCommittedSheets();
@@ -3765,6 +3768,13 @@ window.addEventListener('pointerup',endPaperDrag);
 window.addEventListener('pointercancel',endPaperDrag);
 const markSources=new WeakMap<SVGElement,FieldMark[]>();
 let formSelection:{key:string;label:string}|undefined;
+let waitingPaperField:string|undefined;
+function setWaitingPaperField(key?:string){
+  if(waitingPaperField===key)return;
+  waitingPaperField=key;
+  for(const mark of previewPaper.querySelectorAll<SVGElement>('[data-mark-key]'))
+    mark.toggleAttribute('data-pending',key!==undefined&&mark.dataset.markKey===key);
+}
 function drawFormSelection(sheet:SVGElement){
   sheet.querySelectorAll('.form-field-mark').forEach(mark=>mark.remove());
   if(printAccurate||!formSelection)return;
@@ -3780,6 +3790,7 @@ function drawFormSelection(sheet:SVGElement){
     const shape=paperFieldShape(boxes);
     const group=svg('g',{'aria-hidden':'true'});
     group.classList.add('form-field-mark');group.dataset.markKey=key;group.dataset.fieldFrame=occurrence;
+    group.toggleAttribute('data-pending',waitingPaperField===key);
     group.append(svg('path',{d:shape.fill,class:'field-frame-fill'}),svg('path',{d:shape.outline,class:'field-frame-outline'}));
     sheet.append(group);
   }
@@ -3787,7 +3798,8 @@ function drawFormSelection(sheet:SVGElement){
   for(const mark of marks){
     const box=svg('rect',{x:mark.xPt-1,y:mark.yPt-1,width:Math.max(9,mark.widthPt)+2,
       height:Math.max(6,mark.heightPt)+2,rx:1,'aria-hidden':'true'});
-    box.classList.add('form-field-mark');box.dataset.markKey=key;sheet.append(box);
+    box.classList.add('form-field-mark');box.dataset.markKey=key;
+    box.toggleAttribute('data-pending',waitingPaperField===key);sheet.append(box);
   }
 }
 async function locateFormField(key:string,label:string,scroll=true,fromPage=pageIndex){
@@ -3823,6 +3835,34 @@ async function locateFormField(key:string,label:string,scroll=true,fromPage=page
     reportPage(target);
   }
 }
+type GlyphInk={signature:string;node:SVGElement};
+type PaperInkLayer={shell:string;layer:SVGElement;runs:GlyphInk[]};
+const glyphInkBySheet=new WeakMap<SVGElement,PaperInkLayer>();
+function paperInkShell(page:DrawPage){
+  return JSON.stringify([page.widthPt,page.heightPt,page.backgroundColor,page.sectionDefinitionId,page.fills,page.borders,page.sampleImages,page.glyphs]);
+}
+function paintPaperInk(layer:SVGElement,page:DrawPage,index:number,previous:GlyphInk[]=[]){
+  const reusable=new Map<string,SVGElement[]>();
+  for(const {signature,node} of previous){
+    if(!reusable.has(signature))reusable.set(signature,[]);
+    reusable.get(signature)!.push(node);
+  }
+  const runs=page.lines.map(line=>{
+    const signature=JSON.stringify([line.text,line.color,line.scale,line.edit?.occurrence,line.glyphUses]);
+    let run=reusable.get(signature)?.shift();
+    if(!run){
+      run=svg('g',{fill:color(line.color),'aria-label':line.text});
+      if(line.edit)run.dataset.trialInk=line.edit.occurrence;
+      else run.dataset.trialLiteral='';
+      for(const [glyph,x,y] of line.glyphUses!)
+        run.append(svg('use',{href:'#p'+index+'-'+glyph,transform:'translate('+x+' '+y+') scale('+line.scale+' -'+line.scale+')'}));
+    }
+    return {signature,node:run};
+  });
+  for(const unused of reusable.values())for(const node of unused)node.remove();
+  for(const [i,{node}] of runs.entries())if(layer.children[i]!==node)layer.insertBefore(node,layer.children[i]??null);
+  return runs;
+}
 function showPage(page:DrawPage,index:number) {
   if(!preview)return;
   const sheet=svg('svg',{viewBox:'0 0 '+page.widthPt+' '+page.heightPt,role:preview.previewId?'group':'img','aria-label':'กระดาษ Engine หน้า '+(index+1)});
@@ -3836,7 +3876,11 @@ function showPage(page:DrawPage,index:number) {
     if(background)sheet.append(svg('image',{href:background,width:page.widthPt,height:page.heightPt,preserveAspectRatio:'none','data-section-background':page.sectionDefinitionId!}));
     for(const f of page.fills??[])sheet.append(svg('rect',{x:f.xPt,y:f.yPt,width:f.widthPt,height:f.heightPt,fill:color(f.color)}));
     paintBorders(sheet,page);
-    for(const line of page.lines){
+    if(!background&&page.glyphs&&!(page.sampleImages??[]).some(image=>image.resourceId)&&page.lines.every(line=>line.glyphUses)){
+      const layer=svg('g',{});
+      sheet.append(layer);
+      glyphInkBySheet.set(sheet,{shell:paperInkShell(page),layer,runs:paintPaperInk(layer,page,index)});
+    }else for(const line of page.lines){
       if(line.glyphUses){
         const run=svg('g',{fill:color(line.color),'aria-label':line.text});
         if(line.edit)run.dataset.trialInk=line.edit.occurrence;
@@ -4033,6 +4077,15 @@ function mountPreview(result:Preview,focusPage?:number){
     if(reusable(index)){
       if(edited?.has(index))mountTrialHits(pageSlots[index].querySelector('svg')!,ready.get(index)!,index);
       continue;
+    }
+    if(index===start&&paperEdit?.exactInk&&result.renderPath==='browser-wasm'&&!edited?.has(index)&&initial.lines.every(line=>line.glyphUses)){
+      const sheet=pageSlots[index].firstElementChild;
+      const ink=sheet instanceof SVGElement?glyphInkBySheet.get(sheet):undefined;
+      if(ink&&ink.shell===paperInkShell(initial)){
+        ink.runs=paintPaperInk(ink.layer,initial,index,ink.runs);
+        mountTrialHits(sheet as SVGElement,initial,index);
+        continue;
+      }
     }
     pageSlots[index].replaceChildren();mountedPages.delete(index);
   }
@@ -4339,6 +4392,7 @@ function getPreviewWorker(){
     const current=task.current();
     if(!current&&(!legacyWorker()||!(canPaintPendingPaperInput(task)||canPaintPendingTail(task))))return;
     if(data.error){
+      if(current&&!task.trial.focus)setWaitingPaperField();
       if(legacyWorker()&&data.layoutOverflow){
         if(current){overflowTrial=task.trial;previewStatus.textContent=previewOverflowMessage;}
         return;
@@ -4357,6 +4411,7 @@ function getPreviewWorker(){
     const result=data.preview as Preview;
     if(result.revision!==draft.revision||result.fingerprint!==draft.fingerprint)return;
     if(current)overflowTrial=undefined;
+    if(current&&!task.trial.focus)setWaitingPaperField();
     if(authoritativeTrial===task.trial){
       if(result.layoutHash&&result.layoutHash!==authoritativePreview?.layoutHash)disableWorker();
       return;
@@ -4455,6 +4510,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       return;
     }
     if(!response.ok){
+      if(current()&&!trial?.focus)setWaitingPaperField();
       const layoutFailed=workerActive&&legacyWorker()&&response.status===422&&data.issues?.some(issue=>issue.code==='LAYOUT_FAILED');
       if(!layoutFailed&&(workerActive||probing))disableWorker();
       const detail=data.issues?.slice(0,4).map(issue=>{
@@ -4496,6 +4552,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     }
     if(pendingPreview!==request||!usable()||draft.revision!==revision||!showingPreview)return;
     if(!current()&&workerActive)return;
+    if(current()&&!trial?.focus)setWaitingPaperField();
     if(current())paperDraft=undefined;
     rememberPreviousEdit(trial);
     authoritativePreview=data;authoritativeTrial=trial;
@@ -4518,6 +4575,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     afterPaint('flowdoc:engine-preview',started,{revision,pageCount:data.pageCount,engineMs:data.engineMs,renderMs:data.renderMs,layoutHash:data.layoutHash,renderPath:data.renderPath});
   }catch{
     if(!request.signal.aborted&&pendingPreview===request){
+      if(current()&&!trial?.focus)setWaitingPaperField();
       if(workerActive||probing)disableWorker();
       if(current()){
         previewStatus.textContent='จัดหน้าทดลองไม่สำเร็จ ลองจัดหน้าใหม่อีกครั้ง';
@@ -4732,14 +4790,21 @@ function openPreview(){
   trialForm?.dispose();paperDraft=undefined;closePaperEdit();
   previewStatus.textContent='กำลังเปิดกระดาษจากโครง · Revision '+draft.revision;
   const starter=new Map([...activeFormats.values()].map(format=>[format.ownerAreaId,format.key]));
-  trialForm=mountTrial(q<HTMLFormElement>('trial-form'),q<HTMLInputElement>('trial-search'),draft.definition,starter,(structural,key)=>{
+  trialForm=mountTrial(q<HTMLFormElement>('trial-form'),q<HTMLInputElement>('trial-search'),draft.definition,starter,(structural,key,waitingOnForm)=>{
     clearPreviewIssue();issuePreviewId=undefined;
     stopScheduledServicePreview();
     if(structural){
+      setWaitingPaperField();
       formSelection=undefined;q('trial-location').textContent='';
       previewPaper.querySelectorAll('.form-field-mark').forEach(mark=>mark.remove());
       disposePreviewWorker();clearEditingPages();
       paperInteractionBlocked=true;paperDraft=undefined;closePaperEdit();
+    }else if(waitingOnForm){
+      setWaitingPaperField(key);
+      paperDraft=undefined;
+      if(!trialPaperDraft.hidden){trialPaperDraft.hidden=true;updatePaperInk();}
+      previewStatus.textContent='กำลังอัปเดตช่องบนกระดาษ…';
+      return;
     }else if(key){
       if(paperDraft?.key===key&&!trialPaperDraft.hidden)showDraftText();
       else{paperDraft={key};positionPaperEditor();}
@@ -4765,7 +4830,7 @@ function openPreview(){
       }
     }
   },(key,label)=>{void locateFormField(key,label);},sample?{data:sample.data,sections:hasRecords?[records[recordIndex]]:records,images:draft.importImages}:undefined,
-  ()=>workerActive&&legacyWorker()?16:80);
+  ()=>workerActive&&legacyWorker()?0:80,()=>workerActive&&legacyWorker()&&!printAccurate);
 }
 let previewIssueRequest:AbortController|undefined;
 function clearPreviewIssue(){

@@ -503,6 +503,8 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 .form-field-mark{pointer-events:none;fill:var(--paper-field-wash);stroke:var(--paper-field-edge);stroke-width:2;vector-effect:non-scaling-stroke}
 .field-frame-fill{stroke:none}
 .field-frame-outline{fill:none;stroke-width:1;vector-effect:non-scaling-stroke}
+.form-field-mark[data-pending] .field-frame-outline,.form-field-mark[data-pending]:is(rect){stroke-dasharray:3 2}
+#trial-form label:has(textarea[data-paper-sync="pending"])::after{content:'กำลังอัปเดต…';color:var(--muted);font-size:.75rem}
 #trial-location{font-size:.85rem;font-weight:600;color:var(--selection-text)}#trial-location:empty{display:none}
 #trial-form label:focus-within{color:var(--selection-text)}#trial-form textarea[rows="1"]{min-height:2.2em}
 @supports(field-sizing:content){

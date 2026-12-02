@@ -18,6 +18,7 @@ export type TrialFocus={key:string;occurrence:string;offset:number;pageIndex:num
 export type Trial={data:SampleData;sections:SampleData[];images:Upload[];blanks:Path[];numberBlanks?:Path[];pageIndex?:number;focus?:TrialFocus};
 export type TrialTailDirection='append'|'delete';
 export type TrialTailEdit={key:string;direction:TrialTailDirection;value:string};
+const mirrorIdleMs=200;
 export function trialTailDirection(input:HTMLTextAreaElement,inputType:string):TrialTailDirection|undefined{
   if(input.selectionStart!==input.value.length||input.selectionEnd!==input.value.length)return;
   if(inputType==='insertText')return 'append';
@@ -48,29 +49,60 @@ async function fileBytes(file:File){
   for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
   return btoa(binary);
 }
-export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],pendingTail:()=>TrialTailEdit|undefined)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages},inputDelay=()=>80){
+export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string,waitingOnForm?:boolean)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],pendingTail:()=>TrialTailEdit|undefined)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages},inputDelay=()=>80,deferMirror=()=>false){
   const fieldName=paperFieldNames(definition);
   const error=node('p');error.className='trial-error';error.setAttribute('role','alert');
   let editVersion=0,structureVersion=0,bindings=new Map<string,HTMLTextAreaElement>(),running=false;
   let keys:WeakMap<HTMLTextAreaElement,string>|undefined;
   let timer:number|undefined,queued:(()=>TrialFocus|undefined)|undefined,disposed=false;
+  let formIdleTimer:number|undefined,paperIdleTimer:number|undefined;
+  let paperValue:{input:HTMLTextAreaElement;value:string}|undefined;
   let tail:TrialTailEdit|undefined;
   const encoded=new WeakMap<File,Promise<string>>();
   const sampleImageId=crypto.randomUUID();
   let sampleFile:File|undefined;
+  const valueOf=(input:HTMLTextAreaElement)=>paperValue?.input===input?paperValue.value:input.value;
+  function flushPaperValue(write=true){
+    window.clearTimeout(paperIdleTimer);paperIdleTimer=undefined;
+    const pending=paperValue;paperValue=undefined;
+    if(!pending)return;
+    delete pending.input.dataset.paperSync;
+    pending.input.removeAttribute('aria-busy');
+    if(write&&form.contains(pending.input))pending.input.value=pending.value;
+  }
+  function setPaperValue(input:HTMLTextAreaElement,value:string,composing:boolean){
+    if(paperValue&&paperValue.input!==input)flushPaperValue();
+    if(!deferMirror()||input.value===value){
+      flushPaperValue(false);input.value=value;
+      return;
+    }
+    if(!paperValue){input.dataset.paperSync='pending';input.setAttribute('aria-busy','true');}
+    paperValue={input,value};
+    window.clearTimeout(paperIdleTimer);
+    paperIdleTimer=composing?undefined:window.setTimeout(flushPaperValue,mirrorIdleMs);
+  }
+  function cancelFormIdle(){window.clearTimeout(formIdleTimer);formIdleTimer=undefined;}
+  function flushFormPreview(){
+    if(formIdleTimer===undefined)return;
+    cancelFormIdle();queued=()=>undefined;schedule(0);
+  }
   function trackTail(key?:string,direction?:TrialTailDirection,value=''){
     if(!key||!direction){tail=undefined;return;}
     if(tail&&key===tail.key&&direction===tail.direction&&continuesTailEdit(direction,tail.value,value))tail.value=value;
     else tail={key,direction,value};
   }
-  const invalidate=(structural=false,composing=false,key?:string,direction?:TrialTailDirection,value?:string)=>{
+  const invalidate=(structural=false,composing=false,key?:string,direction?:TrialTailDirection,value?:string,waitingOnForm=false)=>{
+    cancelFormIdle();
     trackTail(key,direction,value);
     editVersion++;error.textContent='';
     for(const output of form.querySelectorAll<HTMLOutputElement>('output[data-formula-result]'))output.value='—';
-    if(structural){structureVersion++;bindings.clear();keys=undefined;filterFields();}
-    changed(structural,key);
-    if(composing){queued=undefined;window.clearTimeout(timer);timer=undefined;}
-    else{queued=()=>undefined;schedule();}
+    if(structural){flushPaperValue();structureVersion++;bindings.clear();keys=undefined;filterFields();}
+    changed(structural,key,waitingOnForm);
+    if(composing||waitingOnForm){queued=undefined;window.clearTimeout(timer);timer=undefined;}
+    if(!composing){
+      if(waitingOnForm)formIdleTimer=window.setTimeout(flushFormPreview,mirrorIdleMs);
+      else{queued=()=>undefined;schedule();}
+    }
   };
   function collection(parent:HTMLElement,addLabel:string,make:(seed?:string,index?:number)=>Control,seeds:readonly string[],canAdd:boolean,fillEmpty:boolean,max=200){
     const rows=node('div');rows.className='trial-rows';
@@ -281,8 +313,9 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       sample.record();
     },read(context,path){
       context.fields.set(JSON.stringify(path),input);
-      if(!input.value&&!computedInput)context.blanks.push(path);
-      return input.value;
+      const value=valueOf(input);
+      if(!value&&!computedInput)context.blanks.push(path);
+      return value;
     }};
   }
   const global=fields(definition.globalSchema,'',undefined,initial?.data);
@@ -334,6 +367,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
         sampleFile=new File([await response.blob()],postmanImage,{type:'image/png'});
       }
       if(disposed)return;
+      flushPaperValue();
       const used=new Set([...form.querySelectorAll<HTMLTextAreaElement>('[data-trial-anchor]')].map(input=>input.value.trim()));
       let serial=0,filled=0;
       const sample:SampleFill={image:sampleFile,record:()=>{filled++;},nextAnchor(){
@@ -418,7 +452,10 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   search.addEventListener('input',filterFields);
   filterFields();
   const finishComposition=(event:CompositionEvent)=>{
-    if(event.target instanceof HTMLTextAreaElement)invalidate(false,false,keys?.get(event.target));
+    if(event.target instanceof HTMLTextAreaElement){
+      const key=keys?.get(event.target);
+      invalidate(false,false,key,undefined,undefined,!!key&&deferMirror());
+    }
   };
   form.addEventListener('compositionend',finishComposition);
   form.oninput=event=>{
@@ -426,7 +463,9 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     if(input instanceof HTMLSelectElement||input instanceof HTMLInputElement&&input.type==='file')return;
     const {inputType,isComposing}=event as InputEvent;
     const text=input instanceof HTMLTextAreaElement?input:undefined;
-    invalidate(false,isComposing,text?keys?.get(text):undefined,text&&!isComposing?trialTailDirection(text,inputType):undefined,text?.value);
+    if(text&&paperValue?.input===text)flushPaperValue(false);
+    const key=text?keys?.get(text):undefined;
+    invalidate(false,isComposing,key,text&&!isComposing?trialTailDirection(text,inputType):undefined,text?.value,!!key&&deferMirror());
   };
   form.onchange=event=>{
     if(event.target instanceof HTMLSelectElement||event.target instanceof HTMLInputElement&&event.target.type==='file')
@@ -455,7 +494,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
           for(const [key,input] of bindings)keys.set(input,key);
         }
         const pendingTail=()=>edit&&tail&&run===tail&&continuesTailEdit(edit.direction,edit.value,tail.value)&&
-          (focus||sample.fields.get(edit.key)===document.activeElement)?edit:undefined;
+          (focus||!deferMirror()&&sample.fields.get(edit.key)===document.activeElement)?edit:undefined;
         await render({...sample.trial,focus},current,usable,structure,sample.fields,pendingTail);
       }
     }catch(cause){
@@ -470,6 +509,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     }
   }
   const locateControl=(event:Event)=>{
+    if(paperValue&&event.target===paperValue.input)flushPaperValue();
     const field=(event.target as Element)?.closest<HTMLElement>('[data-form-key]');
     if(field?.dataset.formKey&&field.dataset.fieldName){
       selectField(field);locate(field.dataset.formKey,field.dataset.fieldName);
@@ -477,11 +517,13 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   };
   form.addEventListener('focusin',locateControl);
   form.addEventListener('click',locateControl);
+  form.addEventListener('focusout',flushFormPreview);
   form.onsubmit=event=>event.preventDefault();
-  const refresh=()=>{queued=()=>undefined;schedule();};
+  const refresh=()=>{cancelFormIdle();queued=()=>undefined;schedule();};
   queueMicrotask(()=>{if(!running&&!disposed)void send();});
   return {
     refresh,
+    flushPaperValue,
     setFormulaResults(results:{instanceKey:string;values:Record<string,number>}[]){
       const values=new Map(results.map(r=>[r.instanceKey,r.values]));
       sections.forEach(section=>{
@@ -496,7 +538,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       const payload=readValues({files:new Map(),fields:new Map(),blanks:[],apiImages});
       return {payload,images:apiImages};
     },
-    read(key:string){return bindings.get(key)?.value;},
+    read(key:string){const input=bindings.get(key);return input?valueOf(input):undefined;},
     reveal(key:string){
       const field=bindings.get(key);
       if(!field||!form.contains(field))return;
@@ -510,12 +552,19 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     write(key:string,value:string,focus:()=>TrialFocus,composing:boolean,direction?:TrialTailDirection){
       const input=bindings.get(key);
       if(!input||!form.contains(input))return;
+      cancelFormIdle();
       trackTail(key,composing?undefined:direction,value);
-      input.value=value;
+      setPaperValue(input,value,composing);
       editVersion++;
       if(composing){queued=undefined;window.clearTimeout(timer);timer=undefined;}
       else{queued=focus;schedule();}
     },
-    dispose(){form.removeEventListener('focusin',locateControl);form.removeEventListener('click',locateControl);disposed=true;editVersion++;queued=undefined;window.clearTimeout(timer);form.removeEventListener('compositionend',finishComposition);search.removeEventListener('input',filterFields);},
+    dispose(){
+      disposed=true;editVersion++;queued=undefined;window.clearTimeout(timer);
+      cancelFormIdle();flushPaperValue(false);
+      form.removeEventListener('focusin',locateControl);form.removeEventListener('click',locateControl);
+      form.removeEventListener('focusout',flushFormPreview);form.removeEventListener('compositionend',finishComposition);
+      search.removeEventListener('input',filterFields);
+    },
   };
 }

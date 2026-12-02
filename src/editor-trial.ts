@@ -38,7 +38,7 @@ async function fileBytes(file:File){
   for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
   return btoa(binary);
 }
-export function mountTrial(form:HTMLFormElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'])=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages}){
+export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'])=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages}){
   const fieldName=paperFieldNames(definition);
   const error=node('p');error.className='trial-error';error.setAttribute('role','alert');
   let editVersion=0,structureVersion=0,bindings=new Map<string,HTMLTextAreaElement>(),running=false;
@@ -50,7 +50,7 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
   const invalidate=(structural=false,composing=false,key?:string)=>{
     editVersion++;error.textContent='';
     for(const output of form.querySelectorAll<HTMLOutputElement>('output[data-formula-result]'))output.value='—';
-    if(structural){structureVersion++;bindings.clear();keys=undefined;}
+    if(structural){structureVersion++;bindings.clear();keys=undefined;filterFields();}
     changed(structural,key);
     if(composing){queued=undefined;window.clearTimeout(timer);timer=undefined;}
     else{queued=()=>undefined;schedule();}
@@ -347,7 +347,8 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
   }
   const sectionList=node('div');
   sectionList.append(...sections.map(section=>section.element));
-  fieldsPanel.append(details('ตัวแปรทั้งเอกสาร',global.element,true),sectionList);
+  if(Object.keys(definition.globalSchema.fields).length)fieldsPanel.append(details('ตัวแปรทั้งเอกสาร',global.element,true));
+  fieldsPanel.append(sectionList);
   for(const definitionSection of definition.sections){
     const add=button('เพิ่ม Section · '+(definitionSection.label||definitionSection.sectionKey),()=>{
       const use=sectionUse(definitionSection);
@@ -367,7 +368,38 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
   const sampleControls=node('div');
   sampleControls.className='trial-sample-controls';
   sampleControls.append(sampleButton,sampleStatus);
-  form.replaceChildren(sampleControls,fieldsPanel,error);
+  const noFields=node('p','ไม่พบช่องข้อมูลที่ตรงกัน');
+  noFields.className='trial-search-empty';
+  noFields.setAttribute('role','status');
+  noFields.hidden=true;
+  form.replaceChildren(sampleControls,fieldsPanel,noFields,error);
+
+  const openBeforeSearch=new Map<HTMLDetailsElement,boolean>();
+  function filterFields(){
+    const query=search.value.trim().toLocaleLowerCase();
+    if(!query){
+      for(const [group,open] of openBeforeSearch)group.open=open;
+      openBeforeSearch.clear();
+    }
+    let matches=0;
+    for(const field of fieldsPanel.querySelectorAll<HTMLElement>('[data-field-name]')){
+      const match=!query||[field.dataset.fieldName,field.title].some(name=>name?.toLocaleLowerCase().includes(query));
+      field.toggleAttribute('data-filtered-out',!match);
+      if(match)matches++;
+    }
+    for(const group of fieldsPanel.querySelectorAll('details,fieldset')){
+      const hasFields=group.querySelector('[data-field-name]');
+      const hasMatch=group.querySelector('[data-field-name]:not([data-filtered-out])');
+      group.toggleAttribute('data-filtered-out',Boolean(query&&hasFields&&!hasMatch));
+      if(query&&hasMatch&&group instanceof HTMLDetailsElement){
+        if(!openBeforeSearch.has(group))openBeforeSearch.set(group,group.open);
+        group.open=true;
+      }
+    }
+    noFields.hidden=!query||matches>0;
+  }
+  search.addEventListener('input',filterFields);
+  filterFields();
   const finishComposition=(event:CompositionEvent)=>{
     if(event.target instanceof HTMLTextAreaElement)invalidate(false,false,keys?.get(event.target));
   };
@@ -447,6 +479,7 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
     reveal(key:string){
       const field=bindings.get(key);
       if(!field||!form.contains(field))return;
+      if(field.closest('[data-filtered-out]')){search.value='';filterFields();}
       for(let panel=field.closest('details');panel;panel=panel.parentElement?.closest('details')??null)panel.open=true;
       const viewport=fieldsPanel.getBoundingClientRect(),target=field.getBoundingClientRect();
       if(target.top<viewport.top||target.bottom>viewport.bottom)fieldsPanel.scrollTop+=target.top-viewport.top-24;
@@ -461,6 +494,6 @@ export function mountTrial(form:HTMLFormElement,definition:Definition,starter:Re
       if(composing){queued=undefined;window.clearTimeout(timer);timer=undefined;}
       else{queued=focus;schedule();}
     },
-    dispose(){form.removeEventListener('focusin',locateControl);form.removeEventListener('click',locateControl);disposed=true;editVersion++;queued=undefined;window.clearTimeout(timer);form.removeEventListener('compositionend',finishComposition);},
+    dispose(){form.removeEventListener('focusin',locateControl);form.removeEventListener('click',locateControl);disposed=true;editVersion++;queued=undefined;window.clearTimeout(timer);form.removeEventListener('compositionend',finishComposition);search.removeEventListener('input',filterFields);},
   };
 }

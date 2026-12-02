@@ -47,6 +47,7 @@ const workbar=q('editor-toolbar'), editorBadge=q('editor-badge'), reviewNotice=q
 const conflict = q('conflict'), previewPanel = q('preview'), previewStatus = q('preview-status'), previewPaper = q('preview-paper');
 const previous = q<HTMLButtonElement>('previous-page'), next = q<HTMLButtonElement>('next-page'), refreshPreview = q<HTMLButtonElement>('refresh-preview');
 const jump=q<HTMLInputElement>('jump-page');
+const previewUtils=q('preview-utils'), previewPageNavigation=q('preview-page-navigation');
 const sharedPreview=location.pathname==='/shared-preview';
 const editorQuery=new URLSearchParams(location.search);
 const company=editorQuery.get('company');
@@ -3229,6 +3230,7 @@ function cancelPreview() {
   delete previewPaper.dataset.revision;
   delete previewPaper.dataset.run;
   q('page-number').textContent='';
+  previewUtils.hidden=true;previewPageNavigation.hidden=true;
   previous.disabled=true;next.disabled=true;
 }
 async function load() {
@@ -3731,7 +3733,7 @@ async function locateFormField(key:string,label:string,scroll=true,fromPage=page
   if(!mark){status.textContent=label+' · ยังไม่มีตำแหน่งบนหน้าที่จัดแล้ว';return;}
   status.textContent=label+' · หน้า '+(target+1);
   if(scroll&&(!compactWorkbench.matches||previewPanel.dataset.panel==='paper')){
-    const box=mark.getBoundingClientRect(),top=document.querySelector('.editor-title')?.getBoundingClientRect().bottom??0;
+    const box=mark.getBoundingClientRect(),top=q('trial-paper-tools').getBoundingClientRect().bottom;
     if(box.top<top+12||box.bottom>innerHeight-12)mark.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
     reportPage(target);
   }
@@ -3855,7 +3857,8 @@ function retainPage(index:number){
 function reportPage(index:number){
   if(!preview)return;
   pageIndex=index;
-  q('page-number').textContent=(index+1)+' / '+preview.pageCount;
+  q('page-number').textContent='หน้า '+(index+1)+' / '+preview.pageCount;
+  previewUtils.hidden=false;previewPageNavigation.hidden=preview.pageCount<2;
   jump.value=String(index+1);jump.max=String(preview.pageCount);jump.disabled=false;
   previous.disabled=index===0;next.disabled=index===preview.pageCount-1;
   prunePages();
@@ -3967,6 +3970,7 @@ function mountPreview(result:Preview,focusPage?:number){
     }
     page.setAttribute('aria-label',label);page.firstElementChild!.textContent=label;
     sheet.style.aspectRatio=data[0]+'/'+data[1];
+    page.style.setProperty('--preview-page-aspect',String(data[0]/data[1]));
   }
   previewPaper.append(additions);
   previewPaper.dataset.revision=String(result.revision);
@@ -4020,6 +4024,24 @@ function trackVisiblePage(){
   });
 }
 window.addEventListener('scroll',trackVisiblePage,{passive:true});
+
+const previewTools=q('trial-paper-tools');
+const previewToolsSize=new ResizeObserver(()=>{
+  previewPanel.style.setProperty('--preview-tools-height',previewTools.offsetHeight+'px');
+});
+previewToolsSize.observe(previewTools);
+let previewZoom=1;
+const previewZoomOut=q<HTMLButtonElement>('preview-zoom-out'), previewZoomIn=q<HTMLButtonElement>('preview-zoom-in');
+function setPreviewZoom(value:number){
+  previewZoom=Math.max(.7,Math.min(1.6,value));
+  previewPanel.style.setProperty('--preview-zoom',String(previewZoom));
+  previewZoomOut.disabled=previewZoom<=.7;previewZoomIn.disabled=previewZoom>=1.6;
+  pageSlots[pageIndex]?.parentElement?.scrollIntoView({block:'start',inline:'nearest'});
+  schedulePaperPosition();
+}
+previewZoomOut.onclick=()=>setPreviewZoom(previewZoom-.15);
+previewZoomIn.onclick=()=>setPreviewZoom(previewZoom+.15);
+q('preview-zoom-fit').onclick=()=>setPreviewZoom(1);
 
 let workerActive=false,rejectedWorker='',verifiedFonts:WorkerFont[]=[];
 let probing:{revision:number;id:number;hash:string}|undefined;
@@ -4348,16 +4370,33 @@ let trialDefinition:Definition|undefined;
 let trialVersion='',issuePreviewId:string|undefined;
 let printAccurate=false,previewHasBlankMarkers=false;
 const printLayout=q<HTMLButtonElement>('preview-print-layout');
+const editLayout=q<HTMLButtonElement>('preview-edit-layout');
+function updatePreviewView(on:boolean){
+  printLayout.setAttribute('aria-pressed',String(on));
+  editLayout.setAttribute('aria-pressed',String(!on));
+  q('trial-edit-hint').textContent=on?'แสดงหน้ากระดาษตามข้อมูลจริง แก้ข้อมูลได้ในฟอร์มด้านซ้าย':'พิมพ์บนกระดาษหรือในฟอร์ม ค่าจะตรงกันทั้งสองฝั่ง';
+}
 function setPrintLayout(on:boolean){
+  if(printAccurate===on)return;
   clearPreviewIssue();issuePreviewId=undefined;
   printAccurate=on;
-  printLayout.setAttribute('aria-pressed',String(on));
-  printLayout.textContent=on?'กลับไปกรอกบนกระดาษ':'ดูหน้าที่จะออก PDF';
-  q('trial-edit-hint').textContent=on?'แสดงช่องว่างตามข้อมูลจริง · แก้ข้อมูลได้ในแบบฟอร์ม':'พิมพ์ในฟอร์มหรือบนกระดาษ ค่าจะอัปเดตทั้งสองฝั่ง';
+  updatePreviewView(on);
   cancelPreview();
   if(showingPreview)trialForm?.refresh();
 }
-printLayout.onclick=()=>setPrintLayout(!printAccurate);
+printLayout.onclick=async()=>{
+  const currentForm=trialForm;
+  if(printAccurate||!currentForm)return;
+  printLayout.disabled=true;
+  try{
+    await currentForm.exportSnapshot();
+    if(showingPreview&&currentForm===trialForm)setPrintLayout(true);
+  }catch(error){
+    if(showingPreview&&currentForm===trialForm)
+      previewStatus.textContent=error instanceof Error?error.message:'ตรวจข้อมูลก่อนดูหน้าที่จะออก PDF';
+  }finally{printLayout.disabled=false;}
+};
+editLayout.onclick=()=>setPrintLayout(false);
 
 const trialExport=q<HTMLDetailsElement>('trial-export');
 installPreviewShare(()=>!sharedPreview&&showingPreview&&draft.canSharePreview&&!isDirty()
@@ -4431,12 +4470,26 @@ recordPicker.onchange=async()=>{
   finally{recordPicker.disabled=false;}
 };
 const workbookStatus=q('excel-status');
+const clearExcelDialog=q<HTMLDialogElement>('preview-clear-dialog');
+const excelClear=q<HTMLButtonElement>('excel-clear');
+const excelMenus=Array.from(q('preview-excel').querySelectorAll<HTMLDetailsElement>('details'));
+function closeExcelMenu(menu:HTMLDetailsElement,restoreFocus=false){
+  menu.open=false;
+  if(restoreFocus)menu.querySelector('summary')?.focus();
+}
+document.addEventListener('click',event=>{
+  for(const menu of excelMenus)if(menu.open&&!menu.contains(event.target as Node))closeExcelMenu(menu);
+});
+for(const menu of excelMenus)menu.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&menu.open){event.preventDefault();closeExcelMenu(menu,true);}
+});
 window.addEventListener('pagehide',()=>{
   if(draft?.excelPreview&&draft.importSample){
     void fetch(endpoint+'/temporary-data',{method:'DELETE',keepalive:true}).catch(()=>{});
   }
 });
 q('excel-download').onclick=async()=>{
+  closeExcelMenu(excelMenus[0],true);
   if(!draft.importSample&&!trialForm)return;
   try{
     const {exportData}=await import('./preview-workbook');
@@ -4447,7 +4500,10 @@ q('excel-download').onclick=async()=>{
     workbookStatus.textContent='ดาวน์โหลด Excel แล้ว';
   }catch(e){workbookStatus.textContent=String(e);}
 };
-q('excel-upload').onclick=()=>q<HTMLInputElement>('excel-file').click();
+q('excel-upload').onclick=()=>{
+  closeExcelMenu(excelMenus[0],true);
+  q<HTMLInputElement>('excel-file').click();
+};
 q<HTMLInputElement>('excel-file').onchange=async event=>{
   const input=event.currentTarget as HTMLInputElement,file=input.files?.[0];input.value='';
   if(!file)return;
@@ -4460,17 +4516,27 @@ q<HTMLInputElement>('excel-file').onchange=async event=>{
     workbookStatus.textContent='กำลังแสดงข้อมูลจาก '+file.name;
   }catch(e){workbookStatus.textContent=String(e);}
 };
-q('excel-clear').onclick=async()=>{
-  const res=await fetch(endpoint+'/temporary-data',{method:'DELETE'});
-  if(!res.ok){workbookStatus.textContent='ล้างข้อมูลไม่สำเร็จ';return;}
-  delete draft.importSample;delete draft.importImages;cancelPreview();trialDefinition=undefined;recordIndex=0;pageIndex=0;openPreview();
-  workbookStatus.textContent='ล้างข้อมูลชั่วคราวแล้ว';
+excelClear.onclick=()=>{
+  closeExcelMenu(excelMenus[1],true);
+  clearExcelDialog.returnValue='cancel';
+  clearExcelDialog.showModal();
 };
+clearExcelDialog.addEventListener('close',async()=>{
+  if(clearExcelDialog.returnValue!=='clear'||excelClear.disabled)return;
+  excelClear.disabled=true;
+  try{
+    const res=await fetch(endpoint+'/temporary-data',{method:'DELETE'});
+    if(!res.ok)throw Error('temporary_data_clear_failed');
+    delete draft.importSample;delete draft.importImages;cancelPreview();trialDefinition=undefined;recordIndex=0;pageIndex=0;openPreview();
+    workbookStatus.textContent='ล้างข้อมูลชั่วคราวแล้ว';
+  }catch{workbookStatus.textContent='ล้างข้อมูลไม่สำเร็จ ลองอีกครั้ง';}
+  finally{excelClear.disabled=false;}
+});
 function openPreview(){
   if(draft.importSourcePages&&!draft.excelPreview&&!workingPreview()){void openImportedPreview();return;}
   const custom=!benchmark||workingPreview();
   trialExport.hidden=!custom||workingPreview();
-  printLayout.hidden=!custom||sharedPreview||!!draft.readOnly;
+  q('trial-view').hidden=!custom||sharedPreview||!!draft.readOnly;
   q('open-preview-share').hidden=workingPreview()||sharedPreview||!draft.canSharePreview||draft.revision<1;
   q('trial-input').hidden=!custom;
   if(!custom)setWorkbenchPanel(previewPanel,previewPanels,'paper');
@@ -4499,11 +4565,11 @@ function openPreview(){
   disposePreviewWorker();clearEditingPages();renderedTrial=undefined;trialStructureHasFormulas=requiresServiceFields(draft.definition);
   trialVersion=version;trialDefinition=draft.definition;trialBase=undefined;
   formSelection=undefined;q('trial-location').textContent='';
-  printAccurate=false;printLayout.setAttribute('aria-pressed','false');printLayout.textContent='ดูหน้าที่จะออก PDF';
+  printAccurate=false;updatePreviewView(false);
   trialForm?.dispose();paperDraft=undefined;closePaperEdit();
   previewStatus.textContent='กำลังเปิดกระดาษจากโครง · Revision '+draft.revision;
   const starter=new Map([...activeFormats.values()].map(format=>[format.ownerAreaId,format.key]));
-  trialForm=mountTrial(q<HTMLFormElement>('trial-form'),draft.definition,starter,(structural,key)=>{
+  trialForm=mountTrial(q<HTMLFormElement>('trial-form'),q<HTMLInputElement>('trial-search'),draft.definition,starter,(structural,key)=>{
     clearPreviewIssue();issuePreviewId=undefined;
     if(structural){
       formSelection=undefined;q('trial-location').textContent='';

@@ -135,32 +135,75 @@
       <button type="button" data-panel="data" aria-controls="trial-input" aria-pressed="false">ข้อมูล</button>
       <button type="button" data-panel="paper" aria-controls="trial-result" aria-pressed="true">กระดาษ</button>
     </nav>
-    <p id="preview-status" role="status"></p>
     <p id="trial-export-status" role="status" hidden></p>
     <div class="trial-layout">
       <aside id="trial-input" hidden aria-label="ข้อมูลทดลอง">
-        <h2>ข้อมูลทดลอง</h2>
-        <p>ช่องกรอกมาจากตัวแปรของโครงฉบับที่บันทึกไว้ ค่าที่กรอกอยู่ในแท็บนี้</p>
-        <div id="preview-excel" role="group" aria-label="ข้อมูล Excel" hidden><button type="button" id="excel-download">ดาวน์โหลดข้อมูล Excel</button> <button type="button" id="excel-upload">นำเข้า Excel</button> <button type="button" id="excel-clear">ล้างข้อมูลชั่วคราว</button><input hidden type="file" accept=".xlsx" id="excel-file"><p id="excel-status" role="status"></p></div>
-        <label id="import-record-label" hidden>ข้อมูลจากไฟล์นำเข้า <select id="import-record"></select></label>
-        <p id="trial-location" role="status"></p><form id="trial-form"></form>
+        <div class="trial-input-header">
+          <div class="trial-input-title">
+            <h2>ข้อมูลทดลอง</h2>
+            <div id="preview-excel" role="group" aria-label="ข้อมูล Excel" hidden>
+              <details class="preview-menu">
+                <summary>Excel</summary>
+                <div class="trial-export-options">
+                  <button type="button" id="excel-download">ดาวน์โหลดข้อมูล Excel</button>
+                  <button type="button" id="excel-upload">นำเข้า Excel</button>
+                </div>
+              </details>
+              <details class="preview-menu">
+                <summary aria-label="คำสั่งข้อมูลเพิ่มเติม">⋯</summary>
+                <div class="trial-export-options">
+                  <button type="button" id="excel-clear">ล้างข้อมูลชั่วคราว</button>
+                </div>
+              </details>
+              <input hidden type="file" accept=".xlsx" id="excel-file">
+            </div>
+          </div>
+          <input id="trial-search" type="search" placeholder="ค้นหาช่องข้อมูล" aria-label="ค้นหาช่องข้อมูล" autocomplete="off">
+          <label id="import-record-label" hidden>ข้อมูลจากไฟล์นำเข้า <select id="import-record"></select></label>
+          <p id="excel-status" role="status"></p>
+        </div>
+        <form id="trial-form"></form>
+        <p id="trial-location" role="status"></p>
       </aside>
       <div id="trial-result" class="trial-result" role="region" aria-labelledby="trial-paper-heading">
-        <div class="trial-heading">
-          <h2 id="trial-paper-heading">กระดาษเสมือนจาก Engine</h2>
-          <button id="preview-print-layout" type="button" aria-pressed="false" hidden>ดูหน้าที่จะออก PDF</button>
-          <button id="open-preview-share" type="button" hidden>แชร์ Preview</button>
-          <div id="preview-issue-slot"></div><details id="trial-export" hidden>
-            <summary>ดาวน์โหลดตัวอย่าง</summary>
-            <div class="trial-export-options">
-              <button type="button" data-export-format="pdf">ดาวน์โหลด PDF</button>
-              <button type="button" data-export-format="docx">ดาวน์โหลด Word (.docx)</button>
+        <div class="trial-paper-tools" id="trial-paper-tools">
+          <div class="trial-heading">
+            <h2 id="trial-paper-heading" class="trial-paper-label">กระดาษตัวอย่าง</h2>
+            <div class="trial-view" id="trial-view" role="group" aria-label="มุมมองกระดาษ" hidden>
+              <button id="preview-edit-layout" type="button" aria-pressed="true">ทดลองกรอก</button>
+              <button id="preview-print-layout" type="button" aria-pressed="false">หน้าที่จะออก PDF</button>
             </div>
-          </details>
+            <div class="trial-output-actions">
+              <button id="open-preview-share" type="button" hidden>แชร์ Preview</button>
+              <details id="trial-export" class="preview-menu primary-menu" hidden>
+                <summary>ดาวน์โหลดตัวอย่าง</summary>
+                <div class="trial-export-options">
+                  <button type="button" data-export-format="pdf">ดาวน์โหลด PDF</button>
+                  <button type="button" data-export-format="docx">ดาวน์โหลด Word (.docx)</button>
+                </div>
+              </details>
+            </div>
+          </div>
+          <div id="preview-utils" class="preview-utils" hidden>
+            <div class="pager" role="group" aria-label="หน้าเอกสาร">
+              <div class="pager-navigation" id="preview-page-navigation" hidden>
+                <button id="previous-page" type="button" aria-label="หน้าก่อน" disabled>‹</button>
+                <label for="jump-page">ไปหน้า</label><input id="jump-page" type="number" min="1" step="1" disabled>
+                <button id="next-page" type="button" aria-label="หน้าถัดไป" disabled>›</button>
+              </div>
+              <span id="page-number"></span>
+            </div>
+            <div class="preview-zoom" role="group" aria-label="ขนาดกระดาษ">
+              <button id="preview-zoom-out" type="button" aria-label="ย่อกระดาษ">−</button>
+              <button id="preview-zoom-fit" type="button" aria-label="ปรับให้พอดีหน้า">พอดีหน้า</button>
+              <button id="preview-zoom-in" type="button" aria-label="ขยายกระดาษ">+</button>
+            </div>
+          </div>
         </div>
-        <p id="trial-edit-hint" hidden>พิมพ์ในฟอร์มหรือบนกระดาษ ค่าจะอัปเดตทั้งสองฝั่ง · กด Tab ไปช่องถัดไป</p>
+        <p id="preview-status" role="status"></p>
+        <p id="trial-edit-hint" hidden>พิมพ์บนกระดาษหรือในฟอร์ม ค่าจะตรงกันทั้งสองฝั่ง</p>
         <p id="legacy-preview-description">ใช้ข้อมูลและภาพจากชุด UAT ต้นฉบับกับนิยามฉบับที่บันทึกแล้ว</p>
-        <div class="pager"><button id="previous-page" disabled>หน้าก่อน</button><span id="page-number"></span><label for="jump-page">ไปหน้า</label><input id="jump-page" type="number" min="1" step="1" disabled><button id="next-page" disabled>หน้าถัดไป</button></div>
+        <div id="preview-issue-slot"></div>
         <div id="preview-paper"></div>
         <div id="trial-empty-sheet" hidden aria-hidden="true"><div class="preview-page"><p class="preview-page-label">หน้า 1</p><div class="preview-page-sheet"></div></div></div>
         <button id="refresh-preview">ลองจัดหน้าใหม่</button>
@@ -176,6 +219,14 @@
     <iframe id="maersk-preview-frame" title="PDF ตัวอย่างจาก FlowDocMake" hidden></iframe>
   </section>
 </main>
+<dialog id="preview-clear-dialog" aria-labelledby="preview-clear-title">
+  <h2 id="preview-clear-title">ล้างข้อมูลชั่วคราว</h2>
+  <p>ข้อมูลที่กรอกและนำเข้าใน Preview นี้จะถูกล้าง</p>
+  <form method="dialog" class="structure-tools">
+    <button value="cancel" autofocus>ยกเลิก</button>
+    <button value="clear" class="primary">ล้างข้อมูล</button>
+  </form>
+</dialog>
 <dialog id="preview-share-dialog" aria-labelledby="preview-share-title">
   <h2 id="preview-share-title">แชร์ Preview</h2>
   <p>ลิงก์ใช้ได้ 24 ชั่วโมงนับจากสร้าง ผู้รับกรอกข้อมูลและดาวน์โหลดไฟล์ทดลองได้</p>

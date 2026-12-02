@@ -73,13 +73,17 @@
   "fonts": {
     "public/font-300.ttf": "d6b2e60fb81aa933aaf61564e41732a5ab2cdcaafffac5242ea72cbc1f9e2722",
     "public/font-400.ttf": "b8150084e25734e6f31696c57ff009f5564efa09d295848b717d9e2328c0311d",
-    "public/OFL.txt": "be28652aa304594809e7174cd0206f8b9381a719a581fc429955c04de0f3ad1a"
+    "public/assets/preview-sarabun-bold.ttf": "5d1fc1ee63ab861fb2022a212b5ff270848582bb9d9cba73b2d2aaabb16d0a18",
+    "public/assets/preview-sarabun-italic.ttf": "fb86138e0cf99786db40715a84df51508766371e2f1f2822faf22cba6563acc7",
+    "public/assets/preview-sarabun-bold-italic.ttf": "a497ef98fad371e04bc64076b213da00c05a84881494ee36a4c61922c65ff7ef",
+    "public/OFL.txt": "be28652aa304594809e7174cd0206f8b9381a719a581fc429955c04de0f3ad1a",
+    "public/worker-engine/SARABUN-OFL.txt": "9f8ab1944680acbce79ca9abffa1be4ef3a89213ce84368971ae48706a88089d"
   },
   "artifacts": {
     "core.mjs": "02737d47247268b88bed66fd5d5de9ba7e1a571f6270de672514d0d8c67e3b81",
     "flowdoc_text_engine.js": "d7048638cd42a89b1f978f15e9f9007345298ca0b99f6b719b31938f6d07000c",
     "flowdoc_text_engine_bg.wasm": "51f079d375eda6cb4d7049ca8fde527efa64ae0d1255f203c7a99ee82594dd8e",
-    "outlines.json": "14b7f1f2367c6b67c78c090cb06fece3f5df629994308d8ccdb400549f1960d7",
+    "outlines.json": "cb595b09ea6c6fb949f637242eb3eacd74eb29318c1d0a00f4767a325a6d8377",
     "THIRD-PARTY-NOTICES.txt": "d6f3e80dd05526bfe106c2580e6efd6a6574604448e9db79e965aa2f63f56b12"
   }
 }

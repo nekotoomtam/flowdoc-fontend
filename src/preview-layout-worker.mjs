@@ -2,13 +2,12 @@ import {markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview
 import {previewCommandBindingIdentity,projectTrialPage,trialFocusPage} from '../scripts/trial-preview-projection.mjs';
 import {createPreviewQueue} from './preview-worker-queue.mjs';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
+import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 
 const encoder=new TextEncoder();
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
   byte=>byte.toString(16).padStart(2,'0')).join('');
 const hash=text=>digest(encoder.encode(text));
-// Approved file digests of the bundled Sarabun faces.
-const bundled=new Map([[300,'d6b2e60fb81aa933aaf61564e41732a5ab2cdcaafffac5242ea72cbc1f9e2722'],[400,'b8150084e25734e6f31696c57ff009f5564efa09d295848b717d9e2328c0311d']]);
 async function fetchAsset(path){
   const response=await fetch(path);
   if(!response.ok)throw Error('Browser Engine asset unavailable');
@@ -25,28 +24,49 @@ function loadAssets(){
     ]);
     await wasm.default({module_or_path:new URL('flowdoc_text_engine_bg.wasm',root)});
     const fonts=await Promise.all(fontBindings.map(async face=>{
-      const {releaseId,faceId,weight,style,sha256}=face;
-      if(style!=='normal'||bundled.get(weight)!==sha256)throw Error('Font outside the browser bundle');
-      const bytes=await fetchAsset('/font-'+weight+'.ttf').then(r=>r.arrayBuffer());
+      const binding=browserFont(face);
+      if(!binding||!outlines[binding.key])throw Error('Font outside the browser bundle');
+      const {id,path,sha256,key,selection}=binding;
+      const bytes=await fetchAsset(path).then(r=>r.arrayBuffer());
       if(await digest(bytes)!==sha256)throw Error('Browser font digest mismatch');
-      return {id:'library-'+releaseId+'-'+faceId+'-'+sha256,sha256,selection:{releaseId,weight,style},bytes:new Uint8Array(bytes),outline:outlines[weight]};
+      return {id,sha256,selection,bytes:new Uint8Array(bytes),outline:outlines[key]};
     }));
-    return {core,wasm,fonts};
+    return {core,fonts,runtime:textRuntime({core,wasm,fonts})};
   })();
 }
-function textRuntime({core,wasm,fonts},signal){
+function textRuntime({core,wasm,fonts}){
   const runtime=new Map(fonts.map(font=>[font.id,new wasm.FontTextRuntime(font.bytes)]));
+  // Keep immutable native results across keystrokes within this worker.
+  const shapes=new Map();
+  let cachedBytes=0;
+  function shapeRun(native,fontId,text){
+    const key=fontId+'\0'+text;
+    let result=shapes.get(key);
+    if(result!==undefined){
+      shapes.delete(key);shapes.set(key,result);
+      return JSON.parse(result);
+    }
+    result=native.shape(text);
+    const bytes=2*(key.length+result.length),limit=4*1024*1024;
+    if(bytes<=limit){
+      while(shapes.size&&(shapes.size>=1024||cachedBytes+bytes>limit)){
+        const oldest=shapes.keys().next().value;
+        cachedBytes-=2*(oldest.length+shapes.get(oldest).length);
+        shapes.delete(oldest);
+      }
+      shapes.set(key,result);cachedBytes+=bytes;
+    }
+    return JSON.parse(result);
+  }
   return {
     fontId:style=>core.selectFont(style,fonts).id,
     async breaks(text){
-      signal.throwIfAborted();
       return Array.from(runtime.get(fonts[0].id).breaks(text));
     },
     async shape(text,fontId,size){
-      signal.throwIfAborted();
       const spans=core.scriptSpans(text),native=runtime.get(fontId);
       const shapes=spans.map(({text})=>{
-        const raw=JSON.parse(native.shape(text));
+        const raw=shapeRun(native,fontId,text);
         if(raw.glyphs.some(glyph=>glyph.glyphId===0))throw Error('FONT_GLYPH_MISSING');
         return core.decodeShape(raw,text,size);
       });
@@ -66,7 +86,6 @@ function textRuntime({core,wasm,fonts},signal){
       }
       return combined;
     },
-    async close(){for(const font of runtime.values())font.free();runtime.clear();},
   };
 }
 const take=result=>{
@@ -160,7 +179,7 @@ function watchEditingPage(revision,trial,definition,document,sample,paths){
 }
 async function layout({revision,trial}){
   const started=performance.now(),asset=await loadAssets();
-  const {definition,fingerprint}=draft,{core,fonts}=asset;
+  const {definition,fingerprint}=draft,{core,fonts,runtime}=asset;
   const sample={docKey:definition.docKey,version:definition.version,data:trial.data,sections:trial.sections};
   const template={definition,fingerprint};
   const {input,marks}=previewInput(sample,trial.blanks,definition);
@@ -169,17 +188,14 @@ async function layout({revision,trial}){
   const paths=Object.fromEntries(fonts.map(font=>[font.id,font.outline]));
   const editing=watchEditingPage(revision,trial,definition,document,sample,paths);
   const engineStart=performance.now();
-  const signal=new AbortController().signal,runtime=textRuntime(asset,signal);
-  let draw;
-  try{
-    layoutCache??=core.createBrowserLayoutCache();
-    draw=await core.layoutBrowserPreview(document,runtime,editing?.closed,signal,layoutCache);
-  }
-  finally{await runtime.close();}
+  const signal=new AbortController().signal;
+  layoutCache??=core.createBrowserLayoutCache();
+  const draw=await core.layoutBrowserPreview(document,runtime,editing?.closed,signal,layoutCache);
   const engineMs=performance.now()-engineStart;
   if(draw.pages.length>2000)throw Error('Preview page limit exceeded');
   const bindings=trialBindings(definition,document,sample,draw);
-  const cache={draw,bindings,paths,fonts:Object.keys(paths),keys:new Map(),trial};
+  const used=new Set(draw.pages.flatMap(page=>page.commands.map(command=>command.fontId)));
+  const cache={draw,bindings,paths,fonts:Object.keys(paths).filter(id=>used.has(id)),keys:new Map(),trial};
   const pageIndex=trialFocusPage(trial,draw,bindings);
   remember(pageIndex);
   const pageKeys=Array(draw.pages.length).fill(null);
@@ -198,6 +214,7 @@ async function layout({revision,trial}){
     .filter(([index,page])=>editing.published.get(index)===paperInk(page)).map(([index])=>index):undefined;
   const header={revision:draft.revision,fingerprint,pages:[initial],priorityPages,confirmedPages,pageIndex,paged:true,
     pageCount:draw.pages.length,pageSizes,pageKeys,previewId,renderPath:'browser-wasm',
+    layoutHash:draw.pages.length===1?await hash(JSON.stringify([initial])):undefined,
     fieldPages:bindings.fieldPages,engineVersion:'0.6.0 / WASM',engineMs,renderMs:performance.now()-started};
   runs.set(previewId,cache);
   lastComplete=cache;

@@ -5,6 +5,7 @@ import {mkdirSync,readdirSync,readFileSync,writeFileSync,copyFileSync,mkdtempSyn
 import {resolve,dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
+import {browserFontAssets} from './preview-worker-fonts.mjs';
 
 const frontend=fileURLToPath(new URL('../',import.meta.url));
 const output=join(frontend,'public/worker-engine');
@@ -13,12 +14,36 @@ const artifacts=['core.mjs','flowdoc_text_engine.js','flowdoc_text_engine_bg.was
 const notices='THIRD-PARTY-NOTICES.txt';
 const hash=file=>createHash('sha256').update(readFileSync(file)).digest('hex');
 const hashes=(root,files)=>Object.fromEntries(files.map(file=>[file,hash(join(root,file))]));
-const fonts=['public/font-300.ttf','public/font-400.ttf','public/OFL.txt'];
+const fonts=[...Object.values(browserFontAssets).map(asset=>'public'+asset.path),'public/OFL.txt','public/worker-engine/SARABUN-OFL.txt'];
+for(const {path,sha256} of Object.values(browserFontAssets)){
+  if(hash(join(frontend,'public'+path))!==sha256)throw Error('Preview font hash mismatch: '+path);
+}
+function buildOutlines(){
+  const python=process.env.PYTHON??'python';
+  const args=execFileSync(python,['-c',`
+import json, sys
+from fontTools.ttLib import TTFont
+result=[]
+for key, asset in json.load(sys.stdin).items():
+    path='public'+asset['path']
+    with TTFont(path) as font:
+        result.append([key,path,list(range(len(font.getGlyphOrder())))])
+print(json.dumps(result))
+`],{cwd:frontend,input:JSON.stringify(browserFontAssets),encoding:'utf8'});
+  writeFileSync(join(output,'outlines.json'),execFileSync(python,['scripts/preview-glyph-paths.py'],{
+    cwd:frontend,input:args,maxBuffer:8*1024*1024}));
+}
 if(process.argv[2]==='--check'){
   const manifest=JSON.parse(readFileSync(manifestFile,'utf8'));
   for(const [name,digest] of Object.entries({...hashes(output,[...artifacts,notices]),...hashes(frontend,fonts)})){
     if((manifest.artifacts[name]??manifest.fonts[name])!==digest)throw Error('Preview asset hash mismatch: '+name);
   }
+}else if(process.argv[2]==='--outlines-only'){
+  const manifest=JSON.parse(readFileSync(manifestFile,'utf8'));
+  buildOutlines();
+  manifest.artifacts['outlines.json']=hash(join(output,'outlines.json'));
+  manifest.fonts=hashes(frontend,fonts);
+  writeFileSync(manifestFile,JSON.stringify(manifest,null,2)+'\n');
 }else{
   const core=resolve(process.argv[2]??join(frontend,'../flowdoc-core'));
   mkdirSync(output,{recursive:true});
@@ -34,19 +59,7 @@ if(process.argv[2]==='--check'){
       '--no-pack','--no-opt','--','--locked'],{stdio:'inherit'});
     for(const name of artifacts.slice(1,3))copyFileSync(join(temporary,name),join(output,name));
   }finally{rmSync(temporary,{recursive:true,force:true});}
-  const python=process.env.PYTHON??'python';
-  const args=JSON.parse(execFileSync(python,['-c',`
-import json
-from fontTools.ttLib import TTFont
-result=[]
-for weight in (300,400):
-    path=f'public/font-{weight}.ttf'
-    with TTFont(path) as font:
-        result.append([str(weight),path,list(range(len(font.getGlyphOrder())))])
-print(json.dumps(result))
-`],{cwd:frontend,encoding:'utf8'}));
-  writeFileSync(join(output,'outlines.json'),execFileSync(python,['scripts/preview-glyph-paths.py'],{
-    cwd:frontend,input:JSON.stringify(args),maxBuffer:8*1024*1024}));
+  buildOutlines();
   const metadata=JSON.parse(execFileSync('cargo',['metadata','--format-version','1','--locked','--offline',
     '--filter-platform','wasm32-unknown-unknown','--manifest-path',join(core,'native/Cargo.toml')],{encoding:'utf8',maxBuffer:16*1024*1024}));
   const noticesText=metadata.packages.filter(pkg=>pkg.source).map(pkg=>{

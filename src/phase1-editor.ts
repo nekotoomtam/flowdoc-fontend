@@ -16,6 +16,7 @@ import {installPreviewShare} from './editor-preview-share';
 import {mountPreviewWorkspace} from './editor-preview-workspace';
 import {draftSaveRequest,draftChangedAfterRequest,draftSaveNeedsRetry} from './editor-draft-save';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
+import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 import type {Trial} from './editor-trial';
 
 import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
@@ -36,7 +37,7 @@ type DrawPage = {
 };
 type TrialTab = {occurrence:string;pageIndex:number};
 type PreviewEdit = {previous?:TrialTab;next?:TrialTab;key:string;occurrence:string;start:number;end:number;blank?:boolean;contentWidth?:number;align?:string;clusters:[number,number,number][]};
-type WorkerFont={releaseId:string;faceId:string;weight:number;style:string;sha256:string};
+type WorkerFont={id:string;sha256:string}|{releaseId:string;faceId:string;weight:number;style:string;sha256:string};
 type Preview = {workerFonts?:WorkerFont[];priorityPages?:[number,DrawPage][];confirmedPages?:number[];formulaResults?:{instanceKey:string;values:Record<string,number>}[];fieldPages?:Record<string,number>;trialPatchBase?:boolean;blankMarkersOmitted?:boolean;pageKeys?:(string|null)[];pageSizes?:[number,number,string][];pageIndex?:number;previewId?:string;revision: number; fingerprint: string; engineVersion: string; engineMs: number; renderMs: number; layoutHash: string; renderPath?:string; pageCount: number; pages: DrawPage[]; paged?:boolean; entryCount?:number; imagePlacements?:number};
 type ServiceReply = {ok: boolean; value?: Draft; expiresAt?:string; issues?: {code: string; path?:string}[]};
 const q = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id)! as T;
@@ -3241,6 +3242,7 @@ async function readDraft() {
   return reply.value;
 }
 function cancelPreview() {
+  stopScheduledServicePreview();
   authoritativePreview=undefined;authoritativeTrial=undefined;nextServicePreview=undefined;disposePreviewWorker();clearEditingPages();renderedTrial=undefined;
   issuePreviewId=undefined;
   pendingPreview?.abort();pendingPreview=undefined;
@@ -3647,7 +3649,7 @@ function beginPaperEdit(edit:PreviewEdit,offset:number,index:number){
 function closePaperEdit(){
   paperEdit=undefined;paperDrag=undefined;trialPaperValue.hidden=true;positionPaperEditor();
 }
-function syncPaperEdit(composing:boolean){
+function syncPaperEdit(composing:boolean,append=false){
   if(!paperEdit)return;
   const active=paperEdit,{key,occurrence}=active,value=trialPaperValue.value;
   const fallback={key,occurrence,pageIndex:active.pageIndex,offset:trialPaperValue.selectionStart};
@@ -3658,7 +3660,8 @@ function syncPaperEdit(composing:boolean){
     trialValueChanges(renderedTrial,editingPages.trial,new Set([key]))?.length===1;
   let previous:unknown=renderedTrial;
   if(canUndo)for(const part of JSON.parse(key))previous=(previous as Record<string,unknown>)?.[part];
-  trialForm?.write(key,value,readFocus,composing);
+  stopScheduledServicePreview();
+  trialForm?.write(key,value,readFocus,composing,append&&trialPaperValue.selectionStart===value.length);
   if(canUndo&&previous===value){
     restoreCommittedSheets();
     positionPaperEditor(true);
@@ -3670,7 +3673,10 @@ function syncPaperEdit(composing:boolean){
   if(!previewStatus.textContent?.startsWith('กำลังจัดหน้า'))previewStatus.textContent='กำลังจัดหน้าตามข้อความที่พิมพ์…';
 }
 trialPaperValue.addEventListener('compositionstart',()=>{if(paperEdit)paperEdit.composing=true;});
-trialPaperValue.addEventListener('input',event=>syncPaperEdit(Boolean(paperEdit?.composing||(event as InputEvent).isComposing)));
+trialPaperValue.addEventListener('input',event=>{
+  const {isComposing,inputType}=event as InputEvent;
+  syncPaperEdit(Boolean(paperEdit?.composing||isComposing),inputType==='insertText');
+});
 trialPaperValue.addEventListener('compositionend',()=>{
   if(!paperEdit)return;
   paperEdit.composing=false;syncPaperEdit(false);
@@ -4079,7 +4085,7 @@ mountPreviewWorkspace(previewPanel,previewPaper,()=>pageSlots[pageIndex]?.parent
 });
 
 let workerActive=false,rejectedWorker='',verifiedFonts:WorkerFont[]=[];
-let probing:{revision:number;id:number;hash:string}|undefined;
+let probing:{revision:number;id:number;hash:string;timeout:number}|undefined;
 let authoritativeTrial:Trial|undefined;
 let authoritativePreview:Preview|undefined;
 type PreviousEdit={key:string;occurrence:string;trial:Trial;pages:Map<number,DrawPage>};
@@ -4135,13 +4141,25 @@ function disableWorker(){
   }
   positionPaperEditor();
 }
+function preparingPreviewEngine(){
+  previewStatus.textContent='กำลังเตรียมตัวจัดหน้าสำหรับพิมพ์บนกระดาษ…';
+}
+function finishWorkerProbe(){
+  if(probing)window.clearTimeout(probing.timeout);
+  if(probing&&preview&&previewStatus.textContent?.startsWith('กำลังเตรียมตัวจัดหน้า'))
+    previewStatus.textContent='ตัวอย่างฉบับร่าง · '+preview.pageCount+' หน้า';
+  probing=undefined;
+}
 function probeWorker(result:Preview,trial:Trial){
-  if(result.pageCount<3||result.blankMarkersOmitted||result.engineVersion!=='0.6.0'||previewWorker||rejectedWorker===trialVersion||!eligibleWorkerTrial(trial)||!result.workerFonts?.length||!result.layoutHash)return;
-  const digests=new Map([[400,'b8150084e25734e6f31696c57ff009f5564efa09d295848b717d9e2328c0311d'],[300,'d6b2e60fb81aa933aaf61564e41732a5ab2cdcaafffac5242ea72cbc1f9e2722']]);
-  if(result.workerFonts.some(f=>digests.get(f.weight)!==f.sha256||f.style!=='normal'))return;
+  if(result.blankMarkersOmitted||result.engineVersion!=='0.6.0'||previewWorker||rejectedWorker===trialVersion||!eligibleWorkerTrial(trial)||!result.workerFonts?.length||!result.layoutHash)return;
+  if(result.workerFonts.some(f=>!browserFont(f)))return;
+  const legacy=result.workerFonts.every(f=>'id' in f);
+  if(legacy?result.pageCount!==1:result.pageCount<3)return;
   verifiedFonts=result.workerFonts;
   const revision=++workerSequence;
-  probing={revision,id:++workerSequence,hash:result.layoutHash};
+  probing={revision,id:++workerSequence,hash:result.layoutHash,timeout:window.setTimeout(disableWorker,4500)};
+  previewPanel.dataset.layoutEngine='preparing';
+  preparingPreviewEngine();
   try{getPreviewWorker().postMessage({kind:'layout',revision,trial});}catch{disableWorker();}
 }
 function eligibleWorkerTrial(trial:Trial){
@@ -4160,6 +4178,18 @@ function requiresServiceFields(definition:Definition){
 let trialStructureHasFormulas=false;
 let nextServicePreview:(()=>Promise<void>)|undefined;
 let servicePreviewRunning=false;
+let servicePreviewTimer:number|undefined;
+function stopScheduledServicePreview(){
+  window.clearTimeout(servicePreviewTimer);
+  servicePreviewTimer=undefined;
+}
+function scheduleSettledServicePreview(render:()=>Promise<void>){
+  stopScheduledServicePreview();
+  servicePreviewTimer=window.setTimeout(()=>{
+    servicePreviewTimer=undefined;
+    void scheduleServicePreview(render);
+  },250);
+}
 async function scheduleServicePreview(render:()=>Promise<void>){
   nextServicePreview=render;
   if(servicePreviewRunning)return;
@@ -4168,11 +4198,16 @@ async function scheduleServicePreview(render:()=>Promise<void>){
   finally{servicePreviewRunning=false;}
 }
 let previewWorker:Worker|undefined,workerSequence=0,paintedWorkerRevision=0;
-const workerLayouts=new Map<number,{trial:Trial;current:()=>boolean;usable:()=>boolean;started:number}>();
+type WorkerLayout={trial:Trial;current:()=>boolean;usable:()=>boolean;appendPending:()=>boolean;started:number};
+const workerLayouts=new Map<number,WorkerLayout>();
+let warmLayoutRunning:number|undefined,warmLayoutPending:WorkerLayout|undefined;
+const legacyWorker=()=>verifiedFonts.every(f=>'id' in f);
 type WorkerPage={page:DrawPage;key:string};
 const workerPages=new Map<number,{resolve:(result:WorkerPage)=>void;reject:(error:Error)=>void}>();
 function disposePreviewWorker(){
-  workerActive=false;probing=undefined;previousEdit=undefined;
+  workerActive=false;finishWorkerProbe();previousEdit=undefined;
+  previewPanel.dataset.layoutEngine='service';
+  warmLayoutRunning=undefined;warmLayoutPending=undefined;
   previewWorker?.terminate();previewWorker=undefined;
   workerLayouts.clear();
   for(const {reject} of workerPages.values())reject(Error('Preview closed'));
@@ -4196,8 +4231,9 @@ function getPreviewWorker(){
       return;
     }
     if(data.kind==='proof'&&probing&&data.id===probing.id){
-      workerActive=data.layoutHash===probing.hash;probing=undefined;
-      if(!workerActive)disableWorker();
+      workerActive=data.layoutHash===probing.hash;finishWorkerProbe();
+      if(workerActive)previewPanel.dataset.layoutEngine='browser';
+      else disableWorker();
       return;
     }
     const task=workerLayouts.get(data.revision);
@@ -4233,7 +4269,15 @@ function getPreviewWorker(){
       return;
     }
     workerLayouts.delete(data.revision);
-    if(data.kind!=='layout'||!task?.current()||!task.usable()||!showingPreview||data.revision<=paintedWorkerRevision)return;
+    if(data.revision===warmLayoutRunning){
+      warmLayoutRunning=undefined;
+      const next=warmLayoutPending;warmLayoutPending=undefined;
+      if(next?.usable())sendWorkerPreview(next);
+    }
+    if(data.kind!=='layout'||!task?.usable()||!showingPreview||data.revision<=paintedWorkerRevision)return;
+    const current=task.current();
+    if(!current&&(data.preview?.pageCount!==1||preview?.pageCount!==1||!legacyWorker()||
+      task.trial.focus?.occurrence!==paperEdit?.occurrence||!task.appendPending()))return;
     if(data.error){
       if(editingPages&&editingPages.revision===data.revision){
         const {indexes}=editingPages;
@@ -4246,9 +4290,13 @@ function getPreviewWorker(){
       disableWorker();
       return;
     }
-    if(authoritativeTrial===task.trial)return;
     const result=data.preview as Preview;
     if(result.revision!==draft.revision||result.fingerprint!==draft.fingerprint)return;
+    if(legacyWorker()&&result.pageCount!==1){disableWorker();return;}
+    if(authoritativeTrial===task.trial){
+      if(result.layoutHash&&result.layoutHash!==authoritativePreview?.layoutHash)disableWorker();
+      return;
+    }
     paintedWorkerRevision=data.revision;
     const desired=task.trial.focus?.occurrence!==paperEdit?.occurrence?Math.min(pageIndex,result.pageCount-1):undefined;
     renderedTrial=task.trial;
@@ -4277,7 +4325,13 @@ function restoreCommittedSheets(){
   }
   clearEditingPages();
 }
-function queueWorkerPreview(trial:Trial,current:()=>boolean,usable:()=>boolean){
+function sendWorkerPreview(task:WorkerLayout){
+  const worker=getPreviewWorker(),revision=++workerSequence;
+  workerLayouts.set(revision,task);
+  if(legacyWorker())warmLayoutRunning=revision;
+  worker.postMessage({kind:'layout',revision,trial:task.trial});
+}
+function queueWorkerPreview(trial:Trial,current:()=>boolean,usable:()=>boolean,appendPending:()=>boolean){
   if(editingPages&&renderedTrial&&trialValueChanges(renderedTrial,trial,new Set())?.length===0&&
     JSON.stringify(renderedTrial.blanks)===JSON.stringify(trial.blanks)){
     restoreCommittedSheets();
@@ -4285,9 +4339,9 @@ function queueWorkerPreview(trial:Trial,current:()=>boolean,usable:()=>boolean){
     if(paperEdit)reportPage(paperEdit.pageIndex);
     pumpPages();
   }
-  const worker=getPreviewWorker(),revision=++workerSequence;
-  workerLayouts.set(revision,{trial,current,usable,started:performance.now()});
-  worker.postMessage({kind:'layout',revision,trial});
+  const task={trial,current,usable,appendPending,started:performance.now()};
+  if(warmLayoutRunning!==undefined)warmLayoutPending=task;
+  else sendWorkerPreview(task);
 }
 async function loadPreview(trial?:Trial,current=()=>true,usable=current,structure=0,fields?:ReadonlyMap<string,HTMLTextAreaElement>) {
   if(!draft||pendingPreview||!showingPreview||(isDirty()&&!workingPreview()))return;
@@ -4374,9 +4428,12 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     if(!current()&&workerActive)return;
     if(current())paperDraft=undefined;
     rememberPreviousEdit(trial);
-    authoritativePreview=data;authoritativeTrial=trial;renderedTrial=trial;
+    authoritativePreview=data;authoritativeTrial=trial;
     trialBase=!printAccurate&&trial&&data.trialPatchBase&&data.previewId?{previewId:data.previewId,trial,structure}:undefined;
-    mountPreview(data,selected);
+    const displayedLayoutHash=renderedTrial===trial&&preview?.renderPath==='browser-wasm'?preview.layoutHash:undefined;
+    if(displayedLayoutHash&&displayedLayoutHash!==data.layoutHash)disableWorker();
+    else if(!displayedLayoutHash)mountPreview(data,selected);
+    renderedTrial=trial;
     if(current()&&trial)probeWorker(data,trial);
     if(current())trialForm?.setFormulaResults(data.formulaResults??[]);
     if(formSelection)void locateFormField(formSelection.key,formSelection.label,false);
@@ -4385,7 +4442,8 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     if(pendingPreview!==request)return;
     if(readerPreview&&current())refreshPreview.hidden=true;
     const blankHint=data.blankMarkersOmitted?' · เติมช่องว่างได้จากแบบฟอร์ม':'';
-    previewStatus.textContent=current()?(printAccurate?'หน้าที่จะออก PDF · ':'')+(working?'ตัวอย่างที่ยังไม่บันทึก · ':'ตัวอย่างฉบับร่าง · ')+data.pageCount+' หน้า'+blankHint:
+    if(probing)preparingPreviewEngine();
+    else previewStatus.textContent=current()?(printAccurate?'หน้าที่จะออก PDF · ':'')+(working?'ตัวอย่างที่ยังไม่บันทึก · ':'ตัวอย่างฉบับร่าง · ')+data.pageCount+' หน้า'+blankHint:
       'แสดงผลจัดหน้าล่าสุดระหว่างพิมพ์ · กำลังจัดหน้าต่อ…';
     afterPaint('flowdoc:engine-preview',started,{revision,pageCount:data.pageCount,engineMs:data.engineMs,renderMs:data.renderMs,layoutHash:data.layoutHash,renderPath:data.renderPath});
   }catch{
@@ -4606,6 +4664,7 @@ function openPreview(){
   const starter=new Map([...activeFormats.values()].map(format=>[format.ownerAreaId,format.key]));
   trialForm=mountTrial(q<HTMLFormElement>('trial-form'),q<HTMLInputElement>('trial-search'),draft.definition,starter,(structural,key)=>{
     clearPreviewIssue();issuePreviewId=undefined;
+    stopScheduledServicePreview();
     if(structural){
       formSelection=undefined;q('trial-location').textContent='';
       previewPaper.querySelectorAll('.form-field-mark').forEach(mark=>mark.remove());
@@ -4616,7 +4675,7 @@ function openPreview(){
       else{paperDraft={key};positionPaperEditor();}
     }
     previewStatus.textContent='กำลังอัปเดตข้อมูลทดลอง…';
-  },async(trial,current,usable,structure,fields)=>{
+  },async(trial,current,usable,structure,fields,appendPending)=>{
     if(trialVersion!==version||!showingPreview||(isDirty()&&!workingPreview()))return;
     if(printAccurate){
       const snapshot=await trialForm!.exportSnapshot();
@@ -4625,15 +4684,18 @@ function openPreview(){
     }else{
       const snapshot={...trial,pageIndex};
       if(workerActive&&eligibleWorkerTrial(snapshot)){
-        queueWorkerPreview(snapshot,current,usable);
-        void scheduleServicePreview(async()=>{if(current()&&showingPreview)await loadPreview(snapshot,current,usable,structure,fields);});
+        queueWorkerPreview(snapshot,current,usable,appendPending);
+        const verify=async()=>{if(current()&&showingPreview)await loadPreview(snapshot,current,usable,structure,fields);};
+        if(legacyWorker())scheduleSettledServicePreview(verify);
+        else void scheduleServicePreview(verify);
       }else{
         if(workerActive)disableWorker();
         if(servicePreviewRunning)await scheduleServicePreview(()=>loadPreview(snapshot,current,usable,structure,fields));
         else await loadPreview(snapshot,current,usable,structure,fields);
       }
     }
-  },(key,label)=>{void locateFormField(key,label);},sample?{data:sample.data,sections:hasRecords?[records[recordIndex]]:records,images:draft.importImages}:undefined);
+  },(key,label)=>{void locateFormField(key,label);},sample?{data:sample.data,sections:hasRecords?[records[recordIndex]]:records,images:draft.importImages}:undefined,
+  ()=>workerActive&&legacyWorker()?16:80);
 }
 let previewIssueRequest:AbortController|undefined;
 function clearPreviewIssue(){

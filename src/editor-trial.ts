@@ -38,16 +38,22 @@ async function fileBytes(file:File){
   for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
   return btoa(binary);
 }
-export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'])=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages}){
+export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],appendPending:()=>boolean)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages},inputDelay=()=>80){
   const fieldName=paperFieldNames(definition);
   const error=node('p');error.className='trial-error';error.setAttribute('role','alert');
   let editVersion=0,structureVersion=0,bindings=new Map<string,HTMLTextAreaElement>(),running=false;
   let keys:WeakMap<HTMLTextAreaElement,string>|undefined;
   let timer:number|undefined,queued:(()=>TrialFocus|undefined)|undefined,disposed=false;
+  let appendRun=0,appendKey:string|undefined,appendValue='';
   const encoded=new WeakMap<File,Promise<string>>();
   const sampleImageId=crypto.randomUUID();
   let sampleFile:File|undefined;
-  const invalidate=(structural=false,composing=false,key?:string)=>{
+  function trackAppend(key?:string,value=''){
+    if(!key||key!==appendKey||value.length<=appendValue.length||!value.startsWith(appendValue))appendRun++;
+    appendKey=key;appendValue=value;
+  }
+  const invalidate=(structural=false,composing=false,key?:string,append?:string)=>{
+    trackAppend(append===undefined?undefined:key,append);
     editVersion++;error.textContent='';
     for(const output of form.querySelectorAll<HTMLOutputElement>('output[data-formula-result]'))output.value='—';
     if(structural){structureVersion++;bindings.clear();keys=undefined;filterFields();}
@@ -407,13 +413,16 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   form.oninput=event=>{
     const input=event.target;
     if(input instanceof HTMLSelectElement||input instanceof HTMLInputElement&&input.type==='file')return;
-    invalidate(false,(event as InputEvent).isComposing,input instanceof HTMLTextAreaElement?keys?.get(input):undefined);
+    const {inputType,isComposing}=event as InputEvent;
+    const text=input instanceof HTMLTextAreaElement?input:undefined;
+    const append=text&&!isComposing&&inputType==='insertText'&&text.selectionStart===text.value.length?text.value:undefined;
+    invalidate(false,isComposing,text?keys?.get(text):undefined,append);
   };
   form.onchange=event=>{
     if(event.target instanceof HTMLSelectElement||event.target instanceof HTMLInputElement&&event.target.type==='file')
       invalidate(event.target instanceof HTMLSelectElement&&event.target.hasAttribute('data-format'));
   };
-  function schedule(delay=80){
+  function schedule(delay=inputDelay()){
     if(disposed||running||timer!==undefined||!queued)return;
     timer=window.setTimeout(()=>{
       timer=undefined;
@@ -424,7 +433,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   async function send(focus?:TrialFocus){
     if(disposed||running)return;
     running=true;error.textContent='';
-    const version=editVersion,structure=structureVersion;
+    const version=editVersion,structure=structureVersion,run=appendRun,key=appendKey,value=appendValue;
     const current=()=>version===editVersion;
     const usable=()=>!disposed&&structure===structureVersion;
     try{
@@ -435,7 +444,9 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
           keys=new WeakMap();
           for(const [key,input] of bindings)keys.set(input,key);
         }
-        await render({...sample.trial,focus},current,usable,structure,sample.fields);
+        const appendPending=()=>Boolean(key&&run===appendRun&&key===appendKey&&appendValue.length>value.length&&
+          (focus||sample.fields.get(key)===document.activeElement));
+        await render({...sample.trial,focus},current,usable,structure,sample.fields,appendPending);
       }
     }catch(cause){
       if(current())error.textContent=cause instanceof Error?cause.message:'จัดหน้าทดลองไม่สำเร็จ';
@@ -486,9 +497,10 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       const row=field.closest<HTMLElement>('[data-form-key]');
       if(row){selectField(row);return row.dataset.fieldName;}
     },
-    write(key:string,value:string,focus:()=>TrialFocus,composing:boolean){
+    write(key:string,value:string,focus:()=>TrialFocus,composing:boolean,append:boolean){
       const input=bindings.get(key);
       if(!input||!form.contains(input))return;
+      trackAppend(append&&!composing?key:undefined,value);
       input.value=value;
       editVersion++;
       if(composing){queued=undefined;window.clearTimeout(timer);timer=undefined;}

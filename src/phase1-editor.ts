@@ -3507,12 +3507,15 @@ function positionNativeEditor(){
   }
   updatePaperInk();
 }
-function paperOffsets(key:string,input:string,index=paperEdit?.pageIndex){
+function paintedPaperValue(key:string,index?:number){
   let value:unknown=index!==undefined&&editingPages?.indexes.has(index)?editingPages.trial:renderedTrial;
   for(const part of JSON.parse(key) as (string|number)[]){
     value=value&&typeof value==='object'&&Object.hasOwn(value,part)?(value as Record<string|number,unknown>)[part]:undefined;
   }
-  return paperOffsetMap(typeof value==='string'?value.replace(/\r\n?/g,'\n'):input,input);
+  return typeof value==='string'?value.replace(/\r\n?/g,'\n'):undefined;
+}
+function paperOffsets(key:string,input:string,index=paperEdit?.pageIndex){
+  return paperOffsetMap(paintedPaperValue(key,index)??input,input);
 }
 function editingLines(occurrence:string){
   const selector='[data-trial-occurrence='+CSS.escape(occurrence)+']';
@@ -3544,12 +3547,31 @@ function hitOffset(hit:PaperHit,clientX:number){
   return pointOffset(hit,(clientX-bounds.left)*hit.width/bounds.width);
 }
 function positionPaperEditor(follow=false){
-  trialPaperValue.classList.toggle('worker-caret',workerActive&&!!paperEdit);
-  if(!workerActive||!paperEdit){paperMarkers.replaceChildren();delete paperMarkers.dataset.pageIndex;positionNativeEditor();return;}
-  trialPaperDraft.hidden=true;updatePaperInk();
+  const edit=workerActive?paperEdit:undefined;
+  const lines=edit&&showingPreview?editingLines(edit.occurrence):[];
+  const first=lines[0],last=lines.at(-1);
+  const painted=edit?paintedPaperValue(edit.key,edit.pageIndex)??'':'';
+  // Keep the same focused input visible until Engine ink catches up. A
+  // continuation must remain mapped to Engine line offsets on its own page.
+  const liveInk=!!edit&&trialPaperValue.value!==painted&&
+    first?.pageIndex===edit.pageIndex&&last?.pageIndex===edit.pageIndex&&
+    first.edit.start===0&&last.edit.end===painted.length;
+  const liveLine=liveInk&&lines.length===1&&!trialPaperValue.value.includes('\n');
+  trialPaperValue.classList.toggle('live-paper-ink',liveInk);
+  trialPaperValue.classList.toggle('live-paper-line',liveLine);
+  trialPaperValue.classList.toggle('worker-caret',!!edit&&!liveInk);
   delete paperMarkers.dataset.pageIndex;
+  if(!edit||liveInk){
+    paperMarkers.replaceChildren();
+    positionNativeEditor();
+    // Show the latest characters inside the previous line's bounds.
+    if(liveLine&&trialPaperValue.selectionStart===trialPaperValue.value.length)
+      trialPaperValue.scrollLeft=trialPaperValue.scrollWidth;
+    return;
+  }
+  trialPaperDraft.hidden=true;updatePaperInk();
   if(!showingPreview||!paperEdit){paperMarkers.replaceChildren();return;}
-  const lines=editingLines(paperEdit.occurrence),offsets=paperOffsets(paperEdit.key,trialPaperValue.value);
+  const offsets=paperOffsets(edit.key,trialPaperValue.value);
   const start=offsets.toPaper(trialPaperValue.selectionStart),end=offsets.toPaper(trialPaperValue.selectionEnd);
   const cursor=trialPaperValue.selectionDirection==='backward'?start:end;
   const caret=caretLine(lines,cursor,paperEdit.pageIndex,paperEdit.lineStart);
@@ -3655,7 +3677,7 @@ trialPaperValue.addEventListener('keydown',event=>{
     const stop=event.shiftKey?paperEdit.previous:paperEdit.next;
     if(stop){event.preventDefault();void tabOnPaper(stop);}
   }
-  if(!workerActive||event.ctrlKey||event.metaKey||event.altKey||!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
+  if(!trialPaperValue.classList.contains('worker-caret')||event.ctrlKey||event.metaKey||event.altKey||!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
   event.preventDefault();
   const lines=editingLines(paperEdit.occurrence),offsets=paperOffsets(paperEdit.key,trialPaperValue.value);
   const {selectionStart:start,selectionEnd:end,selectionDirection:direction}=trialPaperValue;

@@ -16,6 +16,16 @@ export type ImportedSample={data:SampleData;sections:ImportedRecord[]};
 const record=(value:unknown):SampleData=>value && typeof value==='object' && !Array.isArray(value)?value as SampleData:{};
 export type TrialFocus={key:string;occurrence:string;offset:number;pageIndex:number};
 export type Trial={data:SampleData;sections:SampleData[];images:Upload[];blanks:Path[];numberBlanks?:Path[];pageIndex?:number;focus?:TrialFocus};
+export type TrialTailDirection='append'|'delete';
+export type TrialTailEdit={key:string;direction:TrialTailDirection;value:string};
+export function trialTailDirection(input:HTMLTextAreaElement,inputType:string):TrialTailDirection|undefined{
+  if(input.selectionStart!==input.value.length||input.selectionEnd!==input.value.length)return;
+  if(inputType==='insertText')return 'append';
+  if(inputType==='deleteContentBackward')return 'delete';
+}
+export function continuesTailEdit(direction:TrialTailDirection,before:string,after:string){
+  return direction==='append'?after.length>before.length&&after.startsWith(before):before.length>after.length&&before.startsWith(after);
+}
 const maxImageBytes=1024*1024;
 const maxImagesBytes=2*1024*1024;
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,label?:string)=>{
@@ -38,22 +48,23 @@ async function fileBytes(file:File){
   for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
   return btoa(binary);
 }
-export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],appendPending:()=>boolean)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages},inputDelay=()=>80){
+export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],pendingTail:()=>TrialTailEdit|undefined)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages},inputDelay=()=>80){
   const fieldName=paperFieldNames(definition);
   const error=node('p');error.className='trial-error';error.setAttribute('role','alert');
   let editVersion=0,structureVersion=0,bindings=new Map<string,HTMLTextAreaElement>(),running=false;
   let keys:WeakMap<HTMLTextAreaElement,string>|undefined;
   let timer:number|undefined,queued:(()=>TrialFocus|undefined)|undefined,disposed=false;
-  let appendRun=0,appendKey:string|undefined,appendValue='';
+  let tail:TrialTailEdit|undefined;
   const encoded=new WeakMap<File,Promise<string>>();
   const sampleImageId=crypto.randomUUID();
   let sampleFile:File|undefined;
-  function trackAppend(key?:string,value=''){
-    if(!key||key!==appendKey||value.length<=appendValue.length||!value.startsWith(appendValue))appendRun++;
-    appendKey=key;appendValue=value;
+  function trackTail(key?:string,direction?:TrialTailDirection,value=''){
+    if(!key||!direction){tail=undefined;return;}
+    if(tail&&key===tail.key&&direction===tail.direction&&continuesTailEdit(direction,tail.value,value))tail.value=value;
+    else tail={key,direction,value};
   }
-  const invalidate=(structural=false,composing=false,key?:string,append?:string)=>{
-    trackAppend(append===undefined?undefined:key,append);
+  const invalidate=(structural=false,composing=false,key?:string,direction?:TrialTailDirection,value?:string)=>{
+    trackTail(key,direction,value);
     editVersion++;error.textContent='';
     for(const output of form.querySelectorAll<HTMLOutputElement>('output[data-formula-result]'))output.value='—';
     if(structural){structureVersion++;bindings.clear();keys=undefined;filterFields();}
@@ -415,8 +426,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     if(input instanceof HTMLSelectElement||input instanceof HTMLInputElement&&input.type==='file')return;
     const {inputType,isComposing}=event as InputEvent;
     const text=input instanceof HTMLTextAreaElement?input:undefined;
-    const append=text&&!isComposing&&inputType==='insertText'&&text.selectionStart===text.value.length?text.value:undefined;
-    invalidate(false,isComposing,text?keys?.get(text):undefined,append);
+    invalidate(false,isComposing,text?keys?.get(text):undefined,text&&!isComposing?trialTailDirection(text,inputType):undefined,text?.value);
   };
   form.onchange=event=>{
     if(event.target instanceof HTMLSelectElement||event.target instanceof HTMLInputElement&&event.target.type==='file')
@@ -433,7 +443,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   async function send(focus?:TrialFocus){
     if(disposed||running)return;
     running=true;error.textContent='';
-    const version=editVersion,structure=structureVersion,run=appendRun,key=appendKey,value=appendValue;
+    const version=editVersion,structure=structureVersion,run=tail,edit=run?{...run}:undefined;
     const current=()=>version===editVersion;
     const usable=()=>!disposed&&structure===structureVersion;
     try{
@@ -444,9 +454,9 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
           keys=new WeakMap();
           for(const [key,input] of bindings)keys.set(input,key);
         }
-        const appendPending=()=>Boolean(key&&run===appendRun&&key===appendKey&&appendValue.length>value.length&&
-          (focus||sample.fields.get(key)===document.activeElement));
-        await render({...sample.trial,focus},current,usable,structure,sample.fields,appendPending);
+        const pendingTail=()=>edit&&tail&&run===tail&&continuesTailEdit(edit.direction,edit.value,tail.value)&&
+          (focus||sample.fields.get(edit.key)===document.activeElement)?edit:undefined;
+        await render({...sample.trial,focus},current,usable,structure,sample.fields,pendingTail);
       }
     }catch(cause){
       if(current())error.textContent=cause instanceof Error?cause.message:'จัดหน้าทดลองไม่สำเร็จ';
@@ -497,10 +507,10 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       const row=field.closest<HTMLElement>('[data-form-key]');
       if(row){selectField(row);return row.dataset.fieldName;}
     },
-    write(key:string,value:string,focus:()=>TrialFocus,composing:boolean,append:boolean){
+    write(key:string,value:string,focus:()=>TrialFocus,composing:boolean,direction?:TrialTailDirection){
       const input=bindings.get(key);
       if(!input||!form.contains(input))return;
-      trackAppend(append&&!composing?key:undefined,value);
+      trackTail(key,composing?undefined:direction,value);
       input.value=value;
       editVersion++;
       if(composing){queued=undefined;window.clearTimeout(timer);timer=undefined;}

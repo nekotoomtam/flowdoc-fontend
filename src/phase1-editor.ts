@@ -9,7 +9,7 @@ import {treeIcon} from './editor-tree-icon';
 import {addBand,addVariable,sumSources,applyPart,canEditSectionContent,changePage,newDefinition,partValue,settings} from './editor-creation';
 import type {Part} from './editor-creation';
 import {openVisualAuthoring} from './editor-visual-authoring';
-import {mountTrial} from './editor-trial';
+import {continuesTailEdit,mountTrial,trialTailDirection} from './editor-trial';
 import {issuePanel, type IssueContext} from './editor-api-issue';
 import {installTrialExport} from './editor-trial-export';
 import {installPreviewShare} from './editor-preview-share';
@@ -17,7 +17,7 @@ import {mountPreviewWorkspace} from './editor-preview-workspace';
 import {draftSaveRequest,draftChangedAfterRequest,draftSaveNeedsRetry} from './editor-draft-save';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 import {browserFont} from '../scripts/preview-worker-fonts.mjs';
-import type {Trial} from './editor-trial';
+import type {Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
 
 import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
 import {tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
@@ -3649,7 +3649,7 @@ function beginPaperEdit(edit:PreviewEdit,offset:number,index:number){
 function closePaperEdit(){
   paperEdit=undefined;paperDrag=undefined;trialPaperValue.hidden=true;positionPaperEditor();
 }
-function syncPaperEdit(composing:boolean,append=false){
+function syncPaperEdit(composing:boolean,direction?:TrialTailDirection){
   if(!paperEdit)return;
   const active=paperEdit,{key,occurrence}=active,value=trialPaperValue.value;
   const fallback={key,occurrence,pageIndex:active.pageIndex,offset:trialPaperValue.selectionStart};
@@ -3661,7 +3661,7 @@ function syncPaperEdit(composing:boolean,append=false){
   let previous:unknown=renderedTrial;
   if(canUndo)for(const part of JSON.parse(key))previous=(previous as Record<string,unknown>)?.[part];
   stopScheduledServicePreview();
-  trialForm?.write(key,value,readFocus,composing,append&&trialPaperValue.selectionStart===value.length);
+  trialForm?.write(key,value,readFocus,composing,direction);
   if(canUndo&&previous===value){
     restoreCommittedSheets();
     positionPaperEditor(true);
@@ -3675,7 +3675,7 @@ function syncPaperEdit(composing:boolean,append=false){
 trialPaperValue.addEventListener('compositionstart',()=>{if(paperEdit)paperEdit.composing=true;});
 trialPaperValue.addEventListener('input',event=>{
   const {isComposing,inputType}=event as InputEvent;
-  syncPaperEdit(Boolean(paperEdit?.composing||isComposing),inputType==='insertText');
+  syncPaperEdit(Boolean(paperEdit?.composing||isComposing),trialTailDirection(trialPaperValue,inputType));
 });
 trialPaperValue.addEventListener('compositionend',()=>{
   if(!paperEdit)return;
@@ -4198,16 +4198,26 @@ async function scheduleServicePreview(render:()=>Promise<void>){
   finally{servicePreviewRunning=false;}
 }
 let previewWorker:Worker|undefined,workerSequence=0,paintedWorkerRevision=0;
-type WorkerLayout={trial:Trial;current:()=>boolean;usable:()=>boolean;appendPending:()=>boolean;started:number};
+type WorkerLayout={trial:Trial;current:()=>boolean;usable:()=>boolean;pendingTail:()=>TrialTailEdit|undefined;started:number};
 const workerLayouts=new Map<number,WorkerLayout>();
 let warmLayoutRunning:number|undefined,warmLayoutPending:WorkerLayout|undefined;
+let overflowTrial:Trial|undefined;
 const legacyWorker=()=>verifiedFonts.every(f=>'id' in f);
+const previewOverflowMessage='ข้อมูลยาวจนหัวหรือท้ายกระดาษกินพื้นที่เนื้อหา · ลองย่อข้อความเพื่อจัดหน้าใหม่';
+function canPaintPendingTail(task:WorkerLayout){
+  const focus=task.trial.focus;
+  if(focus?(focus.occurrence!==paperEdit?.occurrence||focus.key!==paperEdit?.key):paperEdit)return false;
+  const edit=task.pendingTail();
+  if(!edit)return false;
+  const painted=paintedPaperValue(edit.key,paperEdit?.pageIndex);
+  return painted!==undefined&&continuesTailEdit(edit.direction,painted,edit.value);
+}
 type WorkerPage={page:DrawPage;key:string};
 const workerPages=new Map<number,{resolve:(result:WorkerPage)=>void;reject:(error:Error)=>void}>();
 function disposePreviewWorker(){
   workerActive=false;finishWorkerProbe();previousEdit=undefined;
   previewPanel.dataset.layoutEngine='service';
-  warmLayoutRunning=undefined;warmLayoutPending=undefined;
+  warmLayoutRunning=undefined;warmLayoutPending=undefined;overflowTrial=undefined;
   previewWorker?.terminate();previewWorker=undefined;
   workerLayouts.clear();
   for(const {reject} of workerPages.values())reject(Error('Preview closed'));
@@ -4272,13 +4282,16 @@ function getPreviewWorker(){
     if(data.revision===warmLayoutRunning){
       warmLayoutRunning=undefined;
       const next=warmLayoutPending;warmLayoutPending=undefined;
-      if(next?.usable())sendWorkerPreview(next);
+      if(next?.usable()&&(next.current()||next.pendingTail()))sendWorkerPreview(next);
     }
     if(data.kind!=='layout'||!task?.usable()||!showingPreview||data.revision<=paintedWorkerRevision)return;
     const current=task.current();
-    if(!current&&(data.preview?.pageCount!==1||preview?.pageCount!==1||!legacyWorker()||
-      task.trial.focus?.occurrence!==paperEdit?.occurrence||!task.appendPending()))return;
+    if(!current&&(!legacyWorker()||!canPaintPendingTail(task)))return;
     if(data.error){
+      if(legacyWorker()&&data.layoutOverflow){
+        if(current){overflowTrial=task.trial;previewStatus.textContent=previewOverflowMessage;}
+        return;
+      }
       if(editingPages&&editingPages.revision===data.revision){
         const {indexes}=editingPages;
         clearEditingPages();
@@ -4292,7 +4305,7 @@ function getPreviewWorker(){
     }
     const result=data.preview as Preview;
     if(result.revision!==draft.revision||result.fingerprint!==draft.fingerprint)return;
-    if(legacyWorker()&&result.pageCount!==1){disableWorker();return;}
+    if(current)overflowTrial=undefined;
     if(authoritativeTrial===task.trial){
       if(result.layoutHash&&result.layoutHash!==authoritativePreview?.layoutHash)disableWorker();
       return;
@@ -4331,7 +4344,7 @@ function sendWorkerPreview(task:WorkerLayout){
   if(legacyWorker())warmLayoutRunning=revision;
   worker.postMessage({kind:'layout',revision,trial:task.trial});
 }
-function queueWorkerPreview(trial:Trial,current:()=>boolean,usable:()=>boolean,appendPending:()=>boolean){
+function queueWorkerPreview(trial:Trial,current:()=>boolean,usable:()=>boolean,pendingTail:()=>TrialTailEdit|undefined){
   if(editingPages&&renderedTrial&&trialValueChanges(renderedTrial,trial,new Set())?.length===0&&
     JSON.stringify(renderedTrial.blanks)===JSON.stringify(trial.blanks)){
     restoreCommittedSheets();
@@ -4339,7 +4352,7 @@ function queueWorkerPreview(trial:Trial,current:()=>boolean,usable:()=>boolean,a
     if(paperEdit)reportPage(paperEdit.pageIndex);
     pumpPages();
   }
-  const task={trial,current,usable,appendPending,started:performance.now()};
+  const task={trial,current,usable,pendingTail,started:performance.now()};
   if(warmLayoutRunning!==undefined)warmLayoutPending=task;
   else sendWorkerPreview(task);
 }
@@ -4387,7 +4400,8 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       return;
     }
     if(!response.ok){
-      if(workerActive||probing)disableWorker();
+      const layoutFailed=workerActive&&legacyWorker()&&response.status===422&&data.issues?.some(issue=>issue.code==='LAYOUT_FAILED');
+      if(!layoutFailed&&(workerActive||probing))disableWorker();
       const detail=data.issues?.slice(0,4).map(issue=>{
         const message=issue.message??'';
         const label=message.startsWith('Duplicate Lookup name:')?'ชื่อซ้ำในชุดอ้างอิง':
@@ -4401,6 +4415,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
           data.error==='resume_preview_disabled'?'แล็บนี้ยังไม่ได้เปิดการจัดหน้าต่อจากจุดพัก':
           data.error==='font_not_ready'?'ฟอนต์ของโครงยังใช้จัดหน้าไม่ได้':
           readerPreview&&response.status>=500?'ระบบจัดหน้า Preview ยังไม่พร้อม กรุณาลองจัดหน้าใหม่':
+          layoutFailed&&trial===overflowTrial?previewOverflowMessage:
           detail?'ตรวจค่าตัวแปร · '+detail:'จัดหน้าทดลองไม่สำเร็จ';
         if(readerPreview&&(response.status===429||response.status>=500))refreshPreview.hidden=false;
       }
@@ -4675,7 +4690,7 @@ function openPreview(){
       else{paperDraft={key};positionPaperEditor();}
     }
     previewStatus.textContent='กำลังอัปเดตข้อมูลทดลอง…';
-  },async(trial,current,usable,structure,fields,appendPending)=>{
+  },async(trial,current,usable,structure,fields,pendingTail)=>{
     if(trialVersion!==version||!showingPreview||(isDirty()&&!workingPreview()))return;
     if(printAccurate){
       const snapshot=await trialForm!.exportSnapshot();
@@ -4684,7 +4699,7 @@ function openPreview(){
     }else{
       const snapshot={...trial,pageIndex};
       if(workerActive&&eligibleWorkerTrial(snapshot)){
-        queueWorkerPreview(snapshot,current,usable,appendPending);
+        queueWorkerPreview(snapshot,current,usable,pendingTail);
         const verify=async()=>{if(current()&&showingPreview)await loadPreview(snapshot,current,usable,structure,fields);};
         if(legacyWorker())scheduleSettledServicePreview(verify);
         else void scheduleServicePreview(verify);

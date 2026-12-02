@@ -64,7 +64,8 @@ function textRuntime({core,wasm,fonts}){
       return Array.from(runtime.get(fonts[0].id).breaks(text));
     },
     async shape(text,fontId,size){
-      const spans=core.scriptSpans(text),native=runtime.get(fontId);
+      const spans=/[^\x00-\x7F]/.test(text)?core.scriptSpans(text):[{text,start:0}];
+      const native=runtime.get(fontId);
       const shapes=spans.map(({text})=>{
         const raw=shapeRun(native,fontId,text);
         if(raw.glyphs.some(glyph=>glyph.glyphId===0))throw Error('FONT_GLYPH_MISSING');
@@ -112,6 +113,10 @@ function pageKey(cache,index,layout=JSON.stringify(cache.draw.pages[index])){
 function paperInk(page){
   return JSON.stringify([page.widthPt,page.heightPt,page.backgroundColor,page.borders,page.fills,page.sampleImages,
     page.formMarks,page.glyphs,page.lines.map(({edit,...line})=>line)]);
+}
+function projectedLayoutHash(cache,initial,initialIndex){
+  const pages=cache.draw.pages.map((_,index)=>JSON.stringify(index===initialIndex?initial:projectTrialPage(cache,index)));
+  return hash('['+pages.join(',')+']');
 }
 function watchEditingPage(revision,trial,definition,document,sample,paths){
   const base=lastComplete;
@@ -208,13 +213,14 @@ async function layout({revision,trial}){
   const pageSizes=draw.pages.map(({widthPt,heightPt,sectionId})=>[widthPt,heightPt,labels.get(sections.get(sectionId))??'']);
   const previewId='worker-'+revision;
   const initial=projectTrialPage(cache,pageIndex);
+  if(!fonts[0].selection||draw.pages.length===1)cache.layoutHash=await projectedLayoutHash(cache,initial,pageIndex);
   const priorityPages=editing?.published?[...editing.published.keys()].filter(index=>index!==pageIndex&&index<draw.pages.length)
     .map(index=>[index,projectTrialPage(cache,index)]):undefined;
   const confirmedPages=editing?.published?[[pageIndex,initial],...(priorityPages??[])]
     .filter(([index,page])=>editing.published.get(index)===paperInk(page)).map(([index])=>index):undefined;
   const header={revision:draft.revision,fingerprint,pages:[initial],priorityPages,confirmedPages,pageIndex,paged:true,
     pageCount:draw.pages.length,pageSizes,pageKeys,previewId,renderPath:'browser-wasm',
-    layoutHash:draw.pages.length===1?await hash(JSON.stringify([initial])):undefined,
+    layoutHash:cache.layoutHash,
     fieldPages:bindings.fieldPages,engineVersion:'0.6.0 / WASM',engineMs,renderMs:performance.now()-started};
   runs.set(previewId,cache);
   lastComplete=cache;
@@ -222,7 +228,8 @@ async function layout({revision,trial}){
   return header;
 }
 const queue=createPreviewQueue(layout,({revision},preview,error)=>{
-  self.postMessage({kind:'layout',revision,preview,error:error?.message??(error?JSON.stringify(error):undefined)});
+  const layoutOverflow=error?.message==='Page bands leave no body space';
+  self.postMessage({kind:'layout',revision,preview,layoutOverflow,error:error?.message??(error?JSON.stringify(error):undefined)});
 },({revision})=>self.postMessage({kind:'superseded',revision}));
 self.onmessage=async ({data:message})=>{
   if(message.kind==='open'){
@@ -242,8 +249,6 @@ self.onmessage=async ({data:message})=>{
   }else if(message.kind==='proof'){
     const {id,run}=message,cache=runs.get(run);
     if(!cache)return self.postMessage({kind:'proof',id,error:'Browser Engine revision is no longer retained'});
-    const layouts=cache.draw.pages.map((_,index)=>JSON.stringify(projectTrialPage(cache,index)));
-    const layoutHash=await hash('['+layouts.join(',')+']');
-    self.postMessage({kind:'proof',id,layoutHash});
+    self.postMessage({kind:'proof',id,layoutHash:cache.layoutHash??await projectedLayoutHash(cache)});
   }
 };

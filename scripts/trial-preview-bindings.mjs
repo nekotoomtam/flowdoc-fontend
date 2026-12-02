@@ -127,9 +127,56 @@ export function markBlankNumbers(definition,resolved,paths=[]){
   }
 }
 
+const normalizeText=value=>value.replace(/\r\n?/g,'\n').replace(/\t/g,' ');
+
+function mixedTextBinding(context,inputPath,sample,id){
+  const children=context?.block.type==='text-block'?context.block.children:[];
+  if(children.length<2||!children.some(child=>child.type==='field-ref'))return;
+  const fields=[];
+  let text='';
+  for(const child of children){
+    if(child.type==='text'||child.type==='line-break'){
+      text+=child.type==='text'?normalizeText(child.text):'\n';
+      continue;
+    }
+    if(child.type!=='field-ref')return;
+    const path=inputPath(context,child);
+    const value=path?.reduce((current,key)=>current&&Object.hasOwn(current,key)?current[key]:undefined,sample);
+    if(typeof value!=='string')return;
+    const from=text.length;
+    text+=value===''?blankLabel(child.key):normalizeText(value);
+    fields.push({from,to:text.length,key:JSON.stringify(path),id:child.id,blank:value===''});
+  }
+  for(const field of fields)field.occurrence=fields.length===1?id:id+'::inline:'+field.id;
+  return {text,fields,end:0,commands:[],valid:true};
+}
+
+function mixedGlyphParts(line,ranges){
+  if(!ranges.length||!line.glyphs?.length)return;
+  const edges=new Map();
+  let x=0,last=-1;
+  for(const [index,glyph] of line.glyphs.entries()){
+    const start=glyph.clusterStartOffset;
+    if(!Number.isInteger(start)||start<last||start>=line.text.length)return;
+    if(start!==last){edges.set(start,{index,x});last=start;}
+    x+=glyph.advancePt;
+  }
+  edges.set(line.text.length,{index:line.glyphs.length,x});
+  const cuts=[...new Set([0,line.text.length,...ranges.flatMap(({from,to})=>[from,to])])].sort((a,b)=>a-b);
+  if(cuts.some(offset=>!edges.has(offset)))return;
+  return cuts.slice(0,-1).map((from,i)=>{
+    const to=cuts[i+1],start=edges.get(from),end=edges.get(to);
+    const range=ranges.find(edit=>edit.from===from&&edit.to===to);
+    // Never put a click target over a neighboring static glyph or field.
+    const widthPt=end.x-start.x;
+    const edit=range&&widthPt>0?{...range.edit,contentWidth:widthPt}:undefined;
+    return {from,to,glyphStart:start.index,glyphEnd:end.index,xPt:start.x,widthPt,edit};
+  });
+}
+
 export function trialBindings(definition,resolved,sample,draw,openOccurrence){
   const {sourceFor,inputPath}=sourceFields(definition,resolved);
-  const cache=new Map(),lines=new Map(),locations=new Map();
+  const cache=new Map(),mixedCache=new Map(),lines=new Map(),mixedLines=new Map(),locations=new Map();
   function lookup(id){
     const context=sourceFor(id);
     const block=context?.block;
@@ -150,7 +197,7 @@ export function trialBindings(definition,resolved,sample,draw,openOccurrence){
       contentWidth=table.columns.slice(column,column+(cell.props.colSpan??1)).reduce((sum,col)=>sum+point(col.width),0)
         -(cell.props.padding?.left?point(cell.props.padding.left):4)-(cell.props.padding?.right?point(cell.props.padding.right):4);
     }
-    return {key:JSON.stringify(path),value:value.replace(/\r\n?/g,'\n').replace(/\t/g,' '),end:0,commands:[],valid:true,
+    return {key:JSON.stringify(path),value:normalizeText(value),end:0,commands:[],valid:true,
       blank:value==='',contentWidth,align:block.props.textAlign??'left'};
   }
   for(const [pageIndex,page] of draw.pages.entries()){
@@ -158,7 +205,18 @@ export function trialBindings(definition,resolved,sample,draw,openOccurrence){
       const id=line.nodeId;
       if(!cache.has(id))cache.set(id,lookup(id));
       const edit=cache.get(id);
-      if(!edit?.valid)continue;
+      if(!edit){
+        if(!mixedCache.has(id))mixedCache.set(id,mixedTextBinding(sourceFor(id),inputPath,sample,id));
+        const mixed=mixedCache.get(id);
+        if(!mixed?.valid)continue;
+        let start=mixed.end;
+        while(mixed.text[start]==='\n')start++;
+        if(!mixed.text.startsWith(line.text,start)){mixed.valid=false;continue;}
+        mixed.end=start+line.text.length;
+        mixed.commands.push({line,start,pageIndex});
+        continue;
+      }
+      if(!edit.valid)continue;
       // A split line must occur at this exact source position. Fail closed on synthetic text.
       if(edit.blank){
         if(line.text&&blankLabel(JSON.parse(edit.key).at(-1)).includes(line.text))edit.commands.push({line,start:0,pageIndex});
@@ -182,10 +240,30 @@ export function trialBindings(definition,resolved,sample,draw,openOccurrence){
       positions.push({pageIndex,start,end,occurrence});
     }
   }
+  for(const mixed of mixedCache.values()){
+    if(!mixed?.valid||!mixed.fields.some(field=>field.occurrence===openOccurrence)&&mixed.text.slice(mixed.end).replace(/\n/g,'')!=='')continue;
+    for(const {line,start,pageIndex} of mixed.commands){
+      const ranges=[];
+      for(const field of mixed.fields){
+        const from=Math.max(field.from,start),to=Math.min(field.to,start+line.text.length);
+        if(from>=to)continue;
+        ranges.push({from:from-start,to:to-start,edit:{key:field.key,occurrence:field.occurrence,
+          start:field.blank?0:from-field.from,end:field.blank?0:to-field.from,blank:field.blank,align:'left'}});
+      }
+      const parts=mixedGlyphParts(line,ranges);
+      if(!parts?.some(part=>part.edit))continue;
+      mixedLines.set(line,parts);
+      for(const {edit} of parts){
+        if(!edit)continue;
+        if(!locations.has(edit.key))locations.set(edit.key,[]);
+        locations.get(edit.key).push({pageIndex,start:edit.start,end:edit.end,occurrence:edit.occurrence});
+      }
+    }
+  }
   const ordered=new Map();
   for(const [pageIndex,page] of draw.pages.entries())for(const line of page.commands){
-    const binding=lines.get(line);
-    if(binding&&!ordered.has(binding.occurrence))ordered.set(binding.occurrence,{occurrence:binding.occurrence,pageIndex});
+    const edits=mixedLines.get(line)?.map(part=>part.edit)??[lines.get(line)];
+    for(const binding of edits)if(binding&&!ordered.has(binding.occurrence))ordered.set(binding.occurrence,{occurrence:binding.occurrence,pageIndex});
   }
   const stops=[...ordered.values()],tab=new Map();
   for(const [index,stop] of stops.entries())tab.set(stop.occurrence,{previous:stops[index-1],next:stops[index+1]});
@@ -204,6 +282,16 @@ export function trialBindings(definition,resolved,sample,draw,openOccurrence){
   for(const [index,page] of draw.pages.entries()){
     const marks=[];
     for(const part of [...page.commands,...(page.images??[])]){
+      const inline=mixedLines.get(part);
+      if(inline){
+        for(const span of inline){
+          if(!span.edit)continue;
+          const {key}=span.edit,{xPt,yPt,heightPt}=part.bounds;
+          marks.push({keys:[key],xPt:xPt+span.xPt,yPt,widthPt:span.widthPt,heightPt});
+          fieldPages[key]??=index;
+        }
+        continue;
+      }
       const keys=keysFor(part.nodeId);
       if(!keys.length)continue;
       const {xPt,yPt,widthPt,heightPt}=part.bounds??part;
@@ -213,5 +301,5 @@ export function trialBindings(definition,resolved,sample,draw,openOccurrence){
     }
     formMarks.push(marks);
   }
-  return {lines,locations,tab,fieldPages,formMarks};
+  return {lines,mixedLines,locations,tab,fieldPages,formMarks};
 }

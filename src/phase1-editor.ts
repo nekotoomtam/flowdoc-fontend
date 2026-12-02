@@ -3460,7 +3460,6 @@ let paperEdit:PaperEdit|undefined,paperPositionFrame=0;
 let paperDrag:{pointer:number;owner:PaperEdit;anchor:number}|undefined;
 const trialHits=new WeakMap<Element,PaperHit>();
 let paperDraft:{key:string;occurrence?:string}|undefined;
-let draftStart=0;
 
 let coveredInk:{surface:Element;occurrence:string}|undefined;
 function updatePaperInk(surface?:Element|null,occurrence?:string){
@@ -3488,7 +3487,8 @@ function fitPaperInput(input:HTMLElement,first:SVGRectElement,last:SVGRectElemen
   });
 }
 function showDraftText(){
-  trialPaperDraft.textContent=(paperDraft&&trialForm?.read(paperDraft.key) || '').slice(draftStart);
+  trialPaperDraft.textContent=(paperDraft&&trialForm?.read(paperDraft.key)||'').split('\n',1)[0];
+  trialPaperDraft.scrollLeft=trialPaperDraft.scrollWidth;
 }
 function positionNativeEditor(){
   trialPaperDraft.hidden=true;
@@ -3518,10 +3518,12 @@ function positionNativeEditor(){
       if(!visible)continue;
       const occurrence=visible.dataset.trialOccurrence;
       const fragment=hits.filter(hit=>hit.dataset.trialOccurrence===occurrence);
-      draftStart=trialHits.get(fragment[0])!.edit.start;
-      showDraftText();
-      fitPaperInput(trialPaperDraft,fragment[0],fragment.at(-1)!);
+      const painted=paintedPaperValue(key,index)??'';
+      const range=trialHits.get(visible)!.edit;
+      if(fragment.length!==1||range.start!==0||range.end!==painted.length)continue;
+      fitPaperInput(trialPaperDraft,visible,visible);
       trialPaperDraft.hidden=false;
+      showDraftText();
       updatePaperInk(slot.firstElementChild,occurrence);
       return;
     }
@@ -3568,21 +3570,20 @@ function hitOffset(hit:PaperHit,clientX:number){
   return pointOffset(hit,(clientX-bounds.left)*hit.width/bounds.width);
 }
 function positionPaperEditor(follow=false){
-  const edit=workerActive?paperEdit:undefined;
+  const edit=paperEdit;
   const lines=edit&&showingPreview?editingLines(edit.occurrence):[];
   const first=lines[0],last=lines.at(-1);
   const painted=edit?paintedPaperValue(edit.key,edit.pageIndex)??'':'';
-  // Keep the same focused input visible until Engine ink catches up. A
-  // continuation must remain mapped to Engine line offsets on its own page.
-  const liveInk=!!edit&&trialPaperValue.value!==painted&&
+  // A pending edit may update a measured line, but only the Engine can split
+  // it. Other edits keep the real glyph geometry and the same focused input.
+  const liveLine=!!edit&&lines.length===1&&trialPaperValue.value!==painted&&!trialPaperValue.value.includes('\n')&&
     first?.pageIndex===edit.pageIndex&&last?.pageIndex===edit.pageIndex&&
     first.edit.start===0&&last.edit.end===painted.length;
-  const liveLine=liveInk&&lines.length===1&&!trialPaperValue.value.includes('\n');
-  trialPaperValue.classList.toggle('live-paper-ink',liveInk);
+  trialPaperValue.classList.toggle('live-paper-ink',liveLine);
   trialPaperValue.classList.toggle('live-paper-line',liveLine);
-  trialPaperValue.classList.toggle('worker-caret',!!edit&&!liveInk);
+  trialPaperValue.classList.toggle('worker-caret',!!edit&&!liveLine);
   delete paperMarkers.dataset.pageIndex;
-  if(!edit||liveInk){
+  if(!edit||liveLine){
     paperMarkers.replaceChildren();
     positionNativeEditor();
     // Show the latest characters inside the previous line's bounds.
@@ -4357,7 +4358,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     const visibleTarget=()=>{
       const keepPage=(trial&&trial.focus?.occurrence!==paperEdit?.occurrence)||Boolean(preview&&!trial?.focus);
       const desired=keepPage?Math.min(pageIndex,data.pageCount-1):undefined;
-      return (workerActive?focusOnServicePage(data,trial):undefined)??desired;
+      return focusOnServicePage(data,trial)??desired;
     };
     const ready=new Set([data.pageIndex??0]);
     let selected:number|undefined;

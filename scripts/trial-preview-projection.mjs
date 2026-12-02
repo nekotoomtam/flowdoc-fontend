@@ -1,30 +1,39 @@
 export function projectTrialPage(cache,index){
   const {commands,images,...page}=cache.draw.pages[index];
   const glyphs=Object.create(null);
-  const lines=commands.map(command=>{
+  const lines=commands.flatMap(command=>{
     const {text,bounds,fontId,fontSizePt,baselineOffsetPt,color,glyphs:run}=command;
     const [units,paths]=cache.paths[fontId];
     const font=cache.fonts.indexOf(fontId), scale=fontSizePt/units;
-    let advance=0;
-    const glyphUses=[];
-    for(const g of run){
-      const d=paths[g.glyphId], key='g'+font+'-'+g.glyphId;
-      if(d){glyphs[key]=d;glyphUses.push([key,bounds.xPt+advance+g.offsetXPt,bounds.yPt+baselineOffsetPt-g.offsetYPt]);}
-      advance+=g.advancePt;
-    }
-    const owner=cache.bindings?.lines.get(command);
-    let edit;
-    if(owner){
-      let x=0;
-      const clusters=run.map(g=>{
-        const cluster=[x,owner.blank?0:owner.start+g.clusterStartOffset,owner.blank?0:owner.start+g.clusterEndOffset];
-        x+=g.advancePt;return cluster;
-      });
-      edit={...owner,clusters,...cache.bindings.tab.get(owner.occurrence)};
-    }
-    return {text,...bounds,fontSizePt,baselineOffsetPt,color,scale,glyphUses,...(edit?{edit}:{})};
+    const pieces=cache.bindings?.mixedLines?.get(command)??[{
+      from:0,to:text.length,glyphStart:0,glyphEnd:run.length,xPt:0,widthPt:bounds.widthPt,
+      edit:cache.bindings?.lines.get(command),
+    }];
+    return pieces.map(piece=>{
+      const owner=piece.edit;
+      const glyphUses=[],clusters=[];
+      const xPt=bounds.xPt+piece.xPt;
+      let advance=0;
+      for(let i=piece.glyphStart;i<piece.glyphEnd;i++){
+        const g=run[i],d=paths[g.glyphId],key='g'+font+'-'+g.glyphId;
+        if(d){glyphs[key]=d;glyphUses.push([key,xPt+advance+g.offsetXPt,bounds.yPt+baselineOffsetPt-g.offsetYPt]);}
+        if(owner)clusters.push([advance,owner.blank?0:owner.start+g.clusterStartOffset-piece.from,
+          owner.blank?0:owner.start+g.clusterEndOffset-piece.from]);
+        advance+=g.advancePt;
+      }
+      const edit=owner?{...owner,clusters,...cache.bindings.tab.get(owner.occurrence)}:undefined;
+      return {text:text.slice(piece.from,piece.to),...bounds,xPt,widthPt:piece.widthPt,fontSizePt,baselineOffsetPt,color,scale,glyphUses,
+        ...(cache.sources?{sourceId:cache.sources[command.nodeId]?.sourceId}:{}),...(edit?{edit}:{})};
+    });
   });
-  return {...page,sampleImages:images??[],glyphs,lines,formMarks:cache.bindings.formMarks[index]};
+  return {...page,sampleImages:images??[],glyphs,lines,formMarks:cache.bindings?.formMarks[index]};
+}
+
+export function previewCommandBindingIdentity(bindings,command){
+  const owner=bindings.lines.get(command);
+  if(owner)return [owner,bindings.tab.get(owner.occurrence)];
+  const parts=bindings.mixedLines?.get(command);
+  return parts?.map(part=>[part,part.edit&&bindings.tab.get(part.edit.occurrence)]);
 }
 
 export function trialFocusPage(trial,draw,bindings){

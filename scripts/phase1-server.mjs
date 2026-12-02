@@ -11,6 +11,7 @@ import {applyTrialValueChanges} from './trial-value-delta.mjs';
 import {layoutPreview} from './trial-engine-layout.mjs';
 import {createResumePreview} from './trial-resume-layout.mjs';
 import {markBlankNumbers,markBlankRuns,previewInput,trialBindings} from './trial-preview-bindings.mjs';
+import {previewCommandBindingIdentity,projectTrialPage as projectOriginalPage} from './trial-preview-projection.mjs';
 import {randomBytes, randomUUID, createHash} from 'node:crypto';
 import {request as localRequest} from 'node:http';
 import {readFile, mkdtemp} from 'node:fs/promises';
@@ -114,42 +115,13 @@ function identifyTrialPages(draw,bindings,fonts){
     if(page.images?.length)return null;
     const digest=createHash('sha256').update(fontHash).update(layout).update(JSON.stringify(bindings.formMarks[index]));
     for(const [lineIndex,command] of page.commands.entries()){
-      const edit=bindings.lines.get(command);
-      if(edit)digest.update(JSON.stringify([lineIndex,edit,bindings.tab.get(edit.occurrence)]));
+      const identity=previewCommandBindingIdentity(bindings,command);
+      if(identity)digest.update(JSON.stringify([lineIndex,identity]));
     }
     return digest.digest('hex');
   });
   return {pageKeys,layoutHash:documentHash.update(']').digest('hex')};
 }
-function projectOriginalPage(cache,index){
-  const {commands,images,...page}=cache.draw.pages[index];
-  const glyphs=Object.create(null);
-  const lines=commands.map(command=>{
-    const {text,bounds,fontId,fontSizePt,baselineOffsetPt,color,glyphs:run}=command;
-    const [units,paths]=cache.paths[fontId];
-    const font=cache.fonts.indexOf(fontId), scale=fontSizePt/units;
-    let advance=0;
-    const glyphUses=[];
-    for(const g of run){
-      const d=paths[g.glyphId], key='g'+font+'-'+g.glyphId;
-      if(d){glyphs[key]=d;glyphUses.push([key,bounds.xPt+advance+g.offsetXPt,bounds.yPt+baselineOffsetPt-g.offsetYPt]);}
-      advance+=g.advancePt;
-    }
-    const owner=cache.bindings?.lines.get(command);
-    let edit;
-    if(owner){
-      let x=0;
-      const clusters=run.map(g=>{
-        const cluster=[x,owner.blank?0:owner.start+g.clusterStartOffset,owner.blank?0:owner.start+g.clusterEndOffset];
-        x+=g.advancePt;return cluster;
-      });
-      edit={...owner,clusters,...cache.bindings.tab.get(owner.occurrence)};
-    }
-    return {text,...bounds,fontSizePt,baselineOffsetPt,color,scale,glyphUses,...(cache.sources?{sourceId:cache.sources[command.nodeId]?.sourceId}:{}),...(edit?{edit}:{})};
-  });
-  return {...page,sampleImages:images??[],glyphs,lines,formMarks:cache.bindings?.formMarks[index]};
-}
-
 let resumePreview;
 try {
   if(process.env.FLOWDOC_RESUMABLE_PREVIEW==='1')resumePreview=await createResumePreview();

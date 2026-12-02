@@ -327,6 +327,7 @@ main{padding:0 14px 24px}
 #trial-paper-value.live-paper-ink{outline:none}
 #trial-paper-value.live-paper-line{white-space:pre;overflow-wrap:normal}
 #trial-paper-draft{overflow:hidden;pointer-events:none}
+#trial-paper-draft{white-space:pre;overflow-wrap:normal}
 .trial-ink-active{visibility:hidden}
 .trial-field-blank{fill:var(--paper-field-wash);stroke:var(--paper-field-guide);stroke-width:.65;stroke-dasharray:3 2}
 #paper{background:transparent;box-shadow:none}
@@ -501,6 +502,10 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 .form-field-mark{pointer-events:none;fill:var(--paper-field-wash);stroke:var(--paper-field-edge);stroke-width:2;vector-effect:non-scaling-stroke}
 #trial-location{font-size:.85rem;font-weight:600;color:var(--selection-text)}#trial-location:empty{display:none}
 #trial-form label:focus-within{color:var(--selection-text)}#trial-form textarea[rows="1"]{min-height:2.2em}
+@supports(field-sizing:content){
+  #trial-form textarea{field-sizing:content;min-height:calc(2lh + 12px);max-height:min(50dvh,24rem);resize:none}
+  #trial-form textarea[rows="1"]{min-height:max(2.2em,calc(1lh + 12px))}
+}
 #trial-form .linked-field{background:var(--selection);outline:2px solid var(--selection-edge);outline-offset:2px;border-radius:4px}
 
 /* Give the template its own viewport. Fit-to-page includes the section selector

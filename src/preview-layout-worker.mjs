@@ -1,5 +1,5 @@
 import {markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview-bindings.mjs';
-import {projectTrialPage,trialFocusPage} from '../scripts/trial-preview-projection.mjs';
+import {previewCommandBindingIdentity,projectTrialPage,trialFocusPage} from '../scripts/trial-preview-projection.mjs';
 import {createPreviewQueue} from './preview-worker-queue.mjs';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 
@@ -85,8 +85,8 @@ function pageKey(cache,index,layout=JSON.stringify(cache.draw.pages[index])){
   const page=cache.draw.pages[index],bindings=cache.bindings;
   let source=layout+JSON.stringify(bindings.formMarks[index]);
   for(const [lineIndex,command] of page.commands.entries()){
-    const edit=bindings.lines.get(command);
-    if(edit)source+=JSON.stringify([lineIndex,edit,bindings.tab.get(edit.occurrence)]);
+    const identity=previewCommandBindingIdentity(bindings,command);
+    if(identity)source+=JSON.stringify([lineIndex,identity]);
   }
   return hash(source);
 }

@@ -10,19 +10,32 @@
   <main>
 
     <section class="hero">
-      <div><h1>คลังแม่แบบ</h1><p>ค้นหาและเปิดดูโครงเอกสารที่บันทึกไว้</p></div>
-      <input type="search" id="search" placeholder="ค้นหาแม่แบบ" aria-label="ค้นหาแม่แบบ">
+      <div><h1>คลังโครงเอกสาร</h1><p>ค้นหาและเปิดดูโครงเอกสารที่บันทึกไว้</p></div>
+      <input type="search" id="search" placeholder="ค้นหาโครงเอกสาร" aria-label="ค้นหาโครงเอกสาร">
     </section>
     <section aria-labelledby="catalog-title">
       <div class="toolbar">
-        <h2 id="catalog-title">แม่แบบในคลัง <span id="count"></span></h2>
+        <h2 id="catalog-title">โครงเอกสารในคลัง <span id="count"></span></h2>
+        <div id="catalog-options" class="catalog-options" aria-label="กรองและเรียงรายการ">
+          <select id="catalog-status" aria-label="กรองตามสถานะ">
+            <option value="">ทุกสถานะ</option>
+            <option value="published">เผยแพร่แล้ว</option>
+            <option value="draft">มีฉบับร่าง</option>
+          </select>
+          <select id="catalog-sort" aria-label="เรียงรายการ">
+            <option value="published">เผยแพร่ก่อน</option>
+            <option value="recent">แก้ล่าสุด</option>
+            <option value="name">ชื่อ ก–ฮ</option>
+          </select>
+        </div>
         <div class="controls">
-          <button id="create-draft" class="primary" type="button" disabled>＋ สร้างแม่แบบ</button>
+          <button id="create-draft" class="primary" type="button" disabled>＋ สร้างโครงเอกสาร</button>
           <button id="import-pdf" type="button" aria-haspopup="dialog">Import PDF</button>
           <button id="refresh" type="button">รีเฟรช</button>
         </div>
       </div>
       <p id="status" role="status"></p>
+      <span id="catalog-loading-note" role="status"></span>
       <div class="cards" id="cards"></div>
     </section>
   </main>
@@ -95,11 +108,12 @@
     </form>
   </dialog>
   <dialog id="detail" aria-labelledby="detail-name">
-    <nav class="detail-crumb"><button id="return-library" type="button">← คลังแม่แบบ</button></nav>
+    <nav class="detail-crumb"><button id="return-library" type="button">← คลังโครงเอกสาร</button></nav>
     <h2 id="detail-name"></h2>
     <p id="detail-key" hidden></p>
     <p id="detail-info"></p>
     <div id="detail-actions"></div>
+    <nav id="detail-tabs" class="document-tabs" aria-label="มุมมองรายละเอียดโครง" hidden></nav>
     <section id="baseline-controls" aria-label="รุ่นที่ระบบรับงานใช้"></section>
     <form method="dialog"><button autofocus>กลับคลัง</button></form>
   </dialog>

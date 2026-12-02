@@ -70,23 +70,55 @@ const fullTrialTransport=new URLSearchParams(location.search).get('previewTransp
 let pendingPage:AbortController|undefined;
 const editorApi=company?'/api/companies/'+encodeURIComponent(company)+'/drafts':'/api/editor-phase1/drafts';
 const editorLibraryLink=q<HTMLAnchorElement>('editor-library-link');
+const compactWorkbench=matchMedia('(max-width:800px)');
+const buildPanels=q('build-panels').querySelectorAll<HTMLButtonElement>('button[data-panel]');
+const previewPanels=q('preview-panels').querySelectorAll<HTMLButtonElement>('button[data-panel]');
+function setWorkbenchPanel(container:HTMLElement,buttons:NodeListOf<HTMLButtonElement>,panel:string){
+  container.dataset.panel=panel;
+  for(const control of buttons)control.setAttribute('aria-pressed',String(control.dataset.panel===panel));
+}
+function showBuildPaper(){
+  if(!compactWorkbench.matches)return;
+  setWorkbenchPanel(editor,buildPanels,'paper');
+  fitPaper();
+}
+for(const control of buildPanels)control.onclick=()=>{
+  setWorkbenchPanel(editor,buildPanels,control.dataset.panel!);
+  if(control.dataset.panel==='paper')fitPaper();
+};
+for(const control of previewPanels)control.onclick=()=>{
+  const panel=control.dataset.panel!;
+  if(panel==='data'&&paperEdit)closePaperEdit();
+  setWorkbenchPanel(previewPanel,previewPanels,panel);
+  if(panel==='paper'){
+    pumpPages();
+    if(formSelection)void locateFormField(formSelection.key,formSelection.label);
+  }
+};
+let workspaceName=company??'พื้นที่ส่วนตัว';
 if(company){
   const catalog='/library.html?'+new URLSearchParams({phase1:'1',company});
   editorLibraryLink.href=catalog;
   q<HTMLAnchorElement>('editor-brand').href=catalog;
-  if(!sharedPreview&&!paperOnly){
-    const scope=document.querySelector<HTMLMetaElement>('meta[name="flowdoc-workspace-name"]')?.content;
-    if(scope){
-      try{
-        const label=document.createElement('span');label.textContent=decodeURIComponent(scope);label.className='editor-workspace-name';
-        editorLibraryLink.before(label,document.createTextNode(' / '));
-      }catch{/* Older Editor pages can still return to the catalog. */}
-    }
+  const scope=document.querySelector<HTMLMetaElement>('meta[name="flowdoc-workspace-name"]')?.content;
+  if(scope){
+    try{workspaceName=decodeURIComponent(scope)||workspaceName;}
+    catch{/* The route still identifies the workspace when a display name is unavailable. */}
+  }
+}
+if(!sharedPreview&&!paperOnly){
+  const existing=editorLibraryLink.parentElement?.querySelector('.editor-workspace-name');
+  if(existing)workspaceName=existing.textContent||workspaceName;
+  else{
+    const label=document.createElement('span');label.textContent=workspaceName;label.className='editor-workspace-name';
+    editorLibraryLink.before(label,document.createTextNode(' / '));
   }
 }
 const newMode=!sharedPreview&&new URLSearchParams(location.search).get('new')==='1';
 let templateId = new URLSearchParams(location.search).get('id');
-const fromTemplate=new URLSearchParams(location.search).get('from');
+const fromTemplate=editorQuery.get('from');
+const requestedFromTab=editorQuery.get('fromTab');
+const fromTab=requestedFromTab==='draft'||requestedFromTab==='versions'?requestedFromTab:null;
 let editorDetailsLink:HTMLAnchorElement|undefined;
 function setEditorDetailsLink(id:string|null){
   if(sharedPreview||paperOnly||!id||!/^[a-f0-9-]{36}$/i.test(id))return;
@@ -95,15 +127,21 @@ function setEditorDetailsLink(id:string|null){
     editorDetailsLink.textContent='รายละเอียดโครงเอกสาร';
     editorLibraryLink.after(document.createTextNode(' / '),editorDetailsLink);
   }
-  const url=new URL(editorLibraryLink.href);url.hash=id;
+  const url=new URL(editorLibraryLink.href);
+  if(fromTab)url.searchParams.set('detailTab',fromTab);
+  url.hash=id;
   editorDetailsLink.href=url.href;
 }
-setEditorDetailsLink(fromTemplate??(company?templateId:null));
+setEditorDetailsLink(fromTemplate??templateId);
 let endpoint=sharedPreview?'/shared-preview/api':editorApi+'/'+encodeURIComponent(templateId??'');
 let pendingSave:ReturnType<typeof draftSaveRequest>|undefined;
 const editorAccount=document.querySelector<HTMLMetaElement>('meta[name="flowdoc-editor-account"]')?.content;
 const editorLogin=document.querySelector<HTMLMetaElement>('meta[name="flowdoc-editor-login"]')?.content;
 const editorAccountHeaders:Record<string,string>=editorAccount?{'X-FlowDoc-Editor-Account':editorAccount}:{};
+const personalPreview=!company&&!sharedPreview&&!paperOnly&&document.querySelector<HTMLMetaElement>('meta[name="flowdoc-personal-preview"]')?.content==='1';
+const workspaceRenderer=Boolean(company)||personalPreview;
+const personalPreviewUnavailable=Boolean(editorAccount)&&!company&&!personalPreview;
+const rendererHeaders={...sharedPreviewHeaders,...(personalPreview?editorAccountHeaders:{})};
 let formatWorkspace:Ref|undefined;
 let formatSizeObserver:ResizeObserver|undefined;
 const creationMode=()=>Boolean(formatWorkspace)||newMode||Boolean(draft?.importSourcePages||draft?.docKey?.startsWith('editor-draft-'));
@@ -1143,6 +1181,7 @@ function boundSource(item:Outline){
     item.node?.type==='image'?item.node.props?.source:undefined;
 }
 function focusPaper(item:Outline){
+  showBuildPaper();
   select(item,true);
   const target=paperNodes.get(item);
   if(!target)return;
@@ -1390,8 +1429,10 @@ function refreshButtons(){
   q<HTMLButtonElement>('undo-structure').disabled=isSaving||hasConflict||!history.length;
   q<HTMLButtonElement>('discard-structure').disabled=isSaving||!!pendingSave||hasConflict||!savedDefinition;
   q<HTMLButtonElement>('add-section').disabled=isSaving||hasConflict||!!draft.readOnly;
-  previewTab.disabled=previewInputsPending||((dirty||!templateId)&&!workingPreview())||isSaving||hasConflict;
-  previewTab.title=previewTab.disabled?'บันทึกโครงก่อนลองข้อมูล':workingPreview()?'ดูโครงที่แก้ก่อนบันทึก':'ลองค่าตัวแปรบนกระดาษเสมือน';
+  previewTab.disabled=personalPreviewUnavailable||previewInputsPending||((dirty||!templateId)&&!workingPreview())||isSaving||hasConflict;
+  previewTab.title=personalPreviewUnavailable?'Preview ยังไม่พร้อมใช้งานในพื้นที่ส่วนตัว':
+    previewInputsPending?'กำลังเตรียมพื้นหลังและข้อมูลตัวอย่าง':
+    previewTab.disabled?'บันทึกโครงก่อนลองข้อมูล':workingPreview()?'ดูโครงที่แก้ก่อนบันทึก':'ลองค่าตัวแปรบนกระดาษเสมือน';
   save.disabled=dirty||isSaving||hasConflict||!templateId||!!draft.readOnly;
   input.readOnly=dirty||isSaving||!!draft.readOnly;
   if(selection){showActions(selection);refreshStylePanel();}
@@ -1654,7 +1695,7 @@ const refreshStylePanel=installTemplateStyles({
 type FontOption={releaseId:string;familyName:string;version:number;faces:{weight:number;style:string}[]};
 let cellRulesEnabled=!!document.querySelector('meta[name="flowdoc-cell-rules"]');
 let workingPreviewEnabled=!!document.querySelector('meta[name="flowdoc-working-preview"]');
-const workingPreview=()=>workingPreviewEnabled&&isDirty()&&!sharedPreview&&!draft.readOnly;
+const workingPreview=()=>workingPreviewEnabled&&isDirty()&&!sharedPreview&&!personalPreview&&!draft.readOnly;
 const previewEndpoint=()=>templateId?endpoint:editorApi+'/unsaved';
 let fontCatalog:Promise<FontOption[]>|undefined;
 function listFonts(){
@@ -3047,7 +3088,40 @@ const sessionDialog=q<HTMLDialogElement>('editor-session-dialog');
 const sessionForm=q<HTMLFormElement>('editor-session-form');
 const sessionPassword=q<HTMLInputElement>('editor-session-password');
 const sessionStatus=q('editor-session-status');
+const draftKeyDialog=q<HTMLDialogElement>('draft-key-dialog');
+const draftKeyForm=q<HTMLFormElement>('draft-key-form');
+const draftKeyInput=q<HTMLInputElement>('draft-key-input');
+const draftKeyPrefix='editor-draft-';
 let signingIn=false;
+function recoverDraftKey(){
+  draftKeyInput.setCustomValidity('');
+  const current=draft.docKey??'';
+  draftKeyInput.value=current.startsWith(draftKeyPrefix)?current.slice(draftKeyPrefix.length):'';
+  if(!draftKeyDialog.open)draftKeyDialog.showModal();
+  draftKeyInput.select();
+}
+draftKeyInput.oninput=()=>draftKeyInput.setCustomValidity('');
+q('draft-key-cancel').onclick=()=>draftKeyDialog.close();
+draftKeyDialog.addEventListener('close',()=>{
+  if(!isSaving&&!saveDraft.disabled)saveDraft.focus();
+});
+draftKeyForm.onsubmit=event=>{
+  event.preventDefault();
+  if(templateId||isSaving||pendingSave||draft.readOnly)return;
+  const key=draftKeyInput.value.trim(),docKey=draftKeyPrefix+key;
+  if(!/^[a-z0-9-]{1,42}$/.test(key)||docKey===draft.docKey){
+    draftKeyInput.setCustomValidity('กรอกรหัสใหม่โดยใช้ a–z ตัวเลข หรือ - ไม่เกิน 42 ตัว');
+    draftKeyInput.reportValidity();
+    return;
+  }
+  // The key is separate from edits on the paper. An undo after a failed retry
+  // should retain the new key while restoring the previous content.
+  const withDocKey=(definition:Definition)=>({...definition,docKey});
+  draft={...draft,docKey,definition:withDocKey(draft.definition)};
+  for(const entry of history)entry.definition=withDocKey(entry.definition);
+  draftKeyDialog.close();
+  void saveStructure();
+};
 function resumeEditorSession(){
   status.textContent='เซสชันสิ้นสุดลง · การแก้ไขยังอยู่ในแท็บนี้';
   if(!editorAccount||!editorLogin||sessionDialog.open)return;
@@ -3101,9 +3175,14 @@ async function saveStructure(){
     if(response.status===409&&result.issues?.[0]?.code==='STALE_CURRENT'){
       hasConflict=true;conflict.hidden=false;q<HTMLDetailsElement>('advanced-details').open=true;status.textContent='มีฉบับใหม่กว่า · การแก้โครงในหน้านี้ยังอยู่';return;
     }
+    const issue=result.issues?.[0];
+    if(response.status===409&&attempt.method==='POST'&&issue?.code==='TEMPLATE_IDENTITY_CONFLICT'&&issue.path==='docKey'){
+      status.textContent='บันทึกร่างไม่ได้ · กรุณาใช้รหัสโครงอื่น';
+      recoverDraftKey();
+      return;
+    }
     if(!response.ok||!result.ok||!result.value?.definition||
       (attempt.method==='PUT'&&result.value.templateId!==templateId)){
-      const issue=result.issues?.[0];
       status.textContent=issue&&!pendingSave?'Core ไม่รับโครงนี้ · '+issue.code+' · '+(issue.path??''):'ยังยืนยันผลบันทึกไม่ได้ · กดลองบันทึกอีกครั้ง';
       return;
     }
@@ -3185,13 +3264,22 @@ async function load() {
       window.parent.postMessage({type:'flowdoc-paper-ready',revision:data.revision,fingerprint:data.fingerprint},location.origin);return;
     }
     const openForReview=!draft&&company&&data.readOnly&&data.canReview;
-    const openForReader=!draft&&readPreviewRequested&&data.readOnly&&!data.canReview&&data.revision>0;
+    const openForPreview=!draft&&(readPreviewRequested||personalPreview&&editorView==='preview')&&data.revision>0;
     previewInputsPending=true;
     showDraft(data);
     delete document.body.dataset.editorOpening;
+    let fromCard=0;
+    try{
+      fromCard=Number(sessionStorage.getItem('flowdoc:open:'+templateId));
+      sessionStorage.removeItem('flowdoc:open:'+templateId);
+    }catch{/* Storage can be unavailable while the editor is still usable. */}
+    afterPaint('flowdoc:open-definition',started,{revision:data.revision});
+    const offset=fromCard-performance.timeOrigin;
+    if(fromCard&&offset<=started&&started-offset<20000)afterPaint('flowdoc:open-from-library',offset<0?0:offset,{revision:data.revision,navigationMs:offset<0?-offset:0});
     void readDraftContext();
     previewTab.setAttribute('aria-busy','true');
     previewTab.title='กำลังเตรียมพื้นหลังและข้อมูลตัวอย่าง';
+    const prepareTimer=window.setTimeout(()=>{previewTab.dataset.preparing='';},180);
     // Background assets and preview values are secondary to editing the definition.
     void readPublicationAccess().then(()=>{if(selection?.type==='section')showActions(selection);}).catch(()=>{});
     const backgrounds=readBackgroundAssets().catch(()=>{}).then(()=>{
@@ -3203,15 +3291,16 @@ async function load() {
         const values=await response.json();draft.importSample=values.importSample;draft.importImages=values.importImages;
       }}).catch(()=>{status.textContent='โหลดข้อมูลตัวอย่างไม่ได้ ยังแก้โครงได้';}):undefined;
     if(data.importSourcePages)q<HTMLDetailsElement>('variable-panel').open=true;
-    await Promise.all([backgrounds,sample]);
-    previewInputsPending=false;previewTab.removeAttribute('aria-busy');
+    try{await Promise.all([backgrounds,sample]);}
+    finally{
+      window.clearTimeout(prepareTimer);
+      previewInputsPending=false;
+      previewTab.removeAttribute('aria-busy');
+      previewTab.removeAttribute('data-preparing');
+      previewTab.removeAttribute('title');
+    }
     refreshButtons();
-    const fromCard=Number(sessionStorage.getItem('flowdoc:open:'+templateId));
-    sessionStorage.removeItem('flowdoc:open:'+templateId);
-    afterPaint('flowdoc:open-definition',started,{revision:data.revision});
-    const offset=fromCard-performance.timeOrigin;
-    if(fromCard&&offset<=started&&started-offset<20000)afterPaint('flowdoc:open-from-library',offset<0?0:offset,{revision:data.revision,navigationMs:offset<0?-offset:0});
-    if(!previewTab.disabled&&((openForReview&&draft.canReview)||(openForReader&&draft.readOnly&&!draft.canReview)))changeMode('preview');
+    if(!previewTab.disabled&&(openForPreview||openForReview&&draft.canReview))changeMode('preview');
     else if(showingPreview)openPreview();
   }catch(error){
     if(sharedPreview){
@@ -3641,7 +3730,7 @@ async function locateFormField(key:string,label:string,scroll=true,fromPage=page
   const mark=sheet.querySelector('.form-field-mark');
   if(!mark){status.textContent=label+' · ยังไม่มีตำแหน่งบนหน้าที่จัดแล้ว';return;}
   status.textContent=label+' · หน้า '+(target+1);
-  if(scroll){
+  if(scroll&&(!compactWorkbench.matches||previewPanel.dataset.panel==='paper')){
     const box=mark.getBoundingClientRect(),top=document.querySelector('.editor-title')?.getBoundingClientRect().bottom??0;
     if(box.top<top+12||box.bottom>innerHeight-12)mark.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
     reportPage(target);
@@ -4150,20 +4239,24 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
   clearPreviewIssue();issuePreviewId=undefined;
   const request=new AbortController();pendingPreview=request;
   refreshPreview.disabled=true;
-  previewStatus.textContent='กำลังจัดหน้า Revision '+revision+'…';
+  const progressTimer=window.setTimeout(()=>{
+    if(pendingPreview===request&&usable())previewStatus.textContent=preview
+      ?'กำลังจัดหน้าใหม่ · แสดงผลก่อนหน้า'
+      :'กำลังจัดหน้าตัวอย่าง…';
+  },180);
   try{
     const signal=AbortSignal.any([request.signal,AbortSignal.timeout(120000)]);
     const working=workingPreview();
-    const post=(input:object)=>fetch(previewEndpoint()+(working?'/working-preview':'/preview'),{method:'POST',headers:{...sharedPreviewHeaders,'Content-Type':'application/json'},
-      body:JSON.stringify({expectedRevision:revision,...(company&&draft.fingerprint?{fingerprint:draft.fingerprint}:{}),...(working?{definition:draft.definition}:{}),...(!working&&trial&&!printAccurate&&resumablePreview?{layoutMode:'resume'}:{}),...input}),signal});
+    const post=(input:object)=>fetch(previewEndpoint()+(working?'/working-preview':'/preview'),{method:'POST',headers:{...rendererHeaders,'Content-Type':'application/json'},
+      body:JSON.stringify({expectedRevision:revision,...(workspaceRenderer&&draft.fingerprint?{fingerprint:draft.fingerprint}:{}),...(working?{definition:draft.definition}:{}),...(!personalPreview&&!working&&trial&&!printAccurate&&resumablePreview?{layoutMode:'resume'}:{}),...input}),signal});
     const full=trial?{trial}:benchmark?{sample:'benchmark'}:{};
     const base=trialBase;
-    const changes=!company&&!working&&!printAccurate&&!fullTrialTransport&&trial&&base&&fields&&base.structure===structure
+    const changes=!workspaceRenderer&&!working&&!printAccurate&&!fullTrialTransport&&trial&&base&&fields&&base.structure===structure
       ?trialValueChanges(base.trial,trial,fields):undefined;
     const patch=changes&&base&&trial?{trialPatch:{basePreviewId:base.previewId,changes,pageIndex:trial.pageIndex,focus:trial.focus}}:undefined;
     let response=await post(patch??full);
     if(!usable()||pendingPreview!==request)return;
-    if(company&&[401,403,404].includes(response.status)){
+    if(workspaceRenderer&&[401,403,404].includes(response.status)){
       cancelPreview();closeRevokedDraft();return;
     }
     let data=await response.json() as Preview & {error?:string;issues?:{code:string;path?:string;message?:string}[]};
@@ -4205,15 +4298,28 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     if(!response.ok||!data.pages?.length||data.revision!==revision||data.fingerprint!==fingerprint)throw Error('Preview unavailable');
     if(benchmark)await Promise.all([document.fonts.load('300 12px FlowDocLab'),document.fonts.load('400 12px FlowDocLab')]);
     await readyImages(data.pages[0],data.previewId);
+    const visibleTarget=()=>{
+      const keepPage=(trial&&trial.focus?.occurrence!==paperEdit?.occurrence)||Boolean(preview&&!trial?.focus);
+      const desired=keepPage?Math.min(pageIndex,data.pageCount-1):undefined;
+      return (workerActive?focusOnServicePage(data,trial):undefined)??desired;
+    };
+    const ready=new Set([data.pageIndex??0]);
+    let selected:number|undefined;
+    while(pendingPreview===request&&usable()&&draft.revision===revision&&showingPreview){
+      selected=visibleTarget();
+      if(selected===undefined||ready.has(selected))break;
+      const page=(data.paged?undefined:data.pages[selected])??data.priorityPages?.find(([index])=>selected===index)?.[1];
+      if(!page)break;
+      await readyImages(page,data.previewId);
+      ready.add(selected);
+    }
     if(pendingPreview!==request||!usable()||draft.revision!==revision||!showingPreview)return;
-    const desired=trial&&trial.focus?.occurrence!==paperEdit?.occurrence
-      ?Math.min(pageIndex,data.pageCount-1):undefined;
     if(!current()&&workerActive)return;
     if(current())paperDraft=undefined;
     rememberPreviousEdit(trial);
     authoritativePreview=data;authoritativeTrial=trial;renderedTrial=trial;
     trialBase=!printAccurate&&trial&&data.trialPatchBase&&data.previewId?{previewId:data.previewId,trial,structure}:undefined;
-    mountPreview(data,workerActive?(focusOnServicePage(data,trial)??desired):desired);
+    mountPreview(data,selected);
     if(current()&&trial)probeWorker(data,trial);
     if(current())trialForm?.setFormulaResults(data.formulaResults??[]);
     if(formSelection)void locateFormField(formSelection.key,formSelection.label,false);
@@ -4234,6 +4340,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       }
     }
   }finally{
+    window.clearTimeout(progressTimer);
     if(pendingPreview===request){pendingPreview=undefined;refreshPreview.disabled=false;showPreviewIssue();}
   }
 }
@@ -4258,7 +4365,7 @@ installPreviewShare(()=>!sharedPreview&&showingPreview&&draft.canSharePreview&&!
 installTrialExport(trialExport,q('trial-export-status'),()=>{
   if(!showingPreview||isDirty()||!trialForm||!draft.docKey||trialVersion!==templateId+'/'+draft.revision+'/'+draft.fingerprint)return;
   return {url:endpoint+'/export',docKey:draft.docKey,revision:draft.revision,fingerprint:draft.fingerprint,
-    headers:sharedPreviewHeaders,snapshot:trialForm.exportSnapshot};
+    headers:rendererHeaders,snapshot:trialForm.exportSnapshot};
 });
 let importedPdf: {key:string; url:string}|undefined;
 let importedPdfRequest: AbortController|undefined;
@@ -4366,12 +4473,13 @@ function openPreview(){
   printLayout.hidden=!custom||sharedPreview||!!draft.readOnly;
   q('open-preview-share').hidden=workingPreview()||sharedPreview||!draft.canSharePreview||draft.revision<1;
   q('trial-input').hidden=!custom;
+  if(!custom)setWorkbenchPanel(previewPanel,previewPanels,'paper');
   q('legacy-preview-description').hidden=custom;
   q('trial-edit-hint').hidden=!custom;
   const blankSheet=q('trial-empty-sheet');blankSheet.hidden=!custom;
   const page=draft.definition.pageLayouts?.[draft.definition.sections[0]?.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
   const [short,long]=paperSizes[page?.size??'A4']??paperSizes.A4;
-  blankSheet.style.aspectRatio=page?.orientation==='landscape'?long+'/'+short:short+'/'+long;
+  blankSheet.querySelector<HTMLElement>('.preview-page-sheet')!.style.aspectRatio=page?.orientation==='landscape'?long+'/'+short:short+'/'+long;
   refreshPreview.hidden=custom;
   if(!custom){if(!preview)void loadPreview();return;}
   const sample=draft.importSample;
@@ -4433,7 +4541,7 @@ function clearPreviewIssue(){
   q('preview-issue-slot').replaceChildren();
 }
 function issueContext():IssueContext|undefined{
-  if(company||sharedPreview||draft.readOnly||!templateId||!draft.docKey||isDirty())return;
+  if(workspaceRenderer||sharedPreview||draft.readOnly||!templateId||!draft.docKey||isDirty())return;
   return {url:endpoint+'/issue',templateId,name:draft.name,docKey:draft.docKey,revision:draft.revision,fingerprint:draft.fingerprint,
     currentRun:()=>!pendingPreview&&trialForm&&trialVersion===templateId+'/'+draft.revision+'/'+draft.fingerprint
       &&!previewHasBlankMarkers&&preview?.previewId===issuePreviewId?issuePreviewId:undefined,
@@ -4506,7 +4614,6 @@ previous.addEventListener('click',()=>void goPage(pageIndex-1));
 next.addEventListener('click',()=>void goPage(pageIndex+1));
 jump.addEventListener('change',()=>{if(jump.checkValidity()&&jump.value)void goPage(Number(jump.value)-1);});
 refreshPreview.addEventListener('click',()=>{
-  cancelPreview();
   if(readPreviewRequested&&trialForm)trialForm.refresh();
   else void loadPreview();
 });
@@ -4514,8 +4621,9 @@ function historyReplaceDraft(id:string){
   const params=new URLSearchParams({id});
   if(company)params.set('company',company);
   if(fromTemplate)params.set('from',fromTemplate);
+  if(fromTab)params.set('fromTab',fromTab);
   window.history.replaceState(null,'','/phase1-editor.html?'+params);
-  if(company)setEditorDetailsLink(fromTemplate??id);
+  setEditorDetailsLink(fromTemplate??id);
 }
 if(sharedPreview){
   q('editor-brand').removeAttribute('href');
@@ -4526,7 +4634,12 @@ if(sharedPreview){
 }else if(newMode&&!templateId){
   delete document.body.dataset.editorOpening;
   q('title').textContent='สร้างโครงเอกสาร';q('new-document').hidden=false;
+  q('new-document-scope').textContent=workspaceName+' · ยังไม่ได้บันทึกร่าง';
   const newForm=q<HTMLFormElement>('new-document-form');
+  const paperOptions=q<HTMLDetailsElement>('new-paper-options');
+  newForm.addEventListener('invalid',event=>{
+    if(event.target instanceof Element&&paperOptions.contains(event.target))paperOptions.open=true;
+  },true);
   function updateNewSheet(){
     const values=new FormData(newForm),size=String(values.get('size')),landscape=values.get('orientation')==='landscape';
     const [short,long]=paperSizes[size]??paperSizes.A4,[width,height]=landscape?[long,short]:[short,long];

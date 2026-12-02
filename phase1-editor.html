@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="th">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>จัดการโครง UAT · FlowDoc</title><link rel="stylesheet" href="/ui-colors.css"><link rel="stylesheet" href="/src/phase1-editor.css"></head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>โครงเอกสาร · FlowDoc</title><link rel="stylesheet" href="/ui-colors.css"><link rel="stylesheet" href="/src/phase1-editor.css"></head>
 <body data-editor-opening>
 <main>
   <header class="editor-title">
@@ -31,14 +31,15 @@
     <span id="recovery-result" role="status"></span>
   </section>
 <section id="new-document" class="panel new-document" hidden>
-  <p class="selection-kicker">ขั้นที่ 1 · ตั้งกระดาษ</p>
-  <h2>สร้างโครงเอกสารใหม่</h2>
-  <p>ตั้งชื่อโครงและ Section แรก จากนั้นเริ่มวางองค์ประกอบบนกระดาษเปล่า</p>
-  <div class="new-paper-workspace"><figure class="new-paper-stage"><div id="new-sheet"><i></i></div><figcaption id="new-sheet-label"></figcaption></figure>
+  <p id="new-document-scope" class="selection-kicker"></p>
+  <h2>ข้อมูลโครงเอกสาร</h2>
+  <p>ตั้งชื่อ รหัสโครง และ Section แรก ก่อนวางองค์ประกอบบนกระดาษ</p>
+  <div class="new-paper-workspace">
   <form id="new-document-form">
     <label>ชื่อโครงเอกสาร <input name="name" maxlength="128" required></label>
     <label>รหัสโครง <input name="key" maxlength="42" pattern="[a-z0-9\-]+" placeholder="เช่น uat-v1" required></label>
     <label>ชื่อ Section แรก <input name="section" maxlength="128" required></label>
+    <details id="new-paper-options"><summary>ตัวเลือกกระดาษเพิ่มเติม</summary>
     <fieldset><legend>กระดาษของ Section แรก</legend>
       <label>ขนาดกระดาษ <select name="size"><option>A4</option><option>Letter</option></select></label>
       <label>แนวกระดาษ <select name="orientation"><option value="portrait">แนวตั้ง</option><option value="landscape">แนวนอน</option></select></label>
@@ -49,16 +50,24 @@
         <label>ซ้าย (pt) <input name="left" type="number" value="36" min="0" max="180" step="any" required></label>
       </div>
     </fieldset>
+    </details>
     <p id="new-document-error" role="alert"></p>
     <button class="primary" type="submit">เริ่มวางโครงบนกระดาษ</button>
-  </form></div>
+  </form>
+  <figure class="new-paper-stage"><div id="new-sheet"><i></i></div><figcaption id="new-sheet-label"></figcaption></figure>
+  </div>
 </section>
 <div class="creation-steps" id="creation-steps" hidden><strong>ขั้นที่ 2 · วางองค์ประกอบ</strong><span>เลือก Section เพื่อเพิ่มหัว–ท้ายและ Area จากนั้นเลือก Format เพื่อวาง node</span><span>ขั้นที่ 3 · ตรวจและบันทึกโครง</span></div>
 
   <button hidden id="retry-draft" type="button">ลองเปิดร่างอีกครั้ง</button>
-  <div class="grid" id="editor" inert hidden>
-    <section class="panel" aria-label="Tree โครงสร้าง"><h2>โครงสร้างเอกสาร</h2><div class="structure-tools"><button id="add-section" type="button">+ เพิ่ม Section</button></div><div class="region-loading tree-loading" role="status" aria-label="กำลังโหลดโครงสร้าง"><i></i><i></i><i></i></div><div id="tree"></div></section>
-    <section class="panel workspace" aria-label="กระดาษนิยาม"><div class="paper-toolbar"><div><h2>กระดาษนิยาม</h2></div><div class="paper-controls"><button id="zoom-fit" type="button" aria-pressed="false">พอดีหน้า</button><button id="zoom-width" type="button" aria-pressed="false" title="ขยายกระดาษให้เต็มความกว้างของพื้นที่แก้โครง">พอดีกว้าง</button><button id="zoom-out" type="button" aria-label="ย่อกระดาษ">−</button><span id="paper-zoom" title="Ctrl + ล้อเมาส์เพื่อซูมกระดาษ">75%</span><button id="zoom-in" type="button" aria-label="ขยายกระดาษ">+</button><button id="zoom-selection" type="button" disabled>ขยายจุดที่เลือก</button><button id="show-guides" type="button" aria-pressed="true">เส้นช่วยดูโครง</button><details class="paper-view-options"><summary>มุมมอง</summary><div class="paper-view-menu"><button id="show-handles" type="button" aria-pressed="false">แสดงจุดเลือก</button><p id="paper-zoom-help">Ctrl + ล้อเมาส์ ซูมตรงจุดที่ชี้<br>เมื่อโฟกัสกระดาษ Ctrl +/− ซูม · Ctrl 0 กลับ 100%</p><p id="guide-legend"><i class="legend-grid" aria-hidden="true"></i> ตาราง <i class="legend-spacing" aria-hidden="true"></i> ระยะเว้น</p></div></details></div></div>
+  <nav id="build-panels" class="workbench-panels" aria-label="แผงแก้โครง">
+    <button type="button" data-panel="tree" aria-controls="editor-tree-panel" aria-pressed="false">โครงสร้าง</button>
+    <button type="button" data-panel="paper" aria-controls="editor-paper-panel" aria-pressed="true">กระดาษ</button>
+    <button type="button" data-panel="properties" aria-controls="editor-properties-panel" aria-pressed="false">คุณสมบัติ</button>
+  </nav>
+  <div class="grid" id="editor" data-panel="paper" inert hidden>
+    <section id="editor-tree-panel" class="panel" aria-label="โครงสร้างเอกสาร"><h2>โครงสร้างเอกสาร</h2><div class="structure-tools"><button id="add-section" type="button">+ เพิ่ม Section</button></div><div class="region-loading tree-loading" role="status" aria-label="กำลังโหลดโครงสร้าง"><i></i><i></i><i></i></div><div id="tree"></div></section>
+    <section id="editor-paper-panel" class="panel workspace" aria-label="กระดาษนิยาม"><div class="paper-toolbar"><div><h2>กระดาษนิยาม</h2></div><div class="paper-controls"><button id="zoom-fit" type="button" aria-pressed="false">พอดีหน้า</button><button id="zoom-width" type="button" aria-pressed="false" title="ขยายกระดาษให้เต็มความกว้างของพื้นที่แก้โครง">พอดีกว้าง</button><button id="zoom-out" type="button" aria-label="ย่อกระดาษ">−</button><span id="paper-zoom" title="Ctrl + ล้อเมาส์เพื่อซูมกระดาษ">75%</span><button id="zoom-in" type="button" aria-label="ขยายกระดาษ">+</button><button id="zoom-selection" type="button" disabled>ขยายจุดที่เลือก</button><button id="show-guides" type="button" aria-pressed="true">เส้นช่วยดูโครง</button><details class="paper-view-options"><summary>มุมมอง</summary><div class="paper-view-menu"><button id="show-handles" type="button" aria-pressed="false">แสดงจุดเลือก</button><p id="paper-zoom-help">Ctrl + ล้อเมาส์ ซูมตรงจุดที่ชี้<br>เมื่อโฟกัสกระดาษ Ctrl +/− ซูม · Ctrl 0 กลับ 100%</p><p id="guide-legend"><i class="legend-grid" aria-hidden="true"></i> ตาราง <i class="legend-spacing" aria-hidden="true"></i> ระยะเว้น</p></div></details></div></div>
 
       <div id="tag-tools" class="tag-tools" role="group" aria-label="เครื่องมือข้อความ" hidden>
         <button id="word-open" type="button" disabled>แก้ย่อหน้า</button>
@@ -73,7 +82,7 @@
       </div>
       <div id="row-measure-tools" class="tag-tools" hidden><output id="row-measure-result"></output><button id="row-measure-edit" type="button">ปรับระยะใต้ข้อความ</button><button id="row-append" type="button" hidden>เพิ่มแถวท้ายตาราง</button><button id="table-append-column" type="button" hidden>เพิ่มคอลัมน์ขวา</button><button id="set-row-repeat" type="button" hidden>ใช้แถวนี้เป็นรายการ</button></div>
       <div class="definition-viewport" tabindex="0" role="region" aria-label="พื้นที่กระดาษแก้โครง" aria-describedby="paper-zoom-help"><article id="paper" class="show-guides"><div class="definition-section"><div class="definition-section-tools structure-tools" aria-hidden="true"><span class="section-loading-tab"></span></div><div class="definition-sheet region-loading sheet-loading" role="status" aria-label="กำลังโหลดหน้ากระดาษ"><i></i><i></i><i></i></div></div></article></div></section>
-    <aside class="selection-inspector" aria-label="รายละเอียดชิ้นที่เลือก">
+    <aside id="editor-properties-panel" class="selection-inspector" aria-label="คุณสมบัติของชิ้นที่เลือก">
       <div class="region-loading property-loading" role="status" aria-label="กำลังโหลดรายละเอียดชิ้นที่เลือก"><i></i><i></i><i></i></div><nav id="inspector-switch" aria-label="มุมมองแผงด้านข้าง">
         <button type="button" id="item-view" aria-pressed="true">ชิ้นที่เลือก</button>
         <button type="button" id="styles-view" aria-pressed="false">สไตล์ของแม่แบบ</button>
@@ -121,22 +130,28 @@
       </div>
     </aside>
   </div>
-  <section id="preview" class="panel" hidden aria-label="กระดาษเสมือนจาก Engine">
+  <section id="preview" class="panel" data-panel="paper" hidden aria-label="กระดาษเสมือนจาก Engine">
+    <nav id="preview-panels" class="workbench-panels" aria-label="แผงลองข้อมูล">
+      <button type="button" data-panel="data" aria-controls="trial-input" aria-pressed="false">ข้อมูล</button>
+      <button type="button" data-panel="paper" aria-controls="trial-result" aria-pressed="true">กระดาษ</button>
+    </nav>
+    <p id="preview-status" role="status"></p>
+    <p id="trial-export-status" role="status" hidden></p>
     <div class="trial-layout">
       <aside id="trial-input" hidden aria-label="ข้อมูลทดลอง">
         <h2>ข้อมูลทดลอง</h2>
         <p>ช่องกรอกมาจากตัวแปรของโครงฉบับที่บันทึกไว้ ค่าที่กรอกอยู่ในแท็บนี้</p>
-        <div id="preview-excel" hidden><button type="button" id="excel-download">ดาวน์โหลดข้อมูล Excel</button> <button type="button" id="excel-upload">นำเข้า Excel</button> <button type="button" id="excel-clear">ล้างข้อมูลชั่วคราว</button><input hidden type="file" accept=".xlsx" id="excel-file"><p id="excel-status" role="status"></p></div>
+        <div id="preview-excel" role="group" aria-label="ข้อมูล Excel" hidden><button type="button" id="excel-download">ดาวน์โหลดข้อมูล Excel</button> <button type="button" id="excel-upload">นำเข้า Excel</button> <button type="button" id="excel-clear">ล้างข้อมูลชั่วคราว</button><input hidden type="file" accept=".xlsx" id="excel-file"><p id="excel-status" role="status"></p></div>
         <label id="import-record-label" hidden>ข้อมูลจากไฟล์นำเข้า <select id="import-record"></select></label>
         <p id="trial-location" role="status"></p><form id="trial-form"></form>
       </aside>
-      <div class="trial-result">
+      <div id="trial-result" class="trial-result" role="region" aria-labelledby="trial-paper-heading">
         <div class="trial-heading">
-          <h2>กระดาษเสมือนจาก Engine</h2>
+          <h2 id="trial-paper-heading">กระดาษเสมือนจาก Engine</h2>
           <button id="preview-print-layout" type="button" aria-pressed="false" hidden>ดูหน้าที่จะออก PDF</button>
           <button id="open-preview-share" type="button" hidden>แชร์ Preview</button>
           <div id="preview-issue-slot"></div><details id="trial-export" hidden>
-            <summary>ไฟล์ตัวอย่าง</summary>
+            <summary>ดาวน์โหลดตัวอย่าง</summary>
             <div class="trial-export-options">
               <button type="button" data-export-format="pdf">ดาวน์โหลด PDF</button>
               <button type="button" data-export-format="docx">ดาวน์โหลด Word (.docx)</button>
@@ -145,11 +160,9 @@
         </div>
         <p id="trial-edit-hint" hidden>พิมพ์ในฟอร์มหรือบนกระดาษ ค่าจะอัปเดตทั้งสองฝั่ง · กด Tab ไปช่องถัดไป</p>
         <p id="legacy-preview-description">ใช้ข้อมูลและภาพจากชุด UAT ต้นฉบับกับนิยามฉบับที่บันทึกแล้ว</p>
-        <p id="preview-status" role="status"></p>
-        <p id="trial-export-status" role="status" hidden></p>
         <div class="pager"><button id="previous-page" disabled>หน้าก่อน</button><span id="page-number"></span><label for="jump-page">ไปหน้า</label><input id="jump-page" type="number" min="1" step="1" disabled><button id="next-page" disabled>หน้าถัดไป</button></div>
         <div id="preview-paper"></div>
-        <div id="trial-empty-sheet" hidden aria-label="กระดาษทดลองเปล่า"></div>
+        <div id="trial-empty-sheet" hidden aria-hidden="true"><div class="preview-page"><p class="preview-page-label">หน้า 1</p><div class="preview-page-sheet"></div></div></div>
         <button id="refresh-preview">ลองจัดหน้าใหม่</button>
       </div>
     </div>
@@ -178,6 +191,19 @@
 <form id="inline-editor" hidden><label for="inline-value">แก้ข้อความบนกระดาษ</label><input id="inline-value" required><p id="inline-error" role="alert"></p><div><button type="submit" class="primary">ใช้ข้อความนี้</button><button id="inline-cancel" type="button">ยกเลิก</button></div></form>
 <dialog id="visual-definition-dialog"></dialog>
 <dialog id="structure-dialog"><form id="structure-form"></form></dialog>
+<dialog id="draft-key-dialog" aria-labelledby="draft-key-title">
+  <h2 id="draft-key-title">ตั้งรหัสโครงใหม่</h2>
+  <p>รหัสนี้ใช้ไม่ได้ กรุณาเลือกรหัสใหม่ สิ่งที่วางบนกระดาษยังอยู่ครบ</p>
+  <form id="draft-key-form">
+    <label for="draft-key-input">รหัสโครงใหม่</label>
+    <input id="draft-key-input" required maxlength="42" autocomplete="off" spellcheck="false" aria-describedby="draft-key-format">
+    <p id="draft-key-format">ใช้ a–z ตัวเลข หรือ - ได้ไม่เกิน 42 ตัว</p>
+    <div class="structure-tools">
+      <button type="button" id="draft-key-cancel">กลับไปแก้โครง</button>
+      <button type="submit" class="primary">บันทึกด้วยรหัสใหม่</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="editor-session-dialog" aria-labelledby="editor-session-title">
   <h2 id="editor-session-title">เข้าสู่ระบบเพื่อบันทึกร่าง</h2>
   <p>การแก้ไขยังอยู่ในแท็บนี้ ใช้บัญชีเดิมเพื่อบันทึกต่อ</p>

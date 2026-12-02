@@ -18,10 +18,12 @@ function exactDocumentLink(company,id){
 }
 function workspaceReceipt(login,company,value){
   const key='flowdoc.workspace.entry.'+JSON.stringify([login,company]);
-  if(value){sessionStorage.setItem(key,value);return value;}
-  const receipt=sessionStorage.getItem(key);
-  sessionStorage.removeItem(key);
-  return receipt;
+  try{
+    if(value){sessionStorage.setItem(key,value);return value;}
+    const receipt=sessionStorage.getItem(key);
+    sessionStorage.removeItem(key);
+    return receipt;
+  }catch{return null;}
 }
 
 function workspaceName(spaces,key){
@@ -39,8 +41,11 @@ function workspaceLabel(spaces,key){
   return name+' · '+id.slice(0,length);
 }
 
-async function renderAccountLibrary({spaces,management,content,status,node}){
+async function renderAccountLibrary({spaces,content,status,node}){
   status.textContent='กำลังรวมโครงเอกสารจากพื้นที่ทำงาน…';
+  const filter=node('label','ค้นหาทุกพื้นที่ของฉัน','account-library-search');
+  const search=node('input');search.type='search';search.placeholder='ชื่อหรือรหัสโครง';
+  filter.append(search);content.append(filter);
   async function loadItems(path){
     const result=await fetch(path,{signal:AbortSignal.timeout(10000)});
     if(!result.ok)throw Error('Catalog unavailable');
@@ -48,52 +53,63 @@ async function renderAccountLibrary({spaces,management,content,status,node}){
     if(!Array.isArray(items))throw Error('Catalog unavailable');
     return items;
   }
-  const sources=spaces.flatMap(({company})=>{
+  const sources=spaces.map(({company})=>{
     const base=company?'/api/companies/'+encodeURIComponent(company):'/api/editor-phase1';
-    const entries=[{company,path:base+'/catalog',trash:false}];
-    const access=management.find(item=>item.company===company);
-    if(company&&access?.isOwner&&access.documentScopes&&access.canCreateTag){
-      entries.push({company,path:base+'/document-trash',trash:true});
-    }
-    return entries;
+    return {company,path:base+'/catalog'};
   });
   const results=await Promise.allSettled(sources.map(source=>loadItems(source.path)));
-  let total=0;
-  const unavailable=[];
+  if(!filter.isConnected)return;
+  const groups=[],unavailable=[];
   for(const [index,source] of sources.entries()){
-    const name=workspaceLabel(spaces,source.company);
-    const groupLabel=source.trash?name+' · ถังขยะ':name;
+    const groupLabel=workspaceLabel(spaces,source.company);
     const result=results[index];
     if(result.status==='rejected'){
       unavailable.push(groupLabel);
       continue;
     }
-    const items=source.trash?result.value.filter(item=>item.trashedAt):result.value;
+    const items=result.value;
     if(!items.length)continue;
     const group=node('section','','account-library-group');
     group.append(node('h2',groupLabel));
+    const rows=[];
     for(const item of items){
-      const id=source.trash?item.id:item.templateId;
-      const count=source.trash?item.versions:item.publishedVersions?.length??0;
+      const id=item.templateId;
+      const count=item.publishedVersions?.length??0;
       const row=node('div','','member-row');
       row.dataset.accountDocument=id;
       const description=node('div');
-      const meta=source.trash?'อยู่ในถังขยะ · '+count+' รุ่น':count?'เผยแพร่แล้ว '+count+' รุ่น':'ยังไม่เผยแพร่';
+      const meta=count?'เผยแพร่แล้ว '+count+' รุ่น':item.canRead===false?'เห็นเฉพาะรายการ':'ฉบับร่าง';
       description.append(node('strong',item.name),node('small',meta));
       row.append(description);
-      if(source.trash||item.canRead!==false||count){
-        const link=node('a',source.trash?'ดูในถังขยะ':'เปิดโครง','workspace-related-link');
-        link.href=source.trash?libraryUrl(source.company,'trash'):exactDocumentLink(source.company,id);
+      if(item.canRead!==false||count){
+        const link=node('a','เปิดรายละเอียด','workspace-related-link');
+        link.href=exactDocumentLink(source.company,id);
         link.setAttribute('aria-label',link.textContent+' '+item.name);
         row.append(link);
       }
       group.append(row);
-      total++;
+      rows.push({row,terms:[item.name,item.docKey].filter(Boolean).map(value=>value.toLocaleLowerCase('th'))});
     }
     content.append(group);
+    groups.push({group,rows});
   }
-  status.textContent=(total?total+' โครงเอกสาร':'ไม่มีโครงเอกสารที่แสดงได้')+
-    (unavailable.length?' · โหลดไม่สำเร็จ '+unavailable.join(', '):'');
+  function syncResults(){
+    const query=search.value.trim().toLocaleLowerCase('th');
+    let total=0;
+    for(const {group,rows} of groups){
+      let count=0;
+      for(const {row,terms} of rows){
+        row.hidden=!terms.some(value=>value.includes(query));
+        if(!row.hidden)count++;
+      }
+      group.hidden=count===0;
+      total+=count;
+    }
+    status.textContent=(total?total+' โครงเอกสาร':query?'ไม่พบโครงที่ตรงกับคำค้น':'ไม่มีโครงเอกสารที่แสดงได้')+
+      (unavailable.length?' · โหลดไม่สำเร็จ '+unavailable.join(', '):'');
+  }
+  search.addEventListener('input',syncResults);
+  syncResults();
 }
 
 function isWorkspaceIdentity(value){
@@ -110,18 +126,39 @@ function conflictMessage(code){
   })[code]??'ข้อมูลเปลี่ยนไป กรุณาตรวจรายการล่าสุดแล้วลองอีกครั้ง';
 }
 
+function loginDestination(){
+  const requested=new URLSearchParams(location.search).get('returnTo');
+  if(!requested?.startsWith('/')||requested.startsWith('//')||requested.includes('\\')||/[\u0000-\u001f\u007f]/.test(requested))return library;
+  try{
+    const target=new URL(requested,location.origin);
+    if(target.origin!==location.origin||!['/library.html','/phase1-editor.html'].includes(target.pathname)||
+      target.pathname==='/phase1-editor.html'&&target.searchParams.get('view')==='paper')return library;
+    if(!target.hash&&location.hash)target.hash=location.hash;
+    return target.pathname+target.search+target.hash;
+  }catch{return library;}
+}
+
 const permissionName=action=>({
   create:'สร้างโครงเอกสาร',list:'ดูรายการในคลัง',read:'เปิดอ่านโครง',view:'เปิดดูโครงเอกสาร',
   review:'ยืนยันตรวจร่าง',edit:'แก้และบันทึกร่าง',versions:'ดูรุ่นที่เผยแพร่',publish:'เผยแพร่รุ่นเอกสาร',
   render:'สร้างเอกสารผ่าน API',schema:'อ่านโครงสร้างข้อมูลผ่าน API','docs.read':'เปิดคู่มือ API',pin:'เลือกรุ่นให้ API'
 })[action]??'สิทธิ์เพิ่มเติม';
 if(location.pathname==='/'){
-  void fetch('/api/personal/me').then(r=>{if(r.ok)location.replace(library);}).catch(()=>{});
-  document.querySelector('form').onsubmit=async e=>{
+  const destination=loginDestination();
+  void fetch('/api/personal/me').then(r=>{if(r.ok)location.replace(destination);}).catch(()=>{});
+  const form=document.querySelector('#login');
+  const submit=form.querySelector('button');
+  const feedback=document.querySelector('[role=status]');
+  form.onsubmit=async e=>{
     e.preventDefault();
-    const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});
-    if(r.ok)location.replace(library);
-    else document.querySelector('[role=status]').textContent=r.status===429?'กรุณาลองใหม่อีกครั้งในหนึ่งนาที':'เข้าสู่ระบบไม่สำเร็จ';
+    if(submit.disabled)return;
+    submit.disabled=true;feedback.textContent='กำลังเข้าสู่ระบบ…';
+    try{
+      const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(form))),signal:AbortSignal.timeout(12000)});
+      if(r.ok)location.replace(destination);
+      else feedback.textContent=r.status===429?'กรุณาลองใหม่อีกครั้งในหนึ่งนาที':'เข้าสู่ระบบไม่สำเร็จ ตรวจชื่อผู้ใช้และรหัสผ่านแล้วลองอีกครั้ง';
+    }catch{feedback.textContent='ติดต่อ FlowDoc ไม่สำเร็จ กรุณาลองใหม่';}
+    finally{submit.disabled=false;}
   };
 }else if(location.pathname==='/library.html'){
   // The catalog module captures its DOM controls before the shell rearranges them.
@@ -144,6 +181,8 @@ if(location.pathname==='/'){
     label.textContent=workspaceLabel(items,company);label.className='editor-workspace-name';
     back.setAttribute('aria-label','กลับคลัง '+label.textContent);
     if(!existing)back.before(label,document.createTextNode(' / '));
+    const creationScope=document.querySelector('#new-document-scope');
+    if(creationScope?.textContent)creationScope.textContent=label.textContent+' · ยังไม่ได้บันทึกร่าง';
   }).catch(()=>{/* Existing Editor navigation still returns to this workspace. */});
 }
 async function mountCatalog(){
@@ -158,6 +197,12 @@ async function mountCatalog(){
     if(response.status===401){location.replace('/');return;}
     if(!response.ok)throw Error('Workspaces unavailable');
     const {items:spaces}=await response.json();
+    const company=workspaceKey();
+    if(company&&!spaces.some(item=>item.company===company)){
+      workspaceReceipt(user.login,null,'unavailable');
+      location.replace(libraryUrl(null));
+      return;
+    }
     const settings=mountLibrarySidebar(logout,user.login,spaces,catalogView);
     const start=document.querySelector('#catalog-start');
     if(new URLSearchParams(location.search).has('manage')){
@@ -166,17 +211,12 @@ async function mountCatalog(){
       start?.remove();
       document.querySelector('#workspace-view-title')?.focus({preventScroll:true});
     }else{
-      if(start&&!document.documentElement.dataset.libraryRouteReady){
-        if(location.hash)start.querySelector('p').textContent='กำลังเปิดรายละเอียดโครงเอกสาร…';
+      if(start&&location.hash&&!document.documentElement.dataset.libraryRouteReady){
+        start.querySelector('p').textContent='กำลังเปิดรายละเอียดโครงเอกสาร…';
         window.addEventListener('flowdoc:library-route-ready',()=>start.remove(),{once:true});
       }else start?.remove();
       await mountInvitations(spaces,settings,user.login);
     }
-    document.querySelector('#cards').addEventListener('click',e=>{
-      const open=e.target.closest('.card-open');if(!open||new URLSearchParams(location.search).has('company'))return;
-      const edit=Array.from(open.closest('article').querySelectorAll('button')).find(b=>b.textContent==='แก้ไข');
-      if(edit&&!edit.disabled){e.stopPropagation();edit.click();}
-    },true);
   }
 }
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
@@ -200,9 +240,12 @@ async function mountInvitations(spaces,settings,login){
   panelHeader.append(title,closePanel);
   content.className='company-content';
   dialog.append(panelHeader,content,status);document.body.append(dialog);
+  let panelRequest=0;
   function open(label){
+    panelRequest++;
     title.textContent=label;content.replaceChildren();status.textContent='';
-    picker.closest('details').open=false;dialog.showModal();
+    picker.closest('details').open=false;
+    if(!dialog.open)dialog.showModal();
   }
   async function sendRequest(b,path,method,body,feedback=status,onConflict){
     b.disabled=true;
@@ -223,9 +266,12 @@ async function mountInvitations(spaces,settings,login){
   }
   const bell=button('คำเชิญ',async()=>{
     open('คำเชิญ');
+    const request=panelRequest;
     const r=await fetch('/api/invitations').catch(()=>null);
-    if(!r?.ok){status.textContent='โหลดคำเชิญไม่ได้';return;}
+    if(!dialog.open||request!==panelRequest)return;
+    if(!r?.ok){status.textContent='โหลดคำเชิญไม่ได้';content.append(button('ลองอีกครั้ง',bell.onclick));return;}
     const {items}=await r.json();
+    if(!dialog.open||request!==panelRequest)return;
     if(!items.length)status.textContent='ยังไม่มีคำเชิญรอรับ';
     const invitationSpaces=[...spaces,...items.filter(item=>!spaces.some(space=>space.company===item.company))];
     for(const item of items){
@@ -234,29 +280,42 @@ async function mountInvitations(spaces,settings,login){
       const info=document.createElement('div'),name=document.createElement('strong'),detail=document.createElement('p');
       name.textContent=label;detail.textContent='คำเชิญเข้าร่วม Workspace';
       info.append(name,detail);
-      const accept=button('รับคำเชิญ',async()=>{
-        if(!await sendRequest(accept,'/api/invitations/'+encodeURIComponent(item.id)+'/accept','POST'))return;
-        const link=document.createElement('a');
-        workspaceReceipt(login,item.company,'joined');
-        link.href=libraryUrl(item.company);link.textContent='เปิด Workspace';
-        link.setAttribute('aria-label','เปิด '+label);link.className='workspace-related-link';
-        detail.textContent='เข้าร่วมแล้ว · เปิดดูโครงที่คุณมีสิทธิ์';
-        detail.setAttribute('role','status');
-        row.dataset.accepted='true';accept.replaceWith(link);link.focus({preventScroll:true});
-        settings.upsertWorkspace({kind:'company',company:item.company,workspaceId:item.workspaceId,displayName:item.displayName});
-        void updateCount();
+      const accept=button('รับและเข้าพื้นที่',async()=>{
+        if(closePanel.disabled)return;
+        const controls=Array.from(content.querySelectorAll('.workspace-invitation-row button:enabled'));
+        closePanel.disabled=true;
+        controls.forEach(control=>control.disabled=true);
+        status.textContent='กำลังเข้าร่วม '+label+'…';
+        try{
+          const result=await fetch('/api/invitations/'+encodeURIComponent(item.id)+'/accept',{
+            method:'POST',signal:AbortSignal.timeout(12000)
+          });
+          if(result.ok){
+            workspaceReceipt(login,item.company,'joined');
+            location.assign(libraryUrl(item.company));
+          }else if(result.status===404||result.status===410){
+            detail.textContent='คำเชิญนี้ใช้ไม่ได้แล้ว';
+            accept.hidden=true;
+            status.textContent=detail.textContent;
+            void updateCount();
+          }else status.textContent=result.status===403?'บัญชีนี้ไม่มีสิทธิ์รับคำเชิญ':'รับคำเชิญไม่สำเร็จ กรุณาลองใหม่';
+        }catch{status.textContent='ติดต่อ FlowDoc ไม่สำเร็จ กรุณาลองใหม่';}
+        finally{closePanel.disabled=false;controls.forEach(control=>control.disabled=false);}
       });
       accept.className='primary';row.append(info,accept);content.append(row);
     }
   });
   bell.className='notification-toggle';bell.setAttribute('aria-haspopup','dialog');header.append(bell);
-  bell.setAttribute('aria-label','คำเชิญ');bell.title='คำเชิญ';bell.replaceChildren(icon('bell'));
+  const bellText=document.createElement('span'),bellCount=document.createElement('span');
+  bellText.textContent='คำเชิญ';bellCount.className='notification-count';bellCount.hidden=true;
+  bell.replaceChildren(icon('bell'),bellText,bellCount);
   async function updateCount(){
     const r=await fetch('/api/invitations').catch(()=>null);
     if(!r?.ok)return;
     const n=(await r.json()).items.length;
-    bell.replaceChildren(icon('bell'));if(n)bell.append(String(n));
+    bellCount.hidden=!n;bellCount.textContent=String(n);bellCount.setAttribute('aria-hidden','true');
     bell.title=n?'คำเชิญรอรับ '+n+' รายการ':'คำเชิญ';
+    bell.setAttribute('aria-label',bell.title);
   }
   window.addEventListener('focus',updateCount);void updateCount();
   function createRequestKey(name){return 'flowdoc.workspace.request.'+JSON.stringify([login,name]);}
@@ -335,7 +394,7 @@ async function mountInvitations(spaces,settings,login){
     const pageContext=document.documentElement.dataset;
     pageContext.workspaceGuide=String(context.canReadGuide);
     pageContext.workspaceOwner=String(context.isOwner);
-    const receipt=company?workspaceReceipt(login,company):null;
+    const receipt=workspaceReceipt(login,company);
     settings.setCatalogContext({...context,receipt});
     window.dispatchEvent(new CustomEvent('flowdoc:workspace-context',{detail:context}));
     if(space?.isOwner&&isWorkspaceIdentity(workspace))settings.setWorkspace({...workspace,label:displayName});
@@ -384,7 +443,7 @@ async function mountInvitations(spaces,settings,login){
         }
       }
     }
-    const label='สมาชิก';
+    const label='สมาชิกและคำเชิญ';
     let workspaceActive=true;
     window.addEventListener('flowdoc:workspace-unavailable',event=>{
       if(!company||event.detail!==company)return;
@@ -492,6 +551,12 @@ async function mountInvitations(spaces,settings,login){
       status.textContent='';
       const view=node('section','','member-access');
       content.replaceChildren(view);
+      if(canEditReview){
+        const rules=button('กติกาการตรวจร่าง',()=>settings.open('review'));
+        rules.className='access-review-settings';
+        rules.setAttribute('aria-haspopup','dialog');
+        content.append(rules);
+      }
       view.textContent='กำลังอ่านสมาชิกและโครงเอกสาร…';
       const directory=await fetch(base+'/access-directory').catch(()=>null);
       if(!view.isConnected)return;
@@ -598,6 +663,9 @@ async function mountInvitations(spaces,settings,login){
           const overview=node('div','','access-overview');
           const identity=node('div');
           identity.append(heading('สิทธิ์ของ '+memberLogin),node('p',state.document.name,'access-document'));
+          if(space.members?.some(m=>m.login===memberLogin&&m.isOwner)){
+            identity.append(node('small','สิทธิ์จากการเป็นเจ้าของพื้นที่','access-owner'));
+          }
           if(state.current?.revision){
             const review=state.current.review;
             const reviewStatus=review?.evidenceMatchesCurrent?' · ตรวจแล้ว':review?.required?' · รอตรวจ':'';
@@ -663,11 +731,14 @@ async function mountInvitations(spaces,settings,login){
       const submit=document.createElement('button');submit.type='submit';submit.textContent='ส่งคำเชิญ';submit.className='primary';
       const commands=node('div','','workspace-people-actions');
       commands.append(button('กลับไปรายชื่อ',roster),submit);
-      form.append(field,node('p','เมื่อผู้รับตอบรับจากกระดิ่งคำเชิญ คุณจะให้สิทธิ์กับโครงที่เขาต้องใช้ได้','workspace-people-muted'),commands);
+      form.append(field,node('p','เมื่อผู้รับตอบรับจากเมนูคำเชิญ คุณจะให้สิทธิ์กับโครงที่เขาต้องใช้ได้','workspace-people-muted'),commands);
       form.onsubmit=async e=>{
         e.preventDefault();const name=login.value.trim();if(!name)return login.focus({preventScroll:true});
         const result=await send(submit,base+'/invitations','POST',{login:name});
         if(result){
+          const url=new URL(location.href);
+          url.searchParams.set('people','invitations');
+          history.replaceState(history.state,'',url);
           const latest=await roster();
           if(latest){
             status.textContent=result===201?'ส่งคำเชิญให้ '+name+' แล้ว · รอตอบรับ':
@@ -769,12 +840,25 @@ async function mountInvitations(spaces,settings,login){
       content.replaceChildren();
       if(!latest?.members){status.textContent='โหลดรายชื่อไม่ได้';content.append(button('ลองอีกครั้ง',roster));return;}
       status.textContent='';
+      const wants=new URLSearchParams(location.search).get('people');
+      const canManageTeams=latest.isOwner&&space.documentScopes;
+      const selected=wants==='invitations'||canManageTeams&&wants==='teams'?wants:'members';
       const toolbar=node('div','','workspace-people-toolbar');
-      toolbar.append(node('p','ดูคำเชิญและสิทธิ์ที่ Workspace มอบให้สมาชิก','workspace-people-muted'));
+      const tabs=node('nav','','workspace-people-tabs');
+      tabs.setAttribute('aria-label','มุมมองสมาชิก');
+      function addTab(view,text){
+        const link=destination('members',text);
+        link.href=workspaceRoute(company,'members',{people:view==='members'?null:view});
+        if(view===selected)link.setAttribute('aria-current','page');
+        tabs.append(link);
+      }
+      addTab('members','สมาชิก');
+      addTab('invitations','คำเชิญที่ส่ง');
+      toolbar.append(tabs);
       if(latest.canInvite){const invite=button('เชิญสมาชิก',inviteForm);invite.className='primary';toolbar.append(invite);}
       const people=node('div','','workspace-people-roster');
       content.append(toolbar,people);
-      const controls=latest.isOwner&&space.documentScopes?await import('/company-offboarding.js'):null;
+      const controls=canManageTeams?await import('/company-offboarding.js'):null;
       if(!people.isConnected)return latest;
       const offboard=args=>controls.offboardingControl({company:displayName,base,title,content,status,button,back:roster,permissionName,tagName,...args});
       const direct=m=>m.tags.some(tag=>!Array.isArray(latest.tagActions?.[tag])||latest.tagActions[tag].length);
@@ -785,6 +869,7 @@ async function mountInvitations(spaces,settings,login){
         ['pending','คำเชิญรอตอบรับ',m=>!m.isOwner&&!m.accepted],
       ];
       for(const [kind,groupName,include] of groups){
+        if(selected==='teams'||(selected==='invitations')!==(kind==='pending'))continue;
         const members=latest.members.filter(include);
         if(!members.length)continue;
         const group=node('section','','workspace-people-group');
@@ -798,7 +883,7 @@ async function mountInvitations(spaces,settings,login){
           const avatar=node('span',Array.from(m.login)[0]?.toLocaleUpperCase(),'workspace-people-avatar');
           avatar.setAttribute('aria-hidden','true');
           const info=node('div','','workspace-people-person-info');
-          const sub=m.isOwner?'มีสิทธิ์จากสถานะเจ้าของ':!m.accepted?'รอผู้รับตอบรับจากกระดิ่งคำเชิญ':
+          const sub=m.isOwner?'มีสิทธิ์จากสถานะเจ้าของ':!m.accepted?'รอผู้รับเปิดเมนูคำเชิญ':
             direct(m)?'แท็กที่ Workspace มอบให้':'ยังไม่มีสิทธิ์ที่ Workspace มอบโดยตรง';
           info.append(node('strong',m.login),node('small',sub));
           if(m.accepted&&!m.isOwner&&m.tags.length){
@@ -836,13 +921,21 @@ async function mountInvitations(spaces,settings,login){
           }
         }
       }
+      if(selected==='invitations'&&!people.childElementCount)people.append(node('p','ยังไม่มีคำเชิญรอตอบรับ','workspace-people-muted'));
       if(controls){
         const teams=await fetch(base+'/offboarding/teams').catch(()=>null);
         if(!people.isConnected)return latest;
-        if(!teams?.ok){status.textContent='โหลดทีมที่ได้รับมอบหมายไม่ได้';return latest;}
+        if(!teams?.ok){
+          if(selected==='teams'){status.textContent='โหลดทีมที่ได้รับมอบหมายไม่ได้';people.append(button('ลองอีกครั้ง',roster));}
+          return latest;
+        }
         const {teams:items}=await teams.json();
         if(!people.isConnected)return latest;
-        if(items.length){content.append(heading('ทีมที่ได้รับมอบหมาย'));for(const team of items)content.append(offboard({team}));}
+        if(items.length||selected==='teams')addTab('teams','ทีมที่ได้รับมอบหมาย');
+        if(selected==='teams'){
+          if(!items.length)people.append(node('p','ยังไม่มีทีมที่ได้รับมอบหมาย','workspace-people-muted'));
+          for(const team of items)people.append(offboard({team}));
+        }
       }
       return latest;
     }
@@ -902,7 +995,12 @@ async function mountInvitations(spaces,settings,login){
       addView('trash','ถังขยะ',renderTrash);
       if(!requested){
         const trash=destination('trash','ถังขยะ','trash');trash.className='catalog-trash';
-        libraryMain.querySelector('.hero').append(trash);
+        const catalogMenu=node('details','','catalog-actions'),catalogMenuTrigger=node('summary','เมนูคลัง');
+        catalogMenu.append(catalogMenuTrigger,trash);
+        catalogMenu.onkeydown=event=>{
+          if(event.key==='Escape'&&catalogMenu.open){catalogMenu.open=false;catalogMenuTrigger.focus();}
+        };
+        libraryMain.querySelector('.hero').append(catalogMenu);
         const cards=document.querySelector('#cards');
         function attachTrashActions(){
           if(!workspaceActive)return;
@@ -918,7 +1016,7 @@ async function mountInvitations(spaces,settings,login){
                 changeTrash(item,false,()=>{
                   card.querySelector('details').open=false;
                   document.querySelector('#refresh')?.click();
-                  trash.focus({preventScroll:true});
+                  catalogMenuTrigger.focus({preventScroll:true});
                 });
               }catch(error){feedback.textContent=error.message;}
               finally{command.disabled=false;}
@@ -931,7 +1029,7 @@ async function mountInvitations(spaces,settings,login){
       }
     }
     if(space){
-      if(space.members)addView('members','สมาชิก',async()=>{
+      if(space.members)addView('members',label,async()=>{
         const latest=await roster();
         const url=new URL(location.href);
         if(latest?.canInvite&&url.searchParams.get('invite')==='1'){
@@ -948,7 +1046,7 @@ async function mountInvitations(spaces,settings,login){
         }
       });
       if(canAudit){
-        addView('access','ตรวจการเข้าถึง',inspectAccess);
+        addView('access','ตรวจสิทธิ์รายโครง',inspectAccess);
         addView('history','ประวัติการเปลี่ยนสิทธิ์',async()=>{
           const {showHistory}=await import('/permission-history.mjs');await showHistory(content,base);
         });
@@ -1231,11 +1329,12 @@ async function mountInvitations(spaces,settings,login){
     });
 
     if(context.canReadGuide)addView('integration','การเชื่อมต่อ API',async()=>{
-      if(context.isOwner&&workspace?.workspaceId)mountWorkspaceApiKeys(content,workspace.workspaceId,company,node);
       const guide=destination(undefined,'เปิดคู่มือ API','link');
       guide.href='/guide.html?'+new URLSearchParams({company});guide.classList.add('workspace-related-link');
       const intro=node('section','','integration-intro');
-      intro.append(heading('คู่มือและโครงที่เผยแพร่'),node('p','เริ่มจากเลือกโครงและตรวจรุ่นที่ API ใช้ในรายละเอียดโครง แล้วเปิดคู่มือสำหรับขอบเขตที่ได้รับอนุญาต','muted'),guide);
+      if(context.isOwner&&workspace?.workspaceId)mountWorkspaceApiKeys(content,workspace.workspaceId,company,node,guide);
+      else intro.append(guide);
+      intro.append(heading('โครงเอกสารที่เผยแพร่'));
       content.append(intro);
       const r=await fetch('/api/companies/'+encodeURIComponent(company)+'/catalog').catch(()=>null);
       if(!r?.ok){
@@ -1258,14 +1357,11 @@ async function mountInvitations(spaces,settings,login){
         row.append(detail,back);content.append(row);
       }
     });
-    const accountLibraryLabel='คลังบัญชี '+login;
-    if(management.some(item=>item.isOwner)){
-      addView('account-library',accountLibraryLabel,()=>renderAccountLibrary({spaces,management,content,status,node}));
-      const accountLibrary=destination('account-library',accountLibraryLabel,'folder');
-      if(requested==='account-library')accountLibrary.setAttribute('aria-current','page');
-      nav.append(accountLibrary);
+    const accountLibraryLabel='ทุกพื้นที่ของฉัน';
+    if(spaces.some(item=>item.company)){
+      addView('account-library',accountLibraryLabel,()=>renderAccountLibrary({spaces,content,status,node}));
     }
-    if(views.has('members'))adminGroups.push({id:'members',label:'สมาชิก',views:['members']});
+    if(views.has('members'))adminGroups.push({id:'members',label,views:['members']});
     const rights=['tags','access','history','team'].filter(id=>views.has(id));
     if(rights.length)adminGroups.push({id:rights[0],label:'สิทธิ์การเข้าถึง',views:rights});
     const group=adminGroups.find(entry=>entry.views.includes(requested));
@@ -1352,7 +1448,11 @@ async function mountInvitations(spaces,settings,login){
       if(!spacesReply.ok||!managementReply.ok)return;
       const [{items:freshSpaces},{items:freshManagement}]=await Promise.all([spacesReply.json(),managementReply.json()]);
       const company=workspaceKey();
-      if(company&&!freshSpaces.some(item=>item.company===company)){location.replace(libraryUrl(null));return;}
+      if(company&&!freshSpaces.some(item=>item.company===company)){
+        workspaceReceipt(login,null,'unavailable');
+        location.replace(libraryUrl(null));
+        return;
+      }
       const busy=document.querySelector('dialog[open],.workspace-view-content form');
       if(JSON.stringify([freshSpaces,freshManagement])!==initialAccess&&!busy){location.reload();return;}
       if(!requested&&!busy)document.querySelector('#refresh')?.click();
@@ -1363,7 +1463,7 @@ async function mountInvitations(spaces,settings,login){
   document.addEventListener('visibilitychange',()=>void refreshAccess());
 }
 
-function mountWorkspaceApiKeys(content,workspaceId,company,node){
+function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
   const base='/api/workspaces/'+encodeURIComponent(workspaceId)+'/api-keys';
   const permissions=[
     ['list','ดูรายการและสรุปคลัง'],
@@ -1440,7 +1540,8 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node){
   }
   function documentDetails(doc){
     if(!doc.latestVersion)return 'ยังไม่มีรุ่นเผยแพร่';
-    return 'เผยแพร่ล่าสุด · รุ่น '+doc.latestVersion+(doc.apiVersion?' · API ใช้รุ่น '+doc.apiVersion:'');
+    return 'เผยแพร่ล่าสุด · รุ่น '+doc.latestVersion+(doc.apiVersion?' · API ใช้รุ่น '+doc.apiVersion:'')+
+      (doc.pinnedVersion?' · ตรึงไว้':'');
   }
   function describeKeyScope(templateIds,actionIds){
     const scope=node('dl','','key-scope key-exact-scope');
@@ -1452,7 +1553,13 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node){
       const value=node('dd');
       if(values.length){
         const items=node('ul','',className);
-        for(const text of values)items.append(node('li',text));
+        for(const [index,text] of values.entries()){
+          const item=node('li');
+          item.append(node('span',text));
+          const doc=className==='key-scope-documents'&&documents.find(doc=>doc.id===templateIds[index]);
+          if(doc)item.append(node('small',documentDetails(doc),'muted'));
+          items.append(item);
+        }
         value.append(items);
       }else value.textContent='ยังไม่ได้กำหนด';
       scope.append(node('dt',label),value);
@@ -1777,12 +1884,17 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node){
     }),'workspace-danger');
     present('เพิกถอน Workspace API Key',body,[action('ยกเลิก',close),confirm]);
   }
-  function renderList(){
+  function listHeader(){
     const header=node('div','','key-list-header');
     const text=node('div');text.append(node('h3','กุญแจสำหรับ EzySuite'),node('p','เลือกโครง ให้สิทธิ์ แล้วทดสอบการเชื่อมต่อ','muted'));
-    header.append(text);
-    if(documents.length)header.append(action('สร้าง Workspace API Key',()=>configure(),'primary'));
-    section.replaceChildren(header,feedback,list);
+    const actions=node('div','','key-list-actions');
+    actions.append(guide);
+    if(documents.length)actions.append(action('สร้าง Workspace API Key',()=>configure(),'primary'));
+    header.append(text,actions);
+    return header;
+  }
+  function renderList(){
+    section.replaceChildren(listHeader(),feedback,list);
     list.replaceChildren();
     const active=items.filter(item=>!item.revokedAt);
     const revoked=items.filter(item=>item.revokedAt);
@@ -1793,9 +1905,9 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node){
     }
     for(const [keys,label,isRevoked] of [[active,'กุญแจที่เปิดใช้งาน',false],[revoked,'กุญแจที่เพิกถอน',true]]){
       if(!keys.length)continue;
-      const group=node('section','','key-group');
-      const groupTitle=node('div','','key-group-title');
-      groupTitle.append(node('h4',label),node('span',String(keys.length),'key-group-count'));group.append(groupTitle);
+      const group=node(isRevoked?'details':'section','','key-group');
+      const groupTitle=node(isRevoked?'summary':'div','','key-group-title');
+      groupTitle.append(node(isRevoked?'strong':'h4',label),node('span',String(keys.length),'key-group-count'));group.append(groupTitle);
       for(const item of keys){
         const hasScope=Boolean(item.templateIds.length&&item.actions.length);
         const card=node('article','','key-card');
@@ -1839,14 +1951,14 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node){
     }
   }
   async function load(initial=true){
-    if(initial){section.replaceChildren(node('h3','กุญแจสำหรับ EzySuite'),node('p','กำลังโหลดรายการกุญแจ…','muted'));}
+    if(initial){section.replaceChildren(listHeader(),node('p','กำลังโหลดรายการกุญแจ…','muted'));}
     try{
       const response=await fetch(base,{cache:'no-store'});
       if(!response.ok)throw Error();
       const data=await response.json();
       items=data.items;documents=data.documents;renderList();
     }catch{
-      if(initial)section.replaceChildren(node('h3','กุญแจสำหรับ EzySuite'),node('p','โหลดรายการกุญแจไม่ได้','muted'),action('ลองโหลดอีกครั้ง',()=>void load()));
+      if(initial)section.replaceChildren(listHeader(),node('p','โหลดรายการกุญแจไม่ได้','muted'),action('ลองโหลดอีกครั้ง',()=>void load()));
     }
   }
   void load();
@@ -1917,13 +2029,14 @@ function prepareCatalog(login){
   find.className='catalog-find';find.append(icon('search'),search);
   refresh.replaceChildren(icon('refresh'));refresh.setAttribute('aria-label','รีเฟรช');refresh.title='รีเฟรช';
   heading.append(document.querySelector('#count'));
-  toolbar.replaceChildren(find,views,refresh);
+  const options=document.querySelector('#catalog-options');
+  toolbar.replaceChildren(find,...(options?[options]:[]),views,refresh);
   const status=document.querySelector('#status');
   const cue=document.createElement('p');cue.className='workspace-catalog-context';cue.hidden=true;hero.before(cue);
   let context=null;
   function sync(){
     const empty=cards.querySelector('.empty');
-    const first=Boolean(empty)&&!search.value.trim()&&!status.textContent.trim();
+    const first=Boolean(empty)&&!search.value.trim()&&!document.querySelector('#catalog-status')?.value&&!status.textContent.trim();
     toolbar.hidden=first;
     const emptyConfirmed=first&&!create.disabled&&!create.hidden;
     hero.classList.toggle('workspace-catalog-empty',emptyConfirmed);
@@ -1948,11 +2061,10 @@ function prepareCatalog(login){
       }
     }
     for(const card of cards.querySelectorAll('.card-open')){
-      card.setAttribute('aria-label',(card.disabled?'เห็นเฉพาะรายการ ':'เปิดโครงเอกสาร ')+card.querySelector('.card-title').textContent);
       const kind=card.querySelector('.card-kind'),meta=card.querySelector('.meta');
       if(meta&&kind)meta.hidden=meta.textContent===kind.textContent;
       const link=card.querySelector('.card-link');
-      if(link)link.textContent='เปิดโครง →';
+      if(link)link.textContent='ดูรายละเอียด →';
     }
   }
   new MutationObserver(sync).observe(cards,{childList:true});
@@ -1963,7 +2075,8 @@ function prepareCatalog(login){
     context=value;
     detailScope.hidden=false;detailScope.textContent=' / '+value.displayName;
     cue.hidden=false;
-    cue.textContent=value.displayName+(value.receipt==='created'?' · สร้าง Workspace แล้ว':value.receipt==='joined'?' · เข้าร่วม Workspace แล้ว':'');
+    cue.textContent=value.displayName+(value.receipt==='created'?' · สร้าง Workspace แล้ว':value.receipt==='joined'?' · เข้าร่วม Workspace แล้ว':
+      value.receipt==='unavailable'?' · เปิดพื้นที่เดิมไม่ได้ด้วยบัญชีนี้':'');
     sync();
   }};
 }
@@ -1982,7 +2095,7 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
         <div class="settings-workspace-nav" hidden>
           <h3></h3>
           <button type="button" value="workspace" hidden>ข้อมูลพื้นที่ทำงาน</button>
-          <button type="button" value="review" hidden>การตรวจร่าง</button>
+          <button type="button" value="review" hidden>กติกาการตรวจร่าง</button>
         </div>
         <p class="settings-no-results" hidden>ไม่พบค่าตั้งที่ตรงกับคำค้น</p>
       </nav>
@@ -2007,15 +2120,15 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
         <section aria-labelledby="settings-workspace-title" hidden>
           <p class="settings-scope"></p>
           <h3 id="settings-workspace-title" tabindex="-1">ข้อมูลพื้นที่ทำงาน</h3>
-          <p class="settings-description">ชื่อที่แสดงในตัวสลับพื้นที่และคำเชิญ</p>
+          <p class="settings-description">มีผลกับตัวสลับพื้นที่และคำเชิญของ Workspace นี้</p>
           <label class="settings-row"><span>ชื่อพื้นที่ทำงาน</span>
             <input type="text" maxlength="80" required>
           </label>
         </section>
         <section aria-labelledby="settings-review-title" hidden>
           <p class="settings-scope"></p>
-          <h3 id="settings-review-title" tabindex="-1">การตรวจร่าง</h3>
-          <p class="settings-description">กติกานี้มีผลกับผู้ที่มีสิทธิ์ยืนยันการตรวจร่างในพื้นที่นี้</p>
+          <h3 id="settings-review-title" tabindex="-1">กติกาการตรวจร่าง</h3>
+          <p class="settings-description">มีผลกับผู้ที่มีสิทธิ์ยืนยันการตรวจร่างใน Workspace นี้ ส่วนการกำหนดว่าต้องตรวจร่างก่อนเผยแพร่ทำได้ในรายละเอียดของแต่ละโครง</p>
           <label class="settings-row" hidden><span>ผู้ร่วมแก้ยืนยันการตรวจได้ไหม</span>
             <select aria-label="ผู้ร่วมแก้ยืนยันการตรวจได้ไหม"><option value="true">ต้องให้ผู้ตรวจคนอื่นยืนยัน</option><option value="false">ให้ผู้ร่วมแก้ที่มีสิทธิ์ยืนยันได้</option></select>
           </label>
@@ -2036,7 +2149,7 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
   const workspaceButton=workspaceNav.querySelector('[value="workspace"]'),reviewButton=workspaceNav.querySelector('[value="review"]');
   const reviewRow=reviewSelect.closest('label');
   appearance.querySelector('.settings-description').textContent='การแสดงผลของบัญชี '+login+' ในเบราว์เซอร์นี้';
-  let current='appearance',workspace=null,rules=null,initialAppearance=[],initialReview=null,saving=false,request=0;
+  let current='appearance',workspace=null,rules=null,initialAppearance=[],initialReview=null,saving=false,request=0,opener=null;
   const theme=window.flowdocTheme?.editor(find('[data-theme-controls]'),()=>{footerStatus.textContent='';updateSave();});
   const appearanceDirty=()=>sidebarSelect.value!==initialAppearance[0]||catalogSelect.value!==initialAppearance[1];
   const workspaceNameInput=()=>workspaceInput.value.trim().normalize('NFC');
@@ -2047,7 +2160,7 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
 
   function updateWorkspaceScope(){
     const scope='Workspace · '+(workspace?.label??workspace?.displayName??rules?.name??'');
-    workspaceNav.querySelector('h3').textContent=scope;
+    workspaceNav.querySelector('h3').textContent=scope+' · เจ้าของ';
     workspacePanel.querySelector('.settings-scope').textContent=scope;
     reviewPanel.querySelector('.settings-scope').textContent=scope;
   }
@@ -2098,6 +2211,7 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
   }
   function open(view='appearance'){
     if(dialog.open){select(view);return;}
+    opener=document.activeElement;
     initialAppearance=[getSidebar(),catalogView.get()];
     theme?.open();
     [sidebarSelect.value,catalogSelect.value]=initialAppearance;
@@ -2170,7 +2284,12 @@ function mountSettings({login,catalogView,getSidebar,saveSidebar,restoreFocus,on
   search.oninput=renderNav;
   close.onclick=requestClose;
   dialog.oncancel=event=>{event.preventDefault();requestClose();};
-  dialog.onclose=restoreFocus;
+  dialog.onclose=()=>{
+    if(opener instanceof HTMLElement&&opener.isConnected&&opener.tabIndex>=0&&opener.getClientRects().length){
+      opener.focus({preventScroll:true});
+    }else restoreFocus();
+    opener=null;
+  };
   return {open,setWorkspace(value){
     workspace=value;
     workspaceInput.value=workspace?.displayName??'';
@@ -2209,6 +2328,14 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
       if((item.company??null)===company)link.setAttribute('aria-current','page');
       entries.append(link);
     }
+    if(spaces.some(item=>item.company)){
+      const all=document.createElement('a');
+      all.href=libraryUrl(null,'account-library');
+      all.className='workspace-all-spaces';
+      all.append(icon('grid'),'ทุกพื้นที่ของฉัน');
+      if(new URLSearchParams(location.search).get('manage')==='account-library')all.setAttribute('aria-current','page');
+      entries.append(all);
+    }
     current.querySelectorAll('a').forEach(link=>link.remove());
     current.insertBefore(entries,current.querySelector('.workspace-create'));
     selectedName.textContent=workspaceLabel(spaces,company);
@@ -2232,7 +2359,7 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     if(index>=0){spaces.splice(index,1);renderPicker();}
     if(e.detail===new URLSearchParams(location.search).get('company')){
       document.querySelector('.workspace-admin-entry')?.replaceChildren();
-      document.querySelector('.catalog-trash')?.remove();
+      document.querySelector('.catalog-actions')?.remove();
       document.querySelectorAll('.trash-command').forEach(control=>control.remove());
       document.querySelector('.workspace-api-link')?.remove();
       const management=document.querySelector('dialog[aria-labelledby="company-dialog-title"]');
@@ -2656,6 +2783,7 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .topbar .library-wordmark,.topbar .workspace-picker,.topbar .notification-toggle{color:var(--ui-topbar-ink)}
     .topbar .workspace-picker summary{max-width:min(50vw,450px)}
     .workspace-picker summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .workspace-picker .workspace-all-spaces{border-top:1px solid var(--line);border-radius:0}
     .topbar :is(.workspace-picker>summary,.library-menu-toggle,.notification-toggle,.library-account>summary):is(:hover,:focus-visible){background:color-mix(in srgb,var(--ui-topbar-ink) 13%,transparent)}
     .topbar :is(.library-wordmark,.workspace-picker>summary,.library-menu-toggle,.notification-toggle,.library-account>summary):focus-visible{outline-color:var(--ui-topbar-ink)}
     .topbar .notification-toggle{grid-column:3;margin-right:18px;background:transparent;border-color:color-mix(in srgb,var(--ui-topbar-ink) 35%,transparent)}
@@ -2699,6 +2827,10 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .workspace-people-toolbar,.workspace-people-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
     .workspace-people-toolbar{justify-content:flex-end;padding-bottom:14px}
     .workspace-people-toolbar>p{flex:1;min-width:min(230px,100%);margin:0}
+    .workspace-people-toolbar:has(.workspace-people-tabs){justify-content:space-between}
+    .workspace-people-tabs{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+    .workspace-people-tabs .workspace-link{display:inline-flex;align-items:center;min-height:40px;padding:5px 9px;border-radius:8px;color:var(--muted);text-decoration:none}
+    .workspace-people-tabs .workspace-link:is([aria-current],:hover){background:var(--selection);color:var(--selection-text)}
     .workspace-people-muted{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
     .workspace-people-roster{display:grid;gap:14px}
     .workspace-people-group,.workspace-people-grants{min-width:0;border:1px solid var(--line);border-radius:12px}
@@ -2772,6 +2904,9 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .personal-library-layout .hero h1{margin-right:auto}
     .catalog-trash{display:inline-flex;align-items:center;gap:5px;padding:8px;color:var(--action);font-weight:600;text-decoration:none}
     .catalog-trash:hover{text-decoration:underline}
+    .catalog-actions{position:relative;flex:none}
+    .catalog-actions summary{padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--ui-panel);color:var(--ui-content-ink);cursor:pointer;font:inherit}
+    .catalog-actions .catalog-trash{position:absolute;inset-block-start:calc(100% + 4px);inset-inline-end:0;min-width:max-content;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--ui-panel);box-shadow:0 5px 12px color-mix(in srgb,var(--ink) 14%,transparent);z-index:3}
     .catalog-panel .trash-command{color:var(--error)}
     @media(max-width:720px){
       .library-gallery .topbar .library-wordmark{font-size:18px;gap:5px}
@@ -2801,6 +2936,9 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .topbar .library-account>div{z-index:11}
     .topbar .library-account button{display:flex;align-items:center;gap:7px}
     .topbar .notification-toggle{margin-right:5px}
+    .topbar .notification-toggle{display:flex;align-items:center;gap:6px;min-height:40px;padding:5px 8px;white-space:nowrap}
+    .topbar .notification-count{min-width:1.5em;padding:1px 3px;border-radius:999px;background:var(--selection);color:var(--selection-text);font-size:12px}
+    .topbar .notification-count[hidden]{display:none}
     #library-sidebar .workspace-admin-entry{margin-top:17px}
     #library-sidebar .workspace-admin-entry a:not([aria-current]):not(:hover){color:var(--ui-sidebar-ink)}
     #library-sidebar .workspace-admin-entry small{padding:2px 10px 6px}
@@ -2813,13 +2951,19 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .workspace-related-link:hover{background:var(--selection)}
     .workspace-row-actions{flex-wrap:wrap}
     .workspace-view-content>.workspace-related-link{margin-bottom:14px}
+    .access-review-settings{margin-top:12px}
+    .access-owner{display:block;margin-block-start:4px;color:var(--action)}
+    .account-library-search{display:grid;gap:5px;max-width:340px;margin-bottom:16px}
+    .account-library-search input{max-width:100%;min-width:0}
     .account-library-group+.account-library-group{margin-top:22px;padding-top:14px;border-top:1px solid var(--line)}
+    .account-library-group[hidden],.account-library-group>.member-row[hidden]{display:none}
     .account-library-group h2{color:var(--ui-content-ink);font-size:17px;margin:0 0 4px}
     .account-library-group .member-row a{flex:0 0 auto;padding:7px 11px}
     .integration-intro{padding-bottom:14px;margin-bottom:4px;border-bottom:1px solid var(--line)}
     .integration-intro h3{margin-top:0}
     .workspace-keys{padding-bottom:18px;margin-bottom:20px;border-bottom:1px solid var(--line)}
     .key-list-header{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:10px}
+    .key-list-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     .key-list-header h3,.key-list-header h4,.key-list-header p{margin:0}
     .key-list-header h3{font-size:18px}
     .key-list-header p{margin-top:3px}
@@ -2829,6 +2973,11 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .key-group{border:1px solid var(--line);border-radius:12px;min-width:0}
     .key-group-title{display:flex;align-items:center;gap:8px;padding:9px 14px;border-bottom:1px solid var(--line);border-radius:11px 11px 0 0;background:var(--surface-subtle)}
     .key-group-title h4{margin:0;font-size:14px}
+    details.key-group>summary{cursor:pointer;border-bottom:0}
+    details.key-group>summary::before{content:'›';font-size:18px}
+    details.key-group[open]>summary{border-bottom:1px solid var(--line)}
+    details.key-group[open]>summary::before{transform:rotate(90deg)}
+    .key-scope-documents small{display:block}
     .key-group-count{padding:1px 7px;border:1px solid var(--line);border-radius:999px;background:var(--ui-panel);color:var(--muted);font-size:12px}
     .key-card{padding:12px 14px;min-width:0;background:var(--ui-panel)}
     .key-card:not(:last-child){border-bottom:1px solid var(--line)}
@@ -2939,9 +3088,12 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
       .personal-library-layout>main.workspace-admin{justify-self:stretch;width:100%;min-width:0}
       .topbar .library-account{margin-right:6px}
       .topbar .library-account .account-name{display:none}
-      .topbar .workspace-picker summary{max-width:calc(100vw - 180px)}
+      .topbar .workspace-picker{min-width:0;max-width:100%}
+      .topbar .workspace-picker summary{max-width:100%}
       .workspace-view-content>.workspace-related-link{margin-bottom:8px}
     }
+    @media(max-width:600px){.catalog-panel #catalog-options{grid-column:1/-1}}
+    @media(max-width:460px){.topbar .notification-toggle .shell-icon{display:none}}
 `));
   function setOpen(open){
     const keepFocus=document.activeElement===toggle;

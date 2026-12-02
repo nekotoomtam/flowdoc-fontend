@@ -316,7 +316,7 @@ main{padding:0 14px 24px}
 #trial-form>button[type=submit]{margin-top:7px;width:100%}
 @media(max-width:800px){.trial-input-scroll{max-height:65dvh}}
 .trial-field-hit{cursor:text}
-.trial-field-hit:hover,.trial-field-hit:focus-visible{fill:var(--paper-field-wash);stroke:var(--paper-field-edge);stroke-width:1;outline:none}
+.trial-field-hit:focus-visible{fill:var(--paper-field-wash);stroke:var(--paper-field-edge);stroke-width:1;outline:none}
 
 #preview-paper:empty{display:none}
 #preview-paper:not(:empty)+#trial-empty-sheet{display:none}
@@ -327,7 +327,6 @@ main{padding:0 14px 24px}
 #trial-paper-value.live-paper-ink{outline:none}
 #trial-paper-value.live-paper-line{white-space:pre;overflow-wrap:normal}
 #preview-paper.editing-exact-field [data-trial-literal]{fill:var(--muted)}
-#preview-paper.editing-exact-field .trial-field-hit:hover:not(:focus-visible){fill:transparent;stroke:none}
 #trial-paper-draft{overflow:hidden;pointer-events:none}
 #trial-paper-draft{white-space:pre;overflow-wrap:normal}
 .trial-ink-active{visibility:hidden}

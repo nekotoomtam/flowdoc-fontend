@@ -262,7 +262,8 @@ main{padding:0 14px 24px}
 
 #preview-paper:empty{display:none}
 #preview-paper:not(:empty)+#trial-empty-sheet{display:none}
-#trial-empty-sheet{margin:8px auto;width:min(100%,650px);aspect-ratio:595.276/841.89;background:var(--surface);box-shadow:0 2px 10px #152b2826}
+#trial-empty-sheet{background:var(--workspace);padding:12px;margin-bottom:8px}
+#trial-empty-sheet .preview-page-sheet{aspect-ratio:595.276/841.89}
 #trial-paper-value,#trial-paper-draft{position:fixed;z-index:12;box-sizing:border-box;padding:0;margin:0;border:0;background:#f4fbf6;color:var(--ink);font-family:FlowDocLab,sans-serif;overflow-wrap:anywhere;white-space:pre-wrap}
 #trial-paper-value{resize:none;outline:1px solid #39846a;overflow:auto;scrollbar-width:none}
 #trial-paper-draft{overflow:hidden;pointer-events:none}
@@ -680,12 +681,12 @@ body[data-editor-opening] #editor[hidden] #inspector-switch{order:-1}
 body[data-editor-opening] #editor[hidden] :is(.paper-controls,.structure-tools,nav button){opacity:.45}
 @media(max-width:500px){body[data-editor-opening]:not(.library-paper) #editor[hidden]{display:flex!important}}
 
-#preview-tab[aria-busy=true]{background:linear-gradient(to right,var(--selection-border),var(--action),var(--selection-border)) bottom left/45% 2px no-repeat;animation:preview-inputs 1.4s ease-in-out infinite alternate}
+#preview-tab[data-preparing]{background:linear-gradient(to right,var(--selection-border),var(--action),var(--selection-border)) bottom left/45% 2px no-repeat;animation:preview-inputs 1.4s ease-in-out 3 alternate}
 @keyframes preview-inputs{to{background-position:bottom right}}
-@media(prefers-reduced-motion:reduce){#preview-tab[aria-busy=true]{animation:none}}
+@media(prefers-reduced-motion:reduce){#preview-tab[data-preparing]{animation:none}}
 
 @media(prefers-reduced-motion:no-preference){
-  .region-loading i{background-image:linear-gradient(105deg,transparent 32%,color-mix(in srgb,var(--surface) 42%,transparent) 50%,transparent 68%);background-repeat:no-repeat;background-size:65% 100%;background-position:-190% center;animation:region-sweep 1.9s ease-in-out .2s infinite}
+  .region-loading i{background-image:linear-gradient(105deg,transparent 32%,color-mix(in srgb,var(--surface) 42%,transparent) 50%,transparent 68%);background-repeat:no-repeat;background-size:65% 100%;background-position:-190% center;animation:region-sweep 1.9s ease-in-out .2s 2}
   @keyframes region-sweep{to{background-position:300% center}}
 }
 

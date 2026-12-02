@@ -3166,9 +3166,18 @@ async function load() {
     previewInputsPending=true;
     showDraft(data);
     delete document.body.dataset.editorOpening;
+    let fromCard=0;
+    try{
+      fromCard=Number(sessionStorage.getItem('flowdoc:open:'+templateId));
+      sessionStorage.removeItem('flowdoc:open:'+templateId);
+    }catch{/* Storage can be unavailable while the editor is still usable. */}
+    afterPaint('flowdoc:open-definition',started,{revision:data.revision});
+    const offset=fromCard-performance.timeOrigin;
+    if(fromCard&&offset<=started&&started-offset<20000)afterPaint('flowdoc:open-from-library',offset<0?0:offset,{revision:data.revision,navigationMs:offset<0?-offset:0});
     void readDraftContext();
     previewTab.setAttribute('aria-busy','true');
     previewTab.title='กำลังเตรียมพื้นหลังและข้อมูลตัวอย่าง';
+    const prepareTimer=window.setTimeout(()=>{previewTab.dataset.preparing='';},180);
     // Background assets and preview values are secondary to editing the definition.
     void readPublicationAccess().then(()=>{if(selection?.type==='section')showActions(selection);}).catch(()=>{});
     const backgrounds=readBackgroundAssets().catch(()=>{}).then(()=>{
@@ -3180,14 +3189,15 @@ async function load() {
         const values=await response.json();draft.importSample=values.importSample;draft.importImages=values.importImages;
       }}).catch(()=>{status.textContent='โหลดข้อมูลตัวอย่างไม่ได้ ยังแก้โครงได้';}):undefined;
     if(data.importSourcePages)q<HTMLDetailsElement>('variable-panel').open=true;
-    await Promise.all([backgrounds,sample]);
-    previewInputsPending=false;previewTab.removeAttribute('aria-busy');
+    try{await Promise.all([backgrounds,sample]);}
+    finally{
+      window.clearTimeout(prepareTimer);
+      previewInputsPending=false;
+      previewTab.removeAttribute('aria-busy');
+      previewTab.removeAttribute('data-preparing');
+      previewTab.removeAttribute('title');
+    }
     refreshButtons();
-    const fromCard=Number(sessionStorage.getItem('flowdoc:open:'+templateId));
-    sessionStorage.removeItem('flowdoc:open:'+templateId);
-    afterPaint('flowdoc:open-definition',started,{revision:data.revision});
-    const offset=fromCard-performance.timeOrigin;
-    if(fromCard&&offset<=started&&started-offset<20000)afterPaint('flowdoc:open-from-library',offset<0?0:offset,{revision:data.revision,navigationMs:offset<0?-offset:0});
     if(showingPreview)openPreview();
   }catch(error){
     if(sharedPreview){
@@ -4125,7 +4135,11 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
   clearPreviewIssue();issuePreviewId=undefined;
   const request=new AbortController();pendingPreview=request;
   refreshPreview.disabled=true;
-  previewStatus.textContent='กำลังจัดหน้า Revision '+revision+'…';
+  const progressTimer=window.setTimeout(()=>{
+    if(pendingPreview===request&&usable())previewStatus.textContent=preview
+      ?'กำลังจัดหน้าใหม่ · แสดงผลก่อนหน้า'
+      :'กำลังจัดหน้าตัวอย่าง…';
+  },180);
   try{
     const signal=AbortSignal.any([request.signal,AbortSignal.timeout(120000)]);
     const working=workingPreview();
@@ -4173,15 +4187,28 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     if(!response.ok||!data.pages?.length||data.revision!==revision||data.fingerprint!==fingerprint)throw Error('Preview unavailable');
     if(benchmark)await Promise.all([document.fonts.load('300 12px FlowDocLab'),document.fonts.load('400 12px FlowDocLab')]);
     await readyImages(data.pages[0],data.previewId);
+    const visibleTarget=()=>{
+      const keepPage=(trial&&trial.focus?.occurrence!==paperEdit?.occurrence)||Boolean(preview&&!trial?.focus);
+      const desired=keepPage?Math.min(pageIndex,data.pageCount-1):undefined;
+      return (workerActive?focusOnServicePage(data,trial):undefined)??desired;
+    };
+    const ready=new Set([data.pageIndex??0]);
+    let selected:number|undefined;
+    while(pendingPreview===request&&usable()&&draft.revision===revision&&showingPreview){
+      selected=visibleTarget();
+      if(selected===undefined||ready.has(selected))break;
+      const page=(data.paged?undefined:data.pages[selected])??data.priorityPages?.find(([index])=>selected===index)?.[1];
+      if(!page)break;
+      await readyImages(page,data.previewId);
+      ready.add(selected);
+    }
     if(pendingPreview!==request||!usable()||draft.revision!==revision||!showingPreview)return;
-    const desired=trial&&trial.focus?.occurrence!==paperEdit?.occurrence
-      ?Math.min(pageIndex,data.pageCount-1):undefined;
     if(!current()&&workerActive)return;
     if(current())paperDraft=undefined;
     rememberPreviousEdit(trial);
     authoritativePreview=data;authoritativeTrial=trial;renderedTrial=trial;
     trialBase=!printAccurate&&trial&&data.trialPatchBase&&data.previewId?{previewId:data.previewId,trial,structure}:undefined;
-    mountPreview(data,workerActive?(focusOnServicePage(data,trial)??desired):desired);
+    mountPreview(data,selected);
     if(current()&&trial)probeWorker(data,trial);
     if(current())trialForm?.setFormulaResults(data.formulaResults??[]);
     if(formSelection)void locateFormField(formSelection.key,formSelection.label,false);
@@ -4198,6 +4225,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       if(current())previewStatus.textContent='จัดหน้าทดลองไม่สำเร็จ ลองจัดหน้าใหม่อีกครั้ง';
     }
   }finally{
+    window.clearTimeout(progressTimer);
     if(pendingPreview===request){pendingPreview=undefined;refreshPreview.disabled=false;showPreviewIssue();}
   }
 }
@@ -4335,7 +4363,7 @@ function openPreview(){
   const blankSheet=q('trial-empty-sheet');blankSheet.hidden=!custom;
   const page=draft.definition.pageLayouts?.[draft.definition.sections[0]?.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
   const [short,long]=paperSizes[page?.size??'A4']??paperSizes.A4;
-  blankSheet.style.aspectRatio=page?.orientation==='landscape'?long+'/'+short:short+'/'+long;
+  blankSheet.querySelector<HTMLElement>('.preview-page-sheet')!.style.aspectRatio=page?.orientation==='landscape'?long+'/'+short:short+'/'+long;
   refreshPreview.hidden=custom;
   if(!custom){if(!preview)void loadPreview();return;}
   const sample=draft.importSample;
@@ -4469,7 +4497,7 @@ defineTab.addEventListener('click',()=>changeMode('define'));
 previous.addEventListener('click',()=>void goPage(pageIndex-1));
 next.addEventListener('click',()=>void goPage(pageIndex+1));
 jump.addEventListener('change',()=>{if(jump.checkValidity()&&jump.value)void goPage(Number(jump.value)-1);});
-refreshPreview.addEventListener('click',()=>{cancelPreview();void loadPreview();});
+refreshPreview.addEventListener('click',()=>void loadPreview());
 function historyReplaceDraft(id:string){
   const params=new URLSearchParams({id});
   if(company)params.set('company',company);

@@ -166,8 +166,8 @@ async function mountCatalog(){
       start?.remove();
       document.querySelector('#workspace-view-title')?.focus({preventScroll:true});
     }else{
-      if(start&&!document.documentElement.dataset.libraryRouteReady){
-        if(location.hash)start.querySelector('p').textContent='กำลังเปิดรายละเอียดโครงเอกสาร…';
+      if(start&&location.hash&&!document.documentElement.dataset.libraryRouteReady){
+        start.querySelector('p').textContent='กำลังเปิดรายละเอียดโครงเอกสาร…';
         window.addEventListener('flowdoc:library-route-ready',()=>start.remove(),{once:true});
       }else start?.remove();
       await mountInvitations(spaces,settings,user.login);

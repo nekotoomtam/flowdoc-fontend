@@ -905,14 +905,22 @@ function card(item: TemplateSummary) {
   paper.innerHTML = paperIcon; // Constant icon. Database fields are rendered as text.
   paper.append(text('span', 'ยังไม่มีภาพตัวอย่าง'));
   const cover=phase1&&(!company||item.canRead)&&covers.find(c=>c.templateId===item.templateId&&c.revision===item.revision);
+  thumbnail.append(paper);
   if(cover){
     const image=new Image();
     image.alt='หน้าแรกของ '+item.name;
     image.loading='lazy';image.decoding='async';image.className='cover-image';
-    image.onerror=()=>thumbnail.replaceChildren(paper);
+    image.addEventListener('load',()=>{
+      void image.decode().then(()=>{
+        if(!image.isConnected)return;
+        paper.hidden=true;
+        image.dataset.ready='';
+      },()=>image.remove());
+    },{once:true});
+    image.addEventListener('error',()=>image.remove(),{once:true});
     image.src='/library-covers/'+cover.artifact;
     thumbnail.append(image);
-  }else thumbnail.append(paper);
+  }
 
   const caption = document.createElement('span');
   caption.className = 'caption';
@@ -995,6 +1003,11 @@ function switchWorkspace(){
   if(next===company)return;
   if(detail.open)returnToLibrary();
   company=next;workspaceContext=undefined;loading=false;items=[];available=false;restoreLibrarySearch();
+  cards.removeAttribute('data-catalog-loading');
+  cards.removeAttribute('aria-busy');
+  refresh.removeAttribute('data-updating');
+  catalogLoadingNote.textContent='';
+  status.textContent='';
   setCompanyOwner(false);
   render();
   void load();
@@ -1026,18 +1039,27 @@ function refreshCompanyDetail(previous?:TemplateSummary){
   }
 }
 
+const catalogLoadingNote=document.querySelector<HTMLElement>('#catalog-loading-note')!;
 async function load(quiet=false) {
   if (loading) return;
   const request=++catalogRequest;
   loading = true;
+  let progressTimer:number|undefined;
   if(!quiet){
     refresh.disabled = true;
-    if(!available){
-      cards.setAttribute('aria-busy','true');
-      status.textContent='กำลังโหลดโครงเอกสาร…';
-    }
+    if(!available)cards.setAttribute('aria-busy','true');
+    progressTimer=window.setTimeout(()=>{
+      if(request!==catalogRequest)return;
+      if(available){
+        refresh.dataset.updating='';
+        catalogLoadingNote.textContent='กำลังอัปเดตรายการ';
+      }else{
+        cards.setAttribute('data-catalog-loading','');
+        catalogLoadingNote.textContent='กำลังโหลดโครงเอกสาร';
+      }
+    },180);
   }
-  let redraw=!quiet;
+  let redraw=false;
   try {
     const response = await fetch(company ? '/api/companies/'+encodeURIComponent(company)+'/catalog' : phase1 ? '/api/editor-phase1/catalog' : '/api/library', {signal: AbortSignal.timeout(12000)});
     if(request!==catalogRequest)return;
@@ -1067,16 +1089,20 @@ async function load(quiet=false) {
     redraw=redraw||!available||JSON.stringify(items)!==JSON.stringify(body.items);
     items = body.items;
     available = true;
-    if(redraw)status.textContent = '';
+    status.textContent = '';
     refreshCompanyDetail(previous);
   } catch {
     if(request!==catalogRequest)return;
-    status.textContent = 'อ่านรายการจากฐานข้อมูลไม่ได้ ลองกดรีเฟรชอีกครั้ง';
+    if(!quiet||!available)status.textContent = 'อ่านรายการจากฐานข้อมูลไม่ได้ ลองกดรีเฟรชอีกครั้ง';
   } finally {
+    window.clearTimeout(progressTimer);
     if(request!==catalogRequest)return;
     loading = false;
     refresh.disabled = false;
+    refresh.removeAttribute('data-updating');
+    catalogLoadingNote.textContent='';
     cards.removeAttribute('aria-busy');
+    cards.removeAttribute('data-catalog-loading');
     if(redraw)render();
   }
 }
@@ -1093,7 +1119,7 @@ document.addEventListener('click', event => {
 });
 restoreLibrarySearch();
 search.addEventListener('input',()=>{saveLibrarySearch();render();});
-refresh.addEventListener('click', () => void load());
+refresh.addEventListener('click', event=>void load(!event.isTrusted));
 function routeLibrary(){
   const item=items.find(row=>row.templateId===location.hash.slice(1));
   if(item&&canOpenDetails(item))openDetails(item);else if(detail.open)returnToLibrary();

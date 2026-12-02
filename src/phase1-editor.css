@@ -326,6 +326,9 @@ main{padding:0 14px 24px}
 #trial-paper-value{resize:none;outline:1px solid var(--paper-field-edge);overflow:auto;scrollbar-width:none}
 #trial-paper-value.live-paper-ink{outline:none}
 #trial-paper-value.live-paper-line{white-space:pre;overflow-wrap:normal}
+#trial-paper-value.paper-field-editor{field-sizing:content;min-height:calc(2lh + 12px);padding:5px 7px;border:1px solid var(--paper-field-edge);border-radius:5px;outline:0;box-shadow:0 2px 10px color-mix(in srgb,var(--shadow-color) 16%,transparent);scrollbar-width:thin}
+#trial-paper-value.paper-field-selecting{pointer-events:none}
+#preview-paper.editing-field-box .form-field-mark{visibility:hidden}
 #trial-paper-draft{overflow:hidden;pointer-events:none}
 #trial-paper-draft{white-space:pre;overflow-wrap:normal}
 .trial-ink-active{visibility:hidden}

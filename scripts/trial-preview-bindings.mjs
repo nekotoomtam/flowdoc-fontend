@@ -80,7 +80,7 @@ function sourceFields(definition,resolved){
       local=[...scopePath(field?'section':'global',index), (field??global)[0],source.areaEntryIndex,'data'];
     }
     const block=owner?.fragment.nodes[source.sourceId];
-    return block&&{block,owner,source,index,local};
+    return block&&{block,owner,source,index,local,repeatedBand:Boolean(band)};
   }
   function inputPath(context,field){
     const {owner,source,index,local}=context;
@@ -176,9 +176,8 @@ function mixedGlyphParts(line,ranges){
 
 export function trialBindings(definition,resolved,sample,draw,openOccurrence){
   const {sourceFor,inputPath}=sourceFields(definition,resolved);
-  const cache=new Map(),mixedCache=new Map(),lines=new Map(),mixedLines=new Map(),locations=new Map();
-  function lookup(id){
-    const context=sourceFor(id);
+  const contexts=new Map(),cache=new Map(),mixedCache=new Map(),lines=new Map(),mixedLines=new Map(),locations=new Map();
+  function lookup(id,context){
     const block=context?.block;
     const field=block?.type==='text-block'&&block.children.length===1?block.children[0]:undefined;
     if(field?.type!=='field-ref')return;
@@ -197,17 +196,21 @@ export function trialBindings(definition,resolved,sample,draw,openOccurrence){
       contentWidth=table.columns.slice(column,column+(cell.props.colSpan??1)).reduce((sum,col)=>sum+point(col.width),0)
         -(cell.props.padding?.left?point(cell.props.padding.left):4)-(cell.props.padding?.right?point(cell.props.padding.right):4);
     }
-    return {key:JSON.stringify(path),value:normalizeText(value),end:0,commands:[],valid:true,
+    return {occurrence:id,key:JSON.stringify(path),value:normalizeText(value),end:0,commands:[],valid:true,
       blank:value==='',contentWidth,align:block.props.textAlign??'left'};
   }
   for(const [pageIndex,page] of draw.pages.entries()){
     for(const line of page.commands){
       const id=line.nodeId;
-      if(!cache.has(id))cache.set(id,lookup(id));
-      const edit=cache.get(id);
+      if(!contexts.has(id))contexts.set(id,sourceFor(id));
+      const context=contexts.get(id);
+      // Page bands repeat from offset zero. Flowing body blocks keep one cursor.
+      const binding=context?.repeatedBand?`${pageIndex}\0${id}`:id;
+      if(!cache.has(binding))cache.set(binding,lookup(id,context));
+      const edit=cache.get(binding);
       if(!edit){
-        if(!mixedCache.has(id))mixedCache.set(id,mixedTextBinding(sourceFor(id),inputPath,sample,id));
-        const mixed=mixedCache.get(id);
+        if(!mixedCache.has(binding))mixedCache.set(binding,mixedTextBinding(context,inputPath,sample,id));
+        const mixed=mixedCache.get(binding);
         if(!mixed?.valid)continue;
         let start=mixed.end;
         while(mixed.text[start]==='\n')start++;
@@ -230,8 +233,9 @@ export function trialBindings(definition,resolved,sample,draw,openOccurrence){
       edit.commands.push({line,start,pageIndex});
     }
   }
-  for(const [occurrence,edit] of cache){
-    if(!edit?.valid||occurrence!==openOccurrence&&edit.value.slice(edit.end).replace(/\n/g,'')!=='')continue;
+  for(const edit of cache.values()){
+    if(!edit?.valid||edit.occurrence!==openOccurrence&&edit.value.slice(edit.end).replace(/\n/g,'')!=='')continue;
+    const {occurrence}=edit;
     let positions=locations.get(edit.key);
     if(!positions){positions=[];locations.set(edit.key,positions);}
     for(const {line,start,pageIndex} of edit.commands){

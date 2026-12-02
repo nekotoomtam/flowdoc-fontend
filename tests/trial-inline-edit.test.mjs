@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {trialBindings} from '../scripts/trial-preview-bindings.mjs';
 import {projectTrialPage} from '../scripts/trial-preview-projection.mjs';
 
-function fixture(values, lines, children) {
+function fixture(values, lines, children, repeatedBand=false) {
   const fragment = {nodes:{row:{id:'row',type:'text-block',props:{},children}}};
   const definition = {sections:[{id:'form',source:{fragment}}]};
   const sourceMap = {bound:{sourceId:'row',sectionId:'s'}};
@@ -19,6 +19,11 @@ function fixture(values, lines, children) {
   });
   const resolved = {sections:[{sectionId:'s',definitionId:'form'}],sourceMap,
     nodes:{bound:{id:'bound',type:'text-block',children:bound}}};
+  if(repeatedBand){
+    definition.sections[0].header={fragment};
+    resolved.sections[0].header={sourceMap,nodes:resolved.nodes};
+    resolved.sourceMap={};resolved.nodes={};
+  }
   const sample = {sections:[{data:values}]};
   const draw = {pages:lines.map((text,index)=>({commands:[{
     nodeId:'bound',text,fontId:'font',fontSizePt:10,baselineOffsetPt:8,
@@ -52,4 +57,12 @@ test('wrapped parts of an inline field keep the same occurrence and field offset
   const runs=pages.flatMap(page=>page.lines).filter(line=>line.edit);
   assert.deepEqual(runs.map(line=>[line.text,line.edit.start,line.edit.end]),[['A',0,1],['B',1,2],['CD',3,5]]);
   assert.equal(new Set(runs.map(line=>line.edit.occurrence)).size,1);
+});
+
+test('a repeated header binds the same field independently on every page',()=>{
+  const pages=fixture({reference:'AB'},['NO. AB','NO. AB'],[text('label','NO. '),field('reference')],true);
+  assert.deepEqual(pages.map(page=>page.lines.map(line=>[line.text,line.edit?.start])),[
+    [['NO. ',undefined],['AB',0]],[['NO. ',undefined],['AB',0]],
+  ]);
+  assert.equal(pages[0].lines[1].edit.occurrence,pages[1].lines[1].edit.occurrence);
 });

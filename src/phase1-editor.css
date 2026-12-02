@@ -326,9 +326,7 @@ main{padding:0 14px 24px}
 #trial-paper-value{resize:none;outline:1px solid var(--paper-field-edge);overflow:auto;scrollbar-width:none}
 #trial-paper-value.live-paper-ink{outline:none}
 #trial-paper-value.live-paper-line{white-space:pre;overflow-wrap:normal}
-#trial-paper-value.paper-field-editor{field-sizing:content;min-height:calc(2lh + 12px);padding:5px 7px;border:1px solid var(--paper-field-edge);border-radius:5px;outline:0;box-shadow:0 2px 10px color-mix(in srgb,var(--shadow-color) 16%,transparent);scrollbar-width:thin}
-#trial-paper-value.paper-field-selecting{pointer-events:none}
-#preview-paper.editing-field-box .form-field-mark{visibility:hidden}
+#preview-paper.editing-exact-field [data-trial-literal]{fill:var(--muted)}
 #trial-paper-draft{overflow:hidden;pointer-events:none}
 #trial-paper-draft{white-space:pre;overflow-wrap:normal}
 .trial-ink-active{visibility:hidden}
@@ -503,6 +501,8 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 #preview-issued-pdf {background:var(--ui-primary-bg,var(--action));color:var(--ui-primary-ink,var(--on-action));padding:7px 12px;border-radius:6px}
 #binding-name {color:var(--action)}
 .form-field-mark{pointer-events:none;fill:var(--paper-field-wash);stroke:var(--paper-field-edge);stroke-width:2;vector-effect:non-scaling-stroke}
+.field-frame-fill{stroke:none}
+.field-frame-outline{fill:none;stroke-width:1;vector-effect:non-scaling-stroke}
 #trial-location{font-size:.85rem;font-weight:600;color:var(--selection-text)}#trial-location:empty{display:none}
 #trial-form label:focus-within{color:var(--selection-text)}#trial-form textarea[rows="1"]{min-height:2.2em}
 @supports(field-sizing:content){

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {paperOffsetMap,paperCaretStops} from '../src/paper-selection.mjs';
+import {paperOffsetMap,paperCaretStops,recordPaperEdit,advancesPaperEdit,paperFieldShape} from '../src/paper-selection.mjs';
 
 test('pending Thai insertions keep their caret at the visible insertion point',()=>{
   const map=paperOffsetMap('ก่อนหลัง','ก่อนก้ก้หลัง');
@@ -11,4 +11,39 @@ test('pending Thai insertions keep their caret at the visible insertion point',(
 test('the caret uses one position per shaped Thai cluster',()=>{
   assert.deepEqual(paperCaretStops({start:0,end:3,clusters:[[0,0,2],[8,0,2],[8,2,3]]},15),[[0,0],[8,2],[15,3]]);
   assert.deepEqual(paperCaretStops({start:0,end:0,blank:true,clusters:[]},10),[[0,0]]);
+});
+
+test('a repeated character inserted in the middle uses the actual edit anchor',()=>{
+  const run=recordPaperEdit(undefined,'insertText','dddddd',2,'ddddddd',3);
+  const repeated=recordPaperEdit(run,'insertText','ddddddd',3,'dddddddd',4);
+  assert.equal(repeated,run);
+  assert.ok(advancesPaperEdit(run,'ddddddd','dddddddd'));
+  assert.equal(paperOffsetMap('ddddddd','dddddddd',run).toPaper(4),3);
+  assert.equal(paperOffsetMap('ddddddd','dddddddd',run).toInput(4),5);
+  assert.equal(advancesPaperEdit(run,'dddddddd','ddddddd'),false);
+  assert.notEqual(recordPaperEdit(run,'insertText','dddddddd',1,'ddddddddd',2),run);
+});
+
+test('a Backspace run can only shrink the prefix before its preserved suffix',()=>{
+  const run=recordPaperEdit(undefined,'deleteContentBackward','abcXYZ',3,'abXYZ',2);
+  assert.equal(recordPaperEdit(run,'deleteContentBackward','abXYZ',2,'aXYZ',1),run);
+  assert.ok(advancesPaperEdit(run,'abXYZ','aXYZ'));
+  assert.equal(advancesPaperEdit(run,'aXYZ','abXYZ'),false);
+  assert.equal(advancesPaperEdit(run,'abXQZ','aXQZ'),false);
+  assert.equal(paperOffsetMap('abXYZ','aXYZ',run).toPaper(1),1);
+});
+
+test('a stepped field leaves the neighboring row clear and has no shared border',()=>{
+  const shape=paperFieldShape([{xPt:10,yPt:10,widthPt:20,heightPt:10},{xPt:5,yPt:20,widthPt:40,heightPt:10}]);
+  assert.equal(shape.fill,'M10 10H30V20H10ZM5 20H45V30H5Z');
+  assert.match(shape.outline,/M5 20H10/);
+  assert.match(shape.outline,/M30 20H45/);
+  assert.doesNotMatch(shape.outline,/M10 20H30/);
+});
+
+test('the frame joins wrapped rows across their leading without widening the editable spans',()=>{
+  const shape=paperFieldShape([{xPt:20,yPt:10,widthPt:35,heightPt:10},{xPt:10,yPt:22,widthPt:16,heightPt:10}]);
+  assert.match(shape.fill,/M20 20H26V22H20Z/);
+  assert.doesNotMatch(shape.outline,/M20 20H26/);
+  assert.doesNotMatch(shape.outline,/M20 22H26/);
 });

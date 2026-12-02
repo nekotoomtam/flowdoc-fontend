@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {paperOffsetMap,paperCaretStops,recordPaperEdit,advancesPaperEdit,paperFieldShape,paperFieldBox} from '../src/paper-selection.mjs';
+import {paperOffsetMap,paperCaretStops,paperCaretLine,recordPaperEdit,advancesPaperEdit,paperFieldShape,paperFieldBox} from '../src/paper-selection.mjs';
 
 test('pending Thai insertions keep their caret at the visible insertion point',()=>{
   const map=paperOffsetMap('ก่อนหลัง','ก่อนก้ก้หลัง');
@@ -11,6 +11,18 @@ test('pending Thai insertions keep their caret at the visible insertion point',(
 test('the caret uses one position per shaped Thai cluster',()=>{
   assert.deepEqual(paperCaretStops({start:0,end:3,clusters:[[0,0,2],[8,0,2],[8,2,3]]},15),[[0,0],[8,2],[15,3]]);
   assert.deepEqual(paperCaretStops({start:0,end:0,blank:true,clusters:[]},10),[[0,0]]);
+});
+
+test('a shared wrap offset keeps the chosen side as the Engine moves the line start',()=>{
+  const line=(pageIndex,start,end)=>({pageIndex,edit:{start,end}});
+  const first=line(0,0,61),second=line(0,61,95),repeated=line(1,0,61);
+  assert.equal(paperCaretLine([first,second,repeated],61,0,'before'),first);
+  assert.equal(paperCaretLine([first,second,repeated],61,0,'after'),second);
+  assert.equal(paperCaretLine([first,second,repeated],61,1,'after'),repeated);
+  const updated=[line(0,0,34),line(0,34,61),second];
+  assert.equal(paperCaretLine(updated,61,0,'before'),updated[1]);
+  assert.equal(paperCaretLine(updated,61,0,'after'),second);
+  assert.equal(paperCaretLine(updated,70,0,'before'),second);
 });
 
 test('a repeated character inserted in the middle uses the actual edit anchor',()=>{

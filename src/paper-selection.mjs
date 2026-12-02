@@ -110,3 +110,13 @@ export function paperCaretStops(edit,lineWidth){
   if(!offsets.has(edit.end))stops.push([lineWidth,edit.end]);
   return stops;
 }
+
+// A soft wrap shares one input offset between the end of one row and the start of the next.
+export function paperCaretLine(lines,offset,pageIndex,affinity){
+  const matching=lines.filter(({edit})=>edit.start<=offset&&offset<=edit.end);
+  const pick=candidates=>candidates.find(({edit})=>edit.start<offset&&offset<edit.end)
+    ??candidates.find(({edit})=>affinity==='before'?edit.end===offset:edit.start===offset)
+    ??candidates[0];
+  return pick(matching.filter(line=>line.pageIndex===pageIndex))??pick(matching)
+    ??lines.find(line=>line.edit.start>offset)??lines.at(-1);
+}

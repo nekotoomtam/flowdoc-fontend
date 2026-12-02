@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="th">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>โครงเอกสาร · FlowDoc</title><link rel="stylesheet" href="/ui-colors.css"><link rel="stylesheet" href="/src/phase1-editor.css"></head>
-<body data-editor-opening>
+<body>
 <main>
   <header class="editor-title">
     <div class="editor-document-context">
@@ -194,9 +194,11 @@
               <span id="page-number"></span>
             </div>
             <div class="preview-zoom" role="group" aria-label="ขนาดกระดาษ">
+              <button id="preview-data-toggle" type="button" aria-controls="trial-input" aria-expanded="true">ซ่อนข้อมูล</button>
               <button id="preview-zoom-out" type="button" aria-label="ย่อกระดาษ">−</button>
-              <button id="preview-zoom-fit" type="button" aria-label="ปรับให้พอดีหน้า">พอดีหน้า</button>
+              <output id="preview-zoom-level" aria-label="ซูมเทียบกับขนาดพอดีกว้าง">100%</output>
               <button id="preview-zoom-in" type="button" aria-label="ขยายกระดาษ">+</button>
+              <button id="preview-zoom-fit" type="button">พอดีกว้าง</button>
             </div>
           </div>
         </div>

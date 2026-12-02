@@ -728,8 +728,12 @@ function showCompanyRelease(item:TemplateSummary,version:number|undefined,stage:
   },{signal});
   void refresh();
 }
+function canOpenDraftPreview(item:TemplateSummary){
+  return phase1&&item.canRead!==false&&!!item.revision&&
+    (!!company||!!document.querySelector('meta[name="flowdoc-personal-preview"][content="1"]'));
+}
 function addDraftPreview(item:TemplateSummary,actions:HTMLElement,readerPreview?:Promise<boolean>){
-  if(!phase1||item.canRead===false||!item.revision||(!company&&!document.querySelector('meta[name="flowdoc-personal-preview"][content="1"]')))return;
+  if(!canOpenDraftPreview(item))return;
   const add=()=>{
     if(!actions.isConnected)return;
     const preview=button('ลองข้อมูล / Preview',()=>openEditor(item,'preview'));
@@ -1105,6 +1109,11 @@ function card(item: TemplateSummary) {
     }
   };
   element.append(open);
+  if(!open.disabled&&!item.readOnly&&canOpenDraftPreview(item)){
+    const previewActions=text('div','','card-preview-actions');
+    previewActions.append(button('เปิด Preview',()=>openEditor(item,'preview')));
+    element.append(previewActions);
+  }
   if(!open.disabled)element.append(menu);
   return element;
 }

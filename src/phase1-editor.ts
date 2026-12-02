@@ -13,6 +13,7 @@ import {mountTrial} from './editor-trial';
 import {issuePanel, type IssueContext} from './editor-api-issue';
 import {installTrialExport} from './editor-trial-export';
 import {installPreviewShare} from './editor-preview-share';
+import {mountPreviewWorkspace} from './editor-preview-workspace';
 import {draftSaveRequest,draftChangedAfterRequest,draftSaveNeedsRetry} from './editor-draft-save';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 import type {Trial} from './editor-trial';
@@ -140,6 +141,18 @@ const editorAccount=document.querySelector<HTMLMetaElement>('meta[name="flowdoc-
 const editorLogin=document.querySelector<HTMLMetaElement>('meta[name="flowdoc-editor-login"]')?.content;
 const editorAccountHeaders:Record<string,string>=editorAccount?{'X-FlowDoc-Editor-Account':editorAccount}:{};
 const personalPreview=!company&&!sharedPreview&&!paperOnly&&document.querySelector<HTMLMetaElement>('meta[name="flowdoc-personal-preview"]')?.content==='1';
+const directPreview=!newMode&&(readPreviewRequested||personalPreview&&editorView==='preview');
+function showOpeningWorkspace(){
+  if(!directPreview){document.body.dataset.editorOpening='';return;}
+  document.body.dataset.previewWorkspace='';
+  document.title='Preview · FlowDoc';
+  title.textContent='กำลังเปิด Preview';
+  paper.replaceChildren();
+  previewPanel.hidden=false;
+  q('trial-empty-sheet').hidden=false;
+  previewStatus.textContent='กำลังเตรียมกระดาษและข้อมูลทดลอง…';
+}
+showOpeningWorkspace();
 const workspaceRenderer=Boolean(company)||personalPreview;
 const personalPreviewUnavailable=Boolean(editorAccount)&&!company&&!personalPreview;
 const rendererHeaders={...sharedPreviewHeaders,...(personalPreview?editorAccountHeaders:{})};
@@ -1407,7 +1420,7 @@ function updateDraftHeader(){
   const canReview=Boolean(company&&draft.canReview);
   defineTab.textContent=draft.readOnly?'ดูโครง':'แก้โครง';
   previewTab.textContent=draft.readOnly&&canReview?'ตรวจร่าง / Preview':'ลองข้อมูล / Preview';
-  saveDraft.hidden=!!draft.readOnly||(showingPreview&&!dirty&&!isSaving);
+  saveDraft.hidden=directPreview||!!draft.readOnly||(showingPreview&&!dirty&&!isSaving);
   saveDraft.classList.toggle('primary',!showingPreview);
   saveDraft.disabled=!dirty||isSaving||hasConflict||!!draft.readOnly;
   saveDraft.textContent=isSaving?'กำลังบันทึก…':pendingSave?'ลองบันทึกอีกครั้ง':'บันทึกร่าง';
@@ -1415,7 +1428,7 @@ function updateDraftHeader(){
   reviewButton.disabled=!canReview||!!draft.reviewBlocked||dirty||isSaving||hasConflict||reviewButton.dataset.locked==='true';
   reviewButton.classList.toggle('primary',showingPreview&&!reviewButton.disabled);
   reviewButton.title=dirty?'บันทึกการแก้ไขก่อนยืนยันตรวจร่าง':'';
-  compareSaved.hidden=!draftContext?.active||!!draft.readOnly;
+  compareSaved.hidden=directPreview||!draftContext?.active||!!draft.readOnly;
   compareSaved.disabled=dirty||isSaving||hasConflict||!draft.revision;
   compareSaved.title=compareSaved.disabled?'บันทึกร่างก่อนทาบ':'เทียบโครงที่บันทึกกับรุ่นที่ระบบรับงานใช้อยู่';
   workbar.hidden=false;
@@ -1442,12 +1455,19 @@ function refreshButtons(){
 const measuredPaper=installMeasuredPaper(paper,ref=>{const item=outlines.get(refKey(ref));if(item)select(item,false);});
 function showDraft(data: Draft, keep?: Ref) {
   draft=data;
-  editor.inert=false;
   title.textContent=data.name;
   q('revision').textContent=data.revision?'Model 20 · Revision '+data.revision:'Model 20 · ฉบับร่างใหม่';
   q('creation-steps').hidden=Boolean(templateId)||!creationMode();
   delete reviewButton.dataset.locked;
   reviewNotice.textContent=!paperOnly&&company&&data.canReview&&data.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':'';
+  if(directPreview){
+    editor.hidden=true;
+    editor.inert=true;
+    document.body.dataset.revision=String(data.revision);
+    refreshButtons();
+    return;
+  }
+  editor.inert=false;
   const prior=new Map(roots.map(root=>[root.section,root]));
   roots=data.definition.sections.map(section=>prior.get(section)??outline(section));
   outlines=new Map();
@@ -3266,7 +3286,7 @@ async function load() {
       window.parent.postMessage({type:'flowdoc-paper-ready',revision:data.revision,fingerprint:data.fingerprint},location.origin);return;
     }
     const openForReview=!draft&&company&&data.readOnly&&data.canReview;
-    const openForPreview=!draft&&(readPreviewRequested||personalPreview&&editorView==='preview')&&data.revision>0;
+    const openForPreview=directPreview&&data.revision>0;
     previewInputsPending=true;
     showDraft(data);
     delete document.body.dataset.editorOpening;
@@ -3303,6 +3323,7 @@ async function load() {
     }
     refreshButtons();
     if(!previewTab.disabled&&(openForPreview||openForReview&&draft.canReview))changeMode('preview');
+    else if(directPreview){previewStatus.textContent='บันทึกโครงก่อนเปิด Preview';}
     else if(showingPreview)openPreview();
   }catch(error){
     if(sharedPreview){
@@ -3992,7 +4013,6 @@ function mountPreview(result:Preview,focusPage?:number){
     }
     page.setAttribute('aria-label',label);page.firstElementChild!.textContent=label;
     sheet.style.aspectRatio=data[0]+'/'+data[1];
-    page.style.setProperty('--preview-page-aspect',String(data[0]/data[1]));
   }
   previewPaper.append(additions);
   previewPaper.dataset.revision=String(result.revision);
@@ -4052,18 +4072,10 @@ const previewToolsSize=new ResizeObserver(()=>{
   previewPanel.style.setProperty('--preview-tools-height',previewTools.offsetHeight+'px');
 });
 previewToolsSize.observe(previewTools);
-let previewZoom=1;
-const previewZoomOut=q<HTMLButtonElement>('preview-zoom-out'), previewZoomIn=q<HTMLButtonElement>('preview-zoom-in');
-function setPreviewZoom(value:number){
-  previewZoom=Math.max(.7,Math.min(1.6,value));
-  previewPanel.style.setProperty('--preview-zoom',String(previewZoom));
-  previewZoomOut.disabled=previewZoom<=.7;previewZoomIn.disabled=previewZoom>=1.6;
-  pageSlots[pageIndex]?.parentElement?.scrollIntoView({block:'start',inline:'nearest'});
+mountPreviewWorkspace(previewPanel,previewPaper,()=>pageSlots[pageIndex]?.parentElement??null,trialPaperValue,()=>{
   schedulePaperPosition();
-}
-previewZoomOut.onclick=()=>setPreviewZoom(previewZoom-.15);
-previewZoomIn.onclick=()=>setPreviewZoom(previewZoom+.15);
-q('preview-zoom-fit').onclick=()=>setPreviewZoom(1);
+  pumpPages();
+});
 
 let workerActive=false,rejectedWorker='',verifiedFonts:WorkerFont[]=[];
 let probing:{revision:number;id:number;hash:string}|undefined;
@@ -4647,6 +4659,7 @@ function showPreviewIssue(){
 }
 function changeMode(mode:'define'|'preview') {
   const toPreview=mode==='preview';
+  if(directPreview&&!toPreview)return;
   const imported=!!draft.importSourcePages&&!draft.excelPreview&&!workingPreview();
   showingPreview=toPreview;previewPanel.hidden=!toPreview||imported;editor.hidden=mode!=='define';
   q('maersk-import-preview').hidden=!toPreview||!imported;
@@ -4694,7 +4707,7 @@ if(paperOnly&&company&&templateId&&window.top===window&&document.querySelector('
   document.addEventListener('visibilitychange',recheckPaper);
   window.setInterval(recheckPaper,5000);
 }
-q('retry-draft').onclick=()=>{q('retry-draft').hidden=true;document.body.dataset.editorOpening='';void load();};
+q('retry-draft').onclick=()=>{q('retry-draft').hidden=true;showOpeningWorkspace();void load();};
 q('reload').addEventListener('click',()=>void load());
 previewTab.addEventListener('click',()=>changeMode('preview'));
 defineTab.addEventListener('click',()=>changeMode('define'));

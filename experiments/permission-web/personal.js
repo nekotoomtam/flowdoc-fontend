@@ -1231,7 +1231,7 @@ async function mountInvitations(spaces,settings,login){
     });
 
     if(context.canReadGuide)addView('integration','การเชื่อมต่อ API',async()=>{
-      if(context.isOwner&&workspace?.workspaceId)mountWorkspaceApiKeys(content,workspace.workspaceId,node);
+      if(context.isOwner&&workspace?.workspaceId)mountWorkspaceApiKeys(content,workspace.workspaceId,company,node);
       const guide=destination(undefined,'เปิดคู่มือ API','link');
       guide.href='/guide.html?'+new URLSearchParams({company});guide.classList.add('workspace-related-link');
       const intro=node('section','','integration-intro');
@@ -1363,7 +1363,7 @@ async function mountInvitations(spaces,settings,login){
   document.addEventListener('visibilitychange',()=>void refreshAccess());
 }
 
-function mountWorkspaceApiKeys(content,workspaceId,node){
+function mountWorkspaceApiKeys(content,workspaceId,company,node){
   const base='/api/workspaces/'+encodeURIComponent(workspaceId)+'/api-keys';
   const permissions=[
     ['list','ดูรายการและสรุปคลัง'],
@@ -1373,7 +1373,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node){
     ['render','สร้าง PDF']
   ];
   const actionsById=new Map(permissions);
-  const section=node('section','','workspace-keys'),list=node('div'),feedback=node('p','','key-feedback');
+  const section=node('section','','workspace-keys'),list=node('div','','key-list'),feedback=node('p','','key-feedback');
   const dialog=node('dialog','','workspace-key-dialog');
   dialog.setAttribute('aria-labelledby','workspace-key-title');
   feedback.setAttribute('role','status');
@@ -1414,7 +1414,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node){
     return async ()=>{
       if(working)return;
       working=true;
-      const controls=Array.from(dialog.querySelectorAll('button,input')).filter(control=>!control.disabled);
+      const controls=Array.from(dialog.querySelectorAll('button,input,select,textarea')).filter(control=>!control.disabled);
       controls.forEach(control=>{control.disabled=true;});
       try{await task();}
       catch{status.textContent='ติดต่อ FlowDoc ไม่สำเร็จ กรุณาลองอีกครั้ง';}
@@ -1433,10 +1433,31 @@ function mountWorkspaceApiKeys(content,workspaceId,node){
     if(index<0)items.unshift(item);else items[index]=item;
     renderList();
   }
-  function documentName(id){return documents.find(doc=>doc.id===id)?.name||'โครงที่ไม่อยู่ในรายการ';}
+  function documentName(id){
+    const name=documents.find(doc=>doc.id===id)?.name;
+    if(!name)return 'โครงที่ไม่อยู่ในรายการ · '+id.slice(0,8);
+    return documents.some(doc=>doc.id!==id&&doc.name===name)?name+' · '+id.slice(0,8):name;
+  }
   function documentDetails(doc){
     if(!doc.latestVersion)return 'ยังไม่มีรุ่นเผยแพร่';
     return 'เผยแพร่ล่าสุด · รุ่น '+doc.latestVersion+(doc.apiVersion?' · API ใช้รุ่น '+doc.apiVersion:'');
+  }
+  function describeKeyScope(templateIds,actionIds){
+    const scope=node('dl','','key-scope key-exact-scope');
+    const groups=[
+      ['โครงที่อนุญาต',templateIds.map(documentName),'key-scope-documents'],
+      ['สิทธิ์ที่อนุญาต',actionIds.map(id=>actionsById.get(id)??id),'key-scope-permissions']
+    ];
+    for(const [label,values,className] of groups){
+      const value=node('dd');
+      if(values.length){
+        const items=node('ul','',className);
+        for(const text of values)items.append(node('li',text));
+        value.append(items);
+      }else value.textContent='ยังไม่ได้กำหนด';
+      scope.append(node('dt',label),value);
+    }
+    return scope;
   }
   async function copy(value,input,status,label){
     try{
@@ -1482,7 +1503,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node){
       if(item&&!item.templateIds.length){
         docs.append(node('p','กุญแจนี้ยังไม่มีโครงที่อนุญาต เลือกโครงที่ต้องการให้ API ใช้','muted'));
       }
-      for(const doc of documents)docs.append(checkOption(doc.id,doc.name,draft.templateIds.includes(doc.id),documentDetails(doc)));
+      for(const doc of documents)docs.append(checkOption(doc.id,documentName(doc.id),draft.templateIds.includes(doc.id),documentDetails(doc)));
       for(const id of draft.templateIds.filter(id=>!documents.some(doc=>doc.id===id))){
         docs.append(checkOption(id,documentName(id),true,'โครงที่เคยเลือก'));
       }
@@ -1491,9 +1512,13 @@ function mountWorkspaceApiKeys(content,workspaceId,node){
       grants.append(node('legend','สิทธิ์ที่อนุญาต'));
       for(const [id,label] of permissions)grants.append(checkOption(id,label,draft.actions.includes(id)));
       const columns=node('div','','key-options');columns.append(docs,grants);
-      body.append(field,columns,node('p','ใช้สิทธิ์ชุดเดียวกับทุกโครงที่เลือก','muted'),status);
+      const values=group=>Array.from(group.querySelectorAll('input:checked'),input=>input.value);
+      const count=node('p','','key-configure-count');
+      count.setAttribute('role','status');
+      const updateCount=()=>{count.textContent='เลือก '+values(docs).length+' โครง · '+values(grants).length+' สิทธิ์';};
+      columns.addEventListener('change',updateCount);updateCount();
+      body.append(field,node('p','ทุกโครงที่เลือกใช้สิทธิ์ชุดเดียวกัน','key-scope-hint'),columns,count,status);
       const review=action(item?'ตรวจสิทธิ์ก่อนบันทึก':'ตรวจสิทธิ์ก่อนสร้าง',()=>{
-        const values=group=>Array.from(group.querySelectorAll('input:checked'),input=>input.value);
         draft.name=name.value.trim();draft.templateIds=values(docs);draft.actions=values(grants);
         if(!draft.name||!draft.templateIds.length||!draft.actions.length){
           status.textContent='กรอกชื่อ แล้วเลือกอย่างน้อยหนึ่งโครงและหนึ่งสิทธิ์';return;
@@ -1504,14 +1529,11 @@ function mountWorkspaceApiKeys(content,workspaceId,node){
     }
     function confirm(){
       const {body,status}=bodyWithStatus();
-      const scope=node('dl','','key-scope');
-      const fields=[
-        ['ชื่อการเชื่อมต่อ',[draft.name]],
-        ['โครงที่เลือก',draft.templateIds.map(documentName)],
-        ['สิทธิ์ที่เลือก',draft.actions.map(value=>actionsById.get(value))]
-      ];
-      for(const [label,values] of fields)scope.append(node('dt',label),node('dd',values.join(' · ')));
-      body.append(scope,node('p','ระบบใช้แท็กเฉพาะสำหรับกุญแจนี้ สิทธิ์สมาชิกและแท็กอื่นจัดการแยกกัน','muted'),status);
+      const scope=node('section','','key-review-scope');
+      const heading=node('div','','key-scope-heading');
+      heading.append(node('small','ชื่อการเชื่อมต่อ'),node('strong',draft.name));
+      scope.append(heading,describeKeyScope(draft.templateIds,draft.actions));
+      body.append(scope,node('p','สิทธิ์ที่เลือกใช้กับทุกโครงในรายการนี้','key-scope-hint'),status);
       function verifyCreatedKey(){
         status.textContent='ยังยืนยันการสร้างกุญแจไม่ได้ ตรวจรายการกุญแจก่อนสร้างอีกครั้ง';
         const back=action('กลับไปตรวจรายการกุญแจ',()=>{close();void load();},'primary');
@@ -1557,41 +1579,192 @@ function mountWorkspaceApiKeys(content,workspaceId,node){
   }
   function test(item,fromReceipt=false){
     const {body,status}=bodyWithStatus();
+    body.classList.add('key-test-body');
     const input=node('input');
-    input.type='password';input.autocomplete='off';input.required=true;
+    input.type='password';input.autocomplete='off';input.spellcheck=false;input.required=true;
+    input.setAttribute('aria-label','Workspace API Key');
     const label=node('label','Workspace API Key','key-value');label.append(input);
-    const choices=node('fieldset','','key-choices');choices.append(node('legend','เลือกข้อมูลที่จะทดสอบ'));
+    const choices=node('fieldset','','key-choices key-test-operations');
+    choices.append(node('legend','เลือกคำสั่งทดสอบ'));
     const requests=[
-      ['list','รายการโครงเอกสาร','/flowdoc/v1/templates?limit=10'],
-      ['summary','สรุปคลังโครงเอกสาร','/flowdoc/v1/template-catalog/summary?include=statusCounts,categoryCounts']
-    ];
-    for(const [id,title] of requests)choices.append(checkOption(id,title,id==='list'));
+      {id:'list',access:'list',title:'รายการโครงเอกสาร',path:'/flowdoc/v1/templates?limit=10'},
+      {id:'summary',access:'list',title:'สรุปคลังโครงเอกสาร',path:'/flowdoc/v1/template-catalog/summary?include=statusCounts,categoryCounts'},
+      {id:'read',access:'read',title:'ดูรายละเอียดโครง',suffix:''},
+      {id:'versions',access:'versions',title:'ดูรุ่นที่เผยแพร่',suffix:'/versions'},
+      {id:'schema',access:'schema',title:'อ่านโครงสร้างข้อมูล',suffix:'/schema'},
+      {id:'render',access:'render',title:'สร้าง PDF',suffix:'/render'}
+    ].filter(option=>item.actions.includes(option.access));
+    for(const entry of requests)choices.append(checkOption(entry.id,entry.title,entry.id!=='render'||requests.length===1));
+    const testDocuments=documents.filter(doc=>item.templateIds.includes(doc.id));
+    const target=node('label','โครงที่จะทดสอบ','key-value key-test-document');
+    const select=node('select');select.setAttribute('aria-label','โครงที่จะทดสอบ');
+    if(testDocuments.length!==1)select.add(new Option('เลือกโครงเอกสาร',''));
+    for(const doc of testDocuments)select.add(new Option(doc.name,doc.id));
+    const version=node('small','','muted');target.append(select,version);
     const results=node('ul','','key-test-results');results.setAttribute('aria-live','polite');
-    body.append(fromReceipt?node('p','ใช้กุญแจที่เพิ่งสร้างและ Tag UUID ของการเชื่อมต่อนี้','muted'):label,choices,results,status);
+    const renderInput=node('section','','key-test-render');
+    const renderHint=node('p','','key-test-hint');renderHint.setAttribute('role','status');
+    const advanced=node('details'),advancedTitle=node('summary','ดูหรือแก้ข้อมูล JSON');
+    const payload=node('textarea');payload.rows=7;payload.spellcheck=false;payload.autocomplete='off';
+    payload.setAttribute('aria-label','ข้อมูลทดสอบ PDF');
+    advanced.append(advancedTitle,payload);
+    let sampleVersion=null;
+    function sampleValues(fields,missing){
+      const entries=[];
+      for(const field of fields.filter(field=>field.required)){
+        let value;
+        if(field.type==='number')value=1;
+        else if(field.type==='image'){missing.add(field.key);continue;}
+        else if(field.type==='link')value={type:'url',value:'https://example.com'};
+        else if(field.type==='array')value=[sampleValues(field.items??[],missing)];
+        else if(field.type==='area'){
+          const format=field.formats?.find(candidate=>candidate.data?.length)??field.formats?.[0];
+          value=format?[{format:format.format,data:sampleValues(format.data??[],missing)}]:[];
+        }else value='ตัวอย่าง';
+        entries.push([field.key,value]);
+      }
+      return Object.fromEntries(entries);
+    }
+    const sample=action('สร้างข้อมูลตัวอย่าง',lockOperation(status,async()=>{
+      const doc=select.value;
+      if(!doc)return;
+      renderHint.textContent='กำลังอ่านช่องข้อมูลของรุ่นที่ API ใช้อยู่…';
+      const query=new URLSearchParams({company,templateId:doc});
+      const response=await fetch('/guide/schema-example?'+query,{
+        credentials:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)
+      }).catch(()=>null);
+      const schema=response?.ok?await response.json().catch(()=>null):null;
+      if(!schema||!Number.isSafeInteger(schema.version)||!Array.isArray(schema.sections)||!schema.sections.length){
+        renderHint.textContent='เตรียมข้อมูลตัวอย่างไม่สำเร็จ ลองอีกครั้งหรือวางข้อมูล JSON';return;
+      }
+      const missing=new Set();
+      const data=sampleValues(schema.data??[],missing);
+      const sections=schema.sections.map((section,index)=>({
+        sectionKey:section.sectionKey,instanceKey:'test-'+(index+1),data:sampleValues(section.data,missing),
+        ...(section.header?{header:sampleValues(section.header,missing)}:{}),
+        ...(section.footer?{footer:sampleValues(section.footer,missing)}:{})
+      }));
+      payload.value=JSON.stringify({data,sections},null,2);sampleVersion=schema.version;
+      renderHint.textContent=missing.size?'มีช่องรูปภาพที่ต้องใช้ข้อมูลเพิ่ม · '+[...missing].join(', '):
+        'ข้อมูลตัวอย่างพร้อม · รุ่น '+schema.version;
+    }));
+    renderInput.append(node('h3','ข้อมูลสำหรับสร้าง PDF'),sample,renderHint,advanced);
+    const prompt=node('div','','key-test-context');
+    prompt.append(node('strong',item.name),node('p','ทดสอบด้วยกุญแจและ Tag UUID ของการเชื่อมต่อนี้','muted'));
+    body.append(prompt);
+    if(!fromReceipt)body.append(label);
+    body.append(choices,target,renderInput,status,results);
+    const checked=()=>new Set(Array.from(choices.querySelectorAll('input:checked'),choice=>choice.value));
+    function sync(){
+      const selected=checked(),needsDocument=requests.some(entry=>entry.suffix!==undefined&&selected.has(entry.id));
+      target.hidden=!needsDocument;renderInput.hidden=!selected.has('render');
+      const doc=testDocuments.find(candidate=>candidate.id===select.value);
+      version.textContent=doc?documentDetails(doc):'';
+      sample.disabled=!doc;
+    }
+    choices.addEventListener('change',sync);
+    select.addEventListener('change',()=>{
+      payload.value='';sampleVersion=null;renderHint.textContent='';results.replaceChildren();status.textContent='';sync();
+    });
+    payload.addEventListener('input',()=>{sampleVersion=null;renderHint.textContent='ข้อมูลที่แก้ด้วยตัวเอง';});
+    function failed(response,code){
+      if(response.status===401)return 'กุญแจไม่ถูกต้องหรือถูกเพิกถอน';
+      if(code==='TAG_NOT_ALLOWED')return 'กุญแจใช้กับ Tag UUID หรือ Workspace นี้ไม่ได้';
+      if(response.status===403)return 'กุญแจไม่มีสิทธิ์สำหรับคำสั่งนี้';
+      if(response.status===404)return 'โครงนี้อยู่นอกขอบเขตของกุญแจ';
+      if(response.status===409)return 'ยังไม่มีรุ่นเผยแพร่ที่ API ใช้งานได้';
+      if(code==='IMAGE_UPLOAD_REQUIRED')return 'โครงนี้ต้องใช้รูปภาพเพิ่มเติม';
+      if(response.status===422)return 'ข้อมูลทดสอบไม่ตรงกับโครงหรือรุ่นที่ API ใช้';
+      if(response.status===429)return 'ระบบกำลังสร้าง PDF เต็ม ลองอีกครั้งได้';
+      if(response.status===503)return 'คำสั่งนี้ยังทำงานไม่ได้ชั่วคราว';
+      return 'HTTP '+response.status;
+    }
+    function jsonResult(entry,data,doc){
+      if(entry.id==='list'){
+        if(!Array.isArray(data?.items))return {message:'ข้อมูลรายการตอบกลับไม่ตรงกับที่คาดไว้'};
+        if(!data.items.length)return {message:'กุญแจใช้ได้ · ยังไม่พบโครงในขอบเขตที่ตั้งไว้'};
+        if(data.items.some(row=>!item.templateIds.includes(row.templateId)))return {message:'รายการที่ได้ต่างจากขอบเขตที่เปิดอยู่ กรุณาโหลดหน้ากุญแจใหม่'};
+        return {passed:true,message:'พบ '+data.items.length+' โครงในหน้านี้'+(data.nextCursor?' · มีหน้าถัดไป':'')};
+      }
+      if(entry.id==='summary'&&Number.isSafeInteger(data?.statusCounts?.total)&&Array.isArray(data.categoryCounts)){
+        const total=data.statusCounts.total;
+        return total===item.templateIds.length?{passed:true,message:'พบ '+total+' โครงในคลัง'}:
+          {message:'สรุปพบ '+total+' โครง · ขอบเขตที่เปิดอยู่มี '+item.templateIds.length+' โครง'};
+      }
+      if(data?.templateId!==doc?.id)return;
+      if(entry.id==='read'&&typeof data?.name==='string'&&Number.isSafeInteger(data.draftRevision)){
+        return {passed:true,message:'บันทึกร่างครั้งที่ '+data.draftRevision};
+      }
+      if(entry.id==='versions'&&Array.isArray(data?.versions)&&Number.isSafeInteger(data.apiVersion)){
+        return {passed:true,message:'API ใช้รุ่น '+data.apiVersion+' · เผยแพร่ล่าสุดรุ่น '+data.latestPublishedVersion};
+      }
+      if(entry.id==='schema'&&Array.isArray(data?.data)&&Array.isArray(data.sections)&&Number.isSafeInteger(data.apiVersion)){
+        return {passed:true,message:'โครงสร้างข้อมูลรุ่น '+data.apiVersion+' · '+data.sections.length+' ส่วน'};
+      }
+    }
+    function report(entry,doc,success,message,download){
+      const row=node('li','','key-test-result');row.dataset.result=success?'pass':'fail';row.dataset.operation=entry.id;
+      const name=node('div','','key-test-result-heading');name.append(node('strong',entry.title),node('span',success?'ผ่าน':'ยังไม่ผ่าน','key-test-result-status'));
+      row.append(name,node('p',(entry.suffix!==undefined&&doc?doc.name+' · ':'')+message,'muted'));
+      if(download)row.append(download);
+      results.append(row);
+      return Number(success);
+    }
     const run=action('ส่งคำขอทดสอบ',lockOperation(status,async()=>{
       const key=fromReceipt?receiptKey:input.value.trim();
-      const selected=new Set(Array.from(choices.querySelectorAll('input:checked'),choice=>choice.value));
-      if(!key||!selected.size){status.textContent='ระบุกุญแจและเลือกข้อมูลอย่างน้อยหนึ่งรายการ';return;}
-      results.replaceChildren();status.textContent='กำลังทดสอบ…';
-      for(const [id,title,url] of requests.filter(([id])=>selected.has(id))){
+      const selected=checked(),operations=requests.filter(entry=>selected.has(entry.id));
+      if(!key||!operations.length){status.textContent='ระบุกุญแจและเลือกคำสั่งอย่างน้อยหนึ่งรายการ';return;}
+      const doc=testDocuments.find(candidate=>candidate.id===select.value);
+      if(operations.some(entry=>entry.suffix!==undefined)&&!doc){status.textContent='เลือกโครงที่ต้องการทดสอบ';return;}
+      let renderBody;
+      if(selected.has('render')){
         try{
-          const response=await fetch(url,{
-            headers:{Authorization:'Bearer '+key,'x-flowdoc-tag':item.tagUuid},
-            credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)
-          });
-          const data=response.ok?await response.json():null;
-          const validShape=id==='list'?Array.isArray(data?.items):Number.isSafeInteger(data?.statusCounts?.total)&&Array.isArray(data?.categoryCounts);
-          const count=validShape?(id==='list'?data.items.length:data.statusCounts.total):0;
-          const result=count?'เชื่อมต่อสำเร็จ · พบ '+count+(id==='list'?' รายการในหน้านี้':' โครงในสรุป'):
-            'เชื่อมต่อได้ · ไม่พบโครงที่มีสิทธิ์ดูรายการ';
-          const outcome=response.ok?(validShape?result:'รูปแบบข้อมูลไม่ตรงกับที่คาดไว้'):
-            response.status===401?'กุญแจไม่ถูกต้องหรือใช้ไม่ได้':response.status===403?'คำขออยู่นอกสิทธิ์ที่อนุญาต':'ตอบกลับ HTTP '+response.status;
-          results.append(node('li',title+' · '+outcome));
-        }catch{results.append(node('li',title+' · ติดต่อ FlowDoc ไม่สำเร็จ'));}
+          const body=JSON.parse(payload.value);
+          if(!Array.isArray(body?.sections)||!body.sections.length)throw Error();
+          renderBody=JSON.stringify(body);
+        }catch{status.textContent='สร้างข้อมูลตัวอย่างหรือวาง JSON ที่มี sections ก่อนสร้าง PDF';return;}
       }
-      input.value='';status.textContent='';
+      input.value='';
+      results.replaceChildren();
+      let passed=0;
+      for(const entry of operations){
+        status.textContent='กำลังทดสอบ · '+entry.title;
+        const render=entry.id==='render';
+        const path=entry.path??'/flowdoc/v1/templates/'+encodeURIComponent(doc.id)+entry.suffix;
+        const url=new URL(path,location.origin);url.searchParams.set('workspaceId',workspaceId);
+        try{
+          const response=await fetch(url.pathname+url.search,{
+            ...(render?{method:'POST',body:renderBody}:{}),
+            headers:{Authorization:'Bearer '+key,'x-flowdoc-tag':item.tagUuid,...(render?{'Content-Type':'application/json'}:{})},
+            credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(render?120000:12000)
+          });
+          if(!response.ok){
+            const issue=await response.json().catch(()=>null);
+            report(entry,doc,false,failed(response,issue?.code));
+          }else if(render){
+            const file=await response.blob();
+            const receivedVersion=Number(response.headers.get('X-FlowDoc-Version'));
+            const valid=file.type==='application/pdf'&&Number.isSafeInteger(receivedVersion)&&receivedVersion>0&&await file.slice(0,5).text()==='%PDF-';
+            if(!valid){report(entry,doc,false,'ผลที่ได้ยังยืนยันว่าเป็น PDF ของรุ่นนี้ไม่ได้');continue;}
+            const warnings=Number(response.headers.get('X-FlowDoc-Warnings'));
+            const download=action('ดาวน์โหลด PDF ทดสอบ',()=>{
+              const address=URL.createObjectURL(file);
+              const link=node('a');link.href=address;link.download='flowdoc-test-v'+receivedVersion+'.pdf';link.click();
+              setTimeout(()=>URL.revokeObjectURL(address),1000);
+            });
+            const changed=sampleVersion!==null&&sampleVersion!==receivedVersion?' · ข้อมูลตัวอย่างมาจากรุ่น '+sampleVersion:'';
+            passed+=report(entry,doc,true,'สร้าง PDF สำเร็จ · รุ่น '+receivedVersion+(warnings>0?' · คำเตือน '+warnings:'')+changed,download);
+          }else{
+            const detail=jsonResult(entry,await response.json().catch(()=>null),doc);
+            passed+=report(entry,doc,detail?.passed===true,detail?.message??'ข้อมูลตอบกลับไม่ตรงกับคำสั่ง');
+          }
+        }catch(error){report(entry,doc,false,error.name==='TimeoutError'?'รอผลเกินเวลาที่กำหนด':'ติดต่อ FlowDoc ไม่สำเร็จ');}
+      }
+      status.textContent='ทดสอบผ่าน '+passed+' จาก '+operations.length+' คำสั่ง';
+      status.scrollIntoView({block:'nearest'});
     }),'primary');
-    present('ทดสอบการเชื่อมต่อ',body,[action(fromReceipt?'กลับไปคัดลอกค่า':'ปิด',fromReceipt?()=>receipt(item):close),run]);
+    sync();
+    present('ทดสอบการเชื่อมต่อ',body,[action(fromReceipt?'กลับไปคัดลอกค่า':'ปิด',fromReceipt?()=>receipt(item):close),run],'Workspace API Key');
   }
   function revoke(item){
     const {body,status}=bodyWithStatus();
@@ -1606,29 +1779,63 @@ function mountWorkspaceApiKeys(content,workspaceId,node){
   }
   function renderList(){
     const header=node('div','','key-list-header');
-    const text=node('div');text.append(node('h3','กุญแจสำหรับ EzySuite'),node('p','กำหนดว่า EzySuite ใช้โครงและทำอะไรใน Workspace นี้ได้บ้าง','muted'));
+    const text=node('div');text.append(node('h3','กุญแจสำหรับ EzySuite'),node('p','เลือกโครง ให้สิทธิ์ แล้วทดสอบการเชื่อมต่อ','muted'));
     header.append(text);
     if(documents.length)header.append(action('สร้าง Workspace API Key',()=>configure(),'primary'));
-    section.replaceChildren(header,list,feedback);
+    section.replaceChildren(header,feedback,list);
     list.replaceChildren();
-    if(!items.length){
+    const active=items.filter(item=>!item.revokedAt);
+    const revoked=items.filter(item=>item.revokedAt);
+    if(!active.length){
       const empty=node('div','','key-empty');
-      empty.append(node('strong','ยังไม่มีกุญแจ'),node('p',documents.length?'เลือกโครงและสิทธิ์เพื่อเริ่มเชื่อมต่อ EzySuite':'สร้างโครงเอกสารก่อนเพื่อกำหนดขอบเขตการเชื่อมต่อ','muted'));
+      empty.append(node('strong',revoked.length?'ไม่มีกุญแจที่เปิดใช้งาน':'ยังไม่มีกุญแจ'),node('p',documents.length?'เลือกโครงและสิทธิ์เพื่อเริ่มเชื่อมต่อ EzySuite':'เผยแพร่โครงเอกสารอย่างน้อยหนึ่งรุ่นเพื่อเริ่มเชื่อมต่อ','muted'));
       list.append(empty);
     }
-    for(const item of items){
-      const card=node('article','','key-card'),title=node('div','','key-list-header');
-      title.append(node('h4',item.name),node('span',item.revokedAt?'เพิกถอนแล้ว':'เปิดใช้งาน',item.revokedAt?'key-pill key-off':'key-pill'));
-      const scope=node('dl','','key-scope');
-      scope.append(node('dt','Workspace API Key'),node('dd',(item.keyPrefix||'')+'••••••••'),node('dt','โครงที่อนุญาต'),node('dd',item.templateIds.map(documentName).join(' · ')||'ไม่มี'),
-        node('dt','สิทธิ์ที่อนุญาต'),node('dd',item.actions.map(id=>actionsById.get(id)).filter(Boolean).join(' · ')||'ไม่มี'));
-      card.append(title,scope,displayField('Tag UUID',item.tagUuid,feedback));
-      if(!item.revokedAt){
-        const tools=node('div','','key-card-actions');
-        tools.append(action('แก้สิทธิ์',()=>configure(item)),action('ทดสอบการเชื่อมต่อ',()=>test(item)),action('เพิกถอน',()=>revoke(item),'key-remove'));
-        card.append(tools);
+    for(const [keys,label,isRevoked] of [[active,'กุญแจที่เปิดใช้งาน',false],[revoked,'กุญแจที่เพิกถอน',true]]){
+      if(!keys.length)continue;
+      const group=node('section','','key-group');
+      const groupTitle=node('div','','key-group-title');
+      groupTitle.append(node('h4',label),node('span',String(keys.length),'key-group-count'));group.append(groupTitle);
+      for(const item of keys){
+        const hasScope=Boolean(item.templateIds.length&&item.actions.length);
+        const card=node('article','','key-card');
+        const row=node('div','','key-card-row'),identity=node('div','','key-card-identity');
+        const title=node('div','','key-card-title');
+        const state=isRevoked?'เพิกถอนแล้ว':hasScope?'เปิดใช้งาน':'รอกำหนดสิทธิ์';
+        const badge=node('span',state,isRevoked?'key-pill key-off':hasScope?'key-pill':'key-pill key-attention');
+        title.append(node('h5',item.name),badge);
+        const meta=node('p','','key-card-meta');
+        meta.append(node('code',(item.keyPrefix||'')+'••••••••'));
+        if(!isRevoked)meta.append(node('span',hasScope?item.templateIds.length+' โครง · '+item.actions.length+' สิทธิ์':'เพิ่มโครงและสิทธิ์เพื่อเริ่มใช้งาน'));
+        identity.append(title,meta);
+        if(!isRevoked&&hasScope){
+          const used=node('ul','','key-card-documents');
+          used.setAttribute('aria-label','โครงที่อนุญาต');
+          for(const id of item.templateIds.slice(0,2))used.append(node('li',documentName(id)));
+          if(item.templateIds.length>2)used.append(node('li','อีก '+(item.templateIds.length-2)+' โครง','key-more-documents'));
+          identity.append(used);
+        }
+        row.append(identity);card.append(row);
+        if(!isRevoked){
+          const tools=node('div','','key-card-actions');
+          const edit=action('แก้สิทธิ์',()=>configure(item),hasScope?'':'primary');
+          const check=action('ทดสอบการเชื่อมต่อ',()=>test(item),hasScope?'primary':'');
+          tools.append(check,edit);row.append(tools);
+        }
+        const details=node('details','','key-card-details');
+        const detailBody=node('div','','key-details-body');
+        details.append(node('summary',isRevoked?'ขอบเขตเดิมและ Tag UUID':'ขอบเขตและการจัดการ'),detailBody);
+        detailBody.append(describeKeyScope(item.templateIds,item.actions));
+        if(hasScope&&!isRevoked)detailBody.append(node('p','ใช้สิทธิ์ชุดนี้กับทุกโครงที่แสดง','key-scope-hint'));
+        const copyFeedback=node('p','','key-feedback');
+        copyFeedback.setAttribute('role','status');
+        detailBody.append(displayField('Tag UUID',item.tagUuid,copyFeedback),copyFeedback);
+        const manage=node('div','','key-card-manage');
+        manage.append(details);
+        if(!isRevoked)manage.append(action('เพิกถอน',()=>revoke(item),'key-remove'));
+        card.append(manage);group.append(card);
       }
-      list.append(card);
+      list.append(group);
     }
   }
   async function load(initial=true){
@@ -2616,21 +2823,50 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .key-list-header h3,.key-list-header h4,.key-list-header p{margin:0}
     .key-list-header h3{font-size:18px}
     .key-list-header p{margin-top:3px}
-    .key-empty,.key-card{padding:16px;border:1px solid var(--line);border-radius:12px;margin-top:12px;background:var(--workspace)}
+    .key-list{display:grid;gap:12px;margin-top:12px}
+    .key-empty{padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface-subtle)}
     .key-empty p{margin:4px 0 0}
-    .key-card{background:var(--ui-panel)}
-    .key-card h4{font-size:16px;overflow-wrap:anywhere}
-    .key-pill{padding:4px 9px;border-radius:999px;background:var(--selection);color:var(--selection-text);font-size:13px}
-    .key-pill.key-off{background:var(--workspace);color:var(--muted)}
+    .key-group{border:1px solid var(--line);border-radius:12px;min-width:0}
+    .key-group-title{display:flex;align-items:center;gap:8px;padding:9px 14px;border-bottom:1px solid var(--line);border-radius:11px 11px 0 0;background:var(--surface-subtle)}
+    .key-group-title h4{margin:0;font-size:14px}
+    .key-group-count{padding:1px 7px;border:1px solid var(--line);border-radius:999px;background:var(--ui-panel);color:var(--muted);font-size:12px}
+    .key-card{padding:12px 14px;min-width:0;background:var(--ui-panel)}
+    .key-card:not(:last-child){border-bottom:1px solid var(--line)}
+    .key-card:last-child{border-radius:0 0 11px 11px}
+    .key-card-row,.key-card-title,.key-card-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+    .key-card-row{justify-content:space-between;gap:8px 14px}
+    .key-card-identity{flex:1;min-width:min(220px,100%)}
+    .key-card-title h5{margin:0;color:var(--ui-content-ink);font-size:16px;overflow-wrap:anywhere}
+    .key-card-meta{margin:4px 0 0;color:var(--muted);font-size:13px}
+    .key-card-meta code{white-space:nowrap}
+    .key-pill{padding:2px 8px;border:1px solid var(--selection-border);border-radius:999px;background:var(--selection);color:var(--selection-text);font-size:12px;font-weight:650}
+    .key-pill.key-off{border-color:var(--line);background:var(--surface-subtle);color:var(--muted)}
+    .key-pill.key-attention{border-color:var(--warning-edge);background:var(--warning-bg);color:var(--warning)}
+    .key-card-documents,.key-scope-permissions{display:flex;flex-wrap:wrap;gap:4px;list-style:none;padding:0;margin:6px 0 0}
+    .key-card-documents li,.key-scope-permissions li{max-width:100%;padding:2px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface-subtle);font-size:13px;overflow-wrap:anywhere}
+    .key-card-documents li.key-more-documents{color:var(--muted)}
+    .key-card-manage{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;margin-top:8px}
+    .key-card-details summary{width:fit-content;max-width:100%;padding:7px 6px;color:var(--action);cursor:pointer;font-size:13px;font-weight:650}
+    .key-details-body,.key-review-scope{padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--surface-subtle)}
+    .key-details-body{margin:3px 0 0}
+    .key-scope-heading{display:grid;gap:3px;overflow-wrap:anywhere}
+    .key-scope-heading small{color:var(--muted)}
     .key-scope{margin:12px 0;display:grid;grid-template-columns:minmax(110px,max-content) minmax(0,1fr);gap:7px 17px}
     .key-scope dt{color:var(--muted)}
     .key-scope dd{margin:0;overflow-wrap:anywhere}
+    .key-exact-scope{margin:0}
+    .key-review-scope .key-exact-scope{margin-top:10px}
+    .key-scope-documents{padding-inline-start:20px;margin:0}
+    .key-scope-permissions{margin:0}
+    .key-details-body .key-value{margin-top:12px}
+    .key-scope-hint,.key-configure-count{margin:8px 0 0;color:var(--muted);font-size:13px}
+    .key-configure-count{font-weight:650}
     .key-value{display:grid;gap:6px;font-weight:650}
     .key-copy-row,.key-card-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     .key-value input{box-sizing:border-box;width:100%;min-width:0;min-height:40px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;color:var(--ui-content-ink);background:var(--ui-panel);font:inherit}
     .key-copy-row input{flex:1 1 230px;font-family:ui-monospace,Consolas,monospace;font-size:13px}
-    .key-card-actions{margin-top:12px}
     button.key-remove{color:var(--error)}
+    .key-card-manage button.key-remove{padding:6px 8px;font-size:13px}
     .workspace-key-dialog{box-sizing:border-box;width:min(640px,calc(100% - 24px));max-width:none;max-height:90dvh;overflow:auto;padding:20px 24px;border:1px solid var(--line);border-radius:16px;color:var(--ui-content-ink);background:var(--ui-panel);box-shadow:0 22px 84px color-mix(in srgb,var(--shadow-color,var(--ink)) 29%,transparent)}
     .workspace-key-dialog::backdrop{background:var(--modal-shade)}
     .workspace-key-dialog header h2{margin:0;font-size:24px}
@@ -2651,8 +2887,38 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .key-note{padding:10px 12px;border-radius:8px;background:var(--selection);color:var(--selection-text)}
     .key-feedback{color:var(--muted);margin:8px 0 0}
     .key-feedback:empty,.key-test-results:empty{display:none}
-    .key-test-results{padding-left:24px}
-    @media(max-width:540px){.workspace-key-dialog{padding:16px}.key-options{grid-template-columns:1fr}.key-scope{grid-template-columns:minmax(0,1fr);gap:4px}.key-scope dd{margin-bottom:4px}}
+    .key-test-body>[hidden]{display:none}
+    .workspace-key-dialog:has(.key-test-body)>header{position:sticky;top:0;z-index:2;padding-bottom:8px;background:var(--ui-panel);border-bottom:1px solid var(--line)}
+    .workspace-key-dialog:has(.key-test-body)>footer{position:sticky;bottom:0;z-index:1;background:var(--ui-panel);padding-bottom:4px}
+    .key-test-context{padding:10px 13px;margin-bottom:12px;border:1px solid var(--line);border-radius:9px;background:var(--surface-subtle);overflow-wrap:anywhere}
+    .key-test-context p{margin:2px 0 0;font-size:13px}
+    .key-test-operations{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 8px}
+    .key-test-document{margin-top:12px}
+    .key-test-document select,.key-test-render textarea{width:100%;min-height:40px;padding:7px 10px;border:1px solid var(--control-line);border-radius:8px;background:var(--ui-panel);color:var(--ui-content-ink);font:inherit}
+    .key-test-render{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--surface-subtle)}
+    .key-test-render h3{margin:0 0 8px;font-size:15px}
+    .key-test-render summary{cursor:pointer;color:var(--action);font-weight:600}
+    .key-test-render textarea{display:block;margin-top:8px;resize:vertical;font:13px/1.5 ui-monospace,Consolas,monospace}
+    .key-test-hint{color:var(--muted);margin:8px 0;font-size:13px;overflow-wrap:anywhere}
+    .key-test-hint:empty{margin-bottom:4px}
+    .key-test-results{display:grid;gap:8px;padding:0;margin:14px 0 0;list-style:none}
+    .key-test-result{padding:9px 12px;border:1px solid var(--line);border-radius:9px;overflow-wrap:anywhere}
+    .key-test-result-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+    .key-test-result p{margin:4px 0 0;font-size:13px}
+    .key-test-result button{margin-top:6px}
+    .key-test-result-status{padding:2px 7px;border-radius:6px;font-size:12px;font-weight:650;background:var(--warning-bg);color:var(--warning)}
+    .key-test-result[data-result=pass] .key-test-result-status{background:var(--active-version-bg);color:var(--active-version)}
+    @media(max-width:470px){.key-test-operations{grid-template-columns:minmax(0,1fr)}}
+    @media(max-width:540px){
+      .workspace-key-dialog{padding:16px}
+      .key-options{grid-template-columns:1fr}
+      .key-scope{grid-template-columns:minmax(0,1fr);gap:4px}
+      .key-scope dd{margin-bottom:4px}
+      .key-card-identity{flex-basis:100%}
+      .key-card-actions{width:100%}
+      .key-card-manage:has(details[open]){grid-template-columns:minmax(0,1fr)}
+      .key-card-manage:has(details[open]) .key-remove{justify-self:start}
+    }
     .workspace-view .integration-row{align-items:center;gap:10px}
     .workspace-view .integration-row>div{flex:1;min-width:min(180px,100%)}
     .workspace-view .integration-row>a{flex:none;max-width:100%}

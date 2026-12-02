@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {paperOffsetMap,paperCaretStops,recordPaperEdit,advancesPaperEdit,paperFieldShape} from '../src/paper-selection.mjs';
+import {paperOffsetMap,paperCaretStops,recordPaperEdit,advancesPaperEdit,paperFieldShape,paperFieldBox} from '../src/paper-selection.mjs';
 
 test('pending Thai insertions keep their caret at the visible insertion point',()=>{
   const map=paperOffsetMap('ก่อนหลัง','ก่อนก้ก้หลัง');
@@ -46,4 +46,15 @@ test('the frame joins wrapped rows across their leading without widening the edi
   assert.match(shape.fill,/M20 20H26V22H20Z/);
   assert.doesNotMatch(shape.outline,/M20 20H26/);
   assert.doesNotMatch(shape.outline,/M20 22H26/);
+});
+
+test('a wrapped field with free space in its column has one rectangular frame',()=>{
+  const lines=[{xPt:10,yPt:10,widthPt:20,heightPt:10},{xPt:10,yPt:22,widthPt:12,heightPt:10}];
+  assert.deepEqual(paperFieldBox(lines,[{xPt:8,yPt:34,widthPt:28,heightPt:10}]),{xPt:10,yPt:10,widthPt:20,heightPt:22});
+});
+
+test('a rectangular frame never covers adjacent content or jumps across rows',()=>{
+  const first={xPt:18,yPt:10,widthPt:20,heightPt:10},next={xPt:10,yPt:22,widthPt:12,heightPt:10};
+  assert.equal(paperFieldBox([first,next],[{xPt:4,yPt:10,widthPt:12,heightPt:10}]),undefined);
+  assert.equal(paperFieldBox([first,{...next,yPt:49}],[]),undefined);
 });

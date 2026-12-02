@@ -327,6 +327,7 @@ main{padding:0 14px 24px}
 #trial-paper-value.live-paper-ink{outline:none}
 #trial-paper-value.live-paper-line{white-space:pre;overflow-wrap:normal}
 #preview-paper.editing-exact-field [data-trial-literal]{fill:var(--muted)}
+#preview-paper.editing-exact-field .trial-field-hit:hover:not(:focus-visible){fill:transparent;stroke:none}
 #trial-paper-draft{overflow:hidden;pointer-events:none}
 #trial-paper-draft{white-space:pre;overflow-wrap:normal}
 .trial-ink-active{visibility:hidden}
@@ -501,9 +502,9 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 #preview-issued-pdf {background:var(--ui-primary-bg,var(--action));color:var(--ui-primary-ink,var(--on-action));padding:7px 12px;border-radius:6px}
 #binding-name {color:var(--action)}
 .form-field-mark{pointer-events:none;fill:var(--paper-field-wash);stroke:var(--paper-field-edge);stroke-width:2;vector-effect:non-scaling-stroke}
-.field-frame-fill{stroke:none}
+.field-frame-box{fill:color-mix(in srgb,var(--paper-field-edge) 5%,transparent);stroke-width:1;vector-effect:non-scaling-stroke}
 .field-frame-outline{fill:none;stroke-width:1;vector-effect:non-scaling-stroke}
-.form-field-mark[data-pending] .field-frame-outline,.form-field-mark[data-pending]:is(rect){stroke-dasharray:3 2}
+.form-field-mark[data-pending] :is(.field-frame-outline,.field-frame-box),.form-field-mark[data-pending]:is(rect){stroke-dasharray:3 2}
 #trial-form label:has(textarea[data-paper-sync="pending"])::after{content:'กำลังอัปเดต…';color:var(--muted);font-size:.75rem}
 #trial-location{font-size:.85rem;font-weight:600;color:var(--selection-text)}#trial-location:empty{display:none}
 #trial-form label:focus-within{color:var(--selection-text)}#trial-form textarea[rows="1"]{min-height:2.2em}

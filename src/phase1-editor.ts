@@ -1,4 +1,4 @@
-import {advancesPaperEdit,paperCaretStops,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
+import {advancesPaperEdit,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
 import {installMeasuredPaper} from './editor-measured-paper';
 import {installInkPicker} from './ink-picker';
 import {installTemplateStyles} from './template-styles';
@@ -3447,6 +3447,7 @@ function canvasSurface(page:DrawPage,cssWidth:number,sheet:SVGElement){
 const trialPaperValue=q<HTMLTextAreaElement>('trial-paper-value');
 const trialPaperDraft=q('trial-paper-draft');
 const paperMarkers=q('trial-paper-markers');
+const paperCaret=element('span');paperCaret.className='paper-caret';
 let trialForm:ReturnType<typeof mountTrial>|undefined;
 let paperInteractionBlocked=false;
 let renderedTrial:Trial|undefined;
@@ -3464,6 +3465,7 @@ let paperEdit:PaperEdit|undefined,paperPositionFrame=0;
 let paperDrag:{pointer:number;owner:PaperEdit;anchor:number}|undefined;
 let paperBeforeInput:{owner:PaperEdit;type:string;value:string;offset:number}|undefined;
 const trialHits=new WeakMap<Element,PaperHit>();
+const hitsBySheet=new WeakMap<Element,Map<string,PaperHit[]>>();
 let paperDraft:{key:string;occurrence?:string}|undefined;
 
 let coveredInk:{surface:Element;occurrence:string}|undefined;
@@ -3550,9 +3552,11 @@ function paperOffsets(key:string,input:string,index=paperEdit?.pageIndex){
   return paperOffsetMap(paintedPaperValue(key,index)??input,input,run?.value===input?run:undefined);
 }
 function editingLines(occurrence:string){
-  const selector='[data-trial-occurrence='+CSS.escape(occurrence)+']';
-  return [...mountedPages].sort((a,b)=>a-b).flatMap(index=>
-    [...pageSlots[index].querySelectorAll(selector)].map(hit=>trialHits.get(hit)!));
+  return [...mountedPages].sort((a,b)=>a-b).flatMap(index=>{
+    const surface=pageSlots[index].firstElementChild;
+    const sheet=surface instanceof SVGElement?surface:surface?.querySelector('svg');
+    return sheet?hitsBySheet.get(sheet)?.get(occurrence)??[]:[];
+  });
 }
 function caretLine(lines:PaperHit[],offset:number,index:number,lineStart?:number){
   const contains=(hit:PaperHit)=>hit.edit.start<=offset&&offset<=hit.edit.end;
@@ -3616,26 +3620,38 @@ function positionPaperEditor(follow=false){
   paperMarkers.dataset.pageIndex=String(caret.pageIndex);
   paperEdit.pageIndex=caret.pageIndex;paperEdit.lineStart=caret.edit.start;
   paperEdit.previous=caret.edit.previous;paperEdit.next=caret.edit.next;
+  const caretBounds=caret.element.getBoundingClientRect();
+  const left=caretBounds.left+caretX(caret,cursor)*caretBounds.width/caret.width;
+  function place(target:HTMLElement,x:number,y:number,height:number){
+    const style=target.style,screenX=x+'px',screenY=y+'px',lineHeight=height+'px';
+    if(style.left!==screenX)style.left=screenX;
+    if(style.top!==screenY)style.top=screenY;
+    if(style.height!==lineHeight)style.height=lineHeight;
+  }
+  place(trialPaperValue,left,Math.max(0,Math.min(innerHeight-1,caretBounds.top)),1);
+  if(start===end){
+    if(caretBounds.bottom<=0||caretBounds.top>=innerHeight){paperMarkers.replaceChildren();return;}
+    place(paperCaret,left,caretBounds.top,caretBounds.height);
+    if(paperMarkers.firstElementChild!==paperCaret||paperMarkers.childElementCount!==1)paperMarkers.replaceChildren(paperCaret);
+    return;
+  }
   const marks=document.createDocumentFragment();
-  function mark(hit:PaperHit,from:number,to?:number){
+  function mark(hit:PaperHit,from:number,to:number){
     const bounds=hit.element.getBoundingClientRect();
     const scale=bounds.width/hit.width;
     const x=caretX(hit,from),left=bounds.left+x*scale;
-    if(to===undefined){
-      trialPaperValue.style.left=left+'px';
-      trialPaperValue.style.top=Math.max(0,Math.min(innerHeight-1,bounds.top))+'px';
-    }
     if(bounds.bottom<=0||bounds.top>=innerHeight)return;
     const span=element('span');
-    Object.assign(span.style,{left:left+'px',top:bounds.top+'px',height:bounds.height+'px'});
-    if(to===undefined)span.className='paper-caret';
-    else span.style.width=(caretX(hit,to)-x)*scale+'px';
+    place(span,left,bounds.top,bounds.height);
+    span.style.width=(caretX(hit,to)-x)*scale+'px';
     marks.append(span);
   }
-  if(start!==end)for(const hit of lines){
+  for(const hit of lines){
     if(hit.edit.end>start&&hit.edit.start<end)mark(hit,Math.max(start,hit.edit.start),Math.min(end,hit.edit.end));
   }
-  mark(caret,cursor);
+  if(caretBounds.bottom>0&&caretBounds.top<innerHeight){
+    place(paperCaret,left,caretBounds.top,caretBounds.height);marks.append(paperCaret);
+  }
   paperMarkers.replaceChildren(marks);
 }
 function schedulePaperPosition(){
@@ -3766,7 +3782,7 @@ function endPaperDrag(event:PointerEvent){
 }
 window.addEventListener('pointerup',endPaperDrag);
 window.addEventListener('pointercancel',endPaperDrag);
-const markSources=new WeakMap<SVGElement,FieldMark[]>();
+const markSources=new WeakMap<SVGElement,DrawPage>();
 let formSelection:{key:string;label:string}|undefined;
 let waitingPaperField:string|undefined;
 function setWaitingPaperField(key?:string){
@@ -3779,6 +3795,7 @@ function drawFormSelection(sheet:SVGElement){
   sheet.querySelectorAll('.form-field-mark').forEach(mark=>mark.remove());
   if(printAccurate||!formSelection)return;
   const {key}=formSelection;
+  const geometry=markSources.get(sheet);
   const hits=sheet.querySelectorAll<SVGRectElement>('[data-trial-key="'+CSS.escape(key)+'"]');
   const fields=new Map<string,{xPt:number;yPt:number;widthPt:number;heightPt:number}[]>();
   for(const hit of hits){
@@ -3787,14 +3804,21 @@ function drawFormSelection(sheet:SVGElement){
     fields.get(occurrence)!.push({xPt:hit.x.baseVal.value,yPt:hit.y.baseVal.value,widthPt:hit.width.baseVal.value,heightPt:hit.height.baseVal.value});
   }
   for(const [occurrence,boxes] of fields){
-    const shape=paperFieldShape(boxes);
     const group=svg('g',{'aria-hidden':'true'});
     group.classList.add('form-field-mark');group.dataset.markKey=key;group.dataset.fieldFrame=occurrence;
     group.toggleAttribute('data-pending',waitingPaperField===key);
-    group.append(svg('path',{d:shape.fill,class:'field-frame-fill'}),svg('path',{d:shape.outline,class:'field-frame-outline'}));
+    const neighbors=[...(geometry?.lines??[]).filter(line=>line.edit?.occurrence!==occurrence),...(geometry?.sampleImages??[])];
+    const box=paperFieldBox(boxes,neighbors);
+    if(box){
+      group.append(svg('rect',{x:box.xPt,y:box.yPt,width:box.widthPt,height:box.heightPt,
+        rx:.6,class:'field-frame-box'}));
+    }else{
+      const shape=paperFieldShape(boxes);
+      group.append(svg('path',{d:shape.outline,class:'field-frame-outline'}));
+    }
     sheet.append(group);
   }
-  const marks=fields.size?[]:(markSources.get(sheet)??[]).filter(mark=>mark.keys.includes(key));
+  const marks=fields.size?[]:(geometry?.formMarks??[]).filter(mark=>mark.keys.includes(key));
   for(const mark of marks){
     const box=svg('rect',{x:mark.xPt-1,y:mark.yPt-1,width:Math.max(9,mark.widthPt)+2,
       height:Math.max(6,mark.heightPt)+2,rx:1,'aria-hidden':'true'});
@@ -3914,6 +3938,7 @@ function showPage(page:DrawPage,index:number) {
 function mountTrialHits(sheet:SVGElement,page:DrawPage,index:number){
   sheet.querySelector('.trial-hit-layer')?.remove();
   const hits=svg('g',{class:'trial-hit-layer'});
+  const byOccurrence=new Map<string,PaperHit[]>();
   for(const line of page.lines){
     const edit=line.edit;
     if(printAccurate||!edit||trialForm?.read(edit.key)===undefined)continue;
@@ -3925,6 +3950,8 @@ function mountTrialHits(sheet:SVGElement,page:DrawPage,index:number){
     if(edit.blank)hit.classList.add('trial-field-blank');
     const record:PaperHit={element:hit,edit,pageIndex:index,width,left,stops:paperCaretStops(edit,line.widthPt) as [number,number][]};
     hit.classList.add('trial-field-hit');trialHits.set(hit,record);
+    if(!byOccurrence.has(edit.occurrence))byOccurrence.set(edit.occurrence,[]);
+    byOccurrence.get(edit.occurrence)!.push(record);
     hit.dataset.trialKey=edit.key;hit.dataset.trialOccurrence=edit.occurrence;hit.dataset.start=String(edit.start);hit.dataset.end=String(edit.end);
     hit.addEventListener('pointerdown',event=>{
       if(event.pointerType!=='mouse'||event.button!==0||paperInteractionBlocked)return;
@@ -3942,7 +3969,7 @@ function mountTrialHits(sheet:SVGElement,page:DrawPage,index:number){
     });
     hits.append(hit);
   }
-  sheet.append(hits);markSources.set(sheet,page.formMarks??[]);drawFormSelection(sheet);
+  sheet.append(hits);hitsBySheet.set(sheet,byOccurrence);markSources.set(sheet,page);drawFormSelection(sheet);
 }
 let pageSlots:HTMLElement[]=[];
 let pageObserver:IntersectionObserver|undefined;

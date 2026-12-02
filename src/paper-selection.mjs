@@ -40,6 +40,25 @@ export function advancesPaperEdit(run,before,after){
     head.startsWith(old)&&next.length<old.length&&old.startsWith(next);
 }
 
+// The visible box may enclose the short last line, provided it stays within
+// the text column and contains no other content of the document.
+export function paperFieldBox(boxes,neighbors){
+  if(boxes.length===1)return boxes[0];
+  const lines=[...boxes].sort((a,b)=>a.yPt-b.yPt);
+  const right=box=>box.xPt+box.widthPt,bottom=box=>box.yPt+box.heightPt;
+  const epsilon=0.002;
+  for(let i=1;i<lines.length;i++){
+    const before=lines[i-1],after=lines[i];
+    if(after.yPt<=before.yPt||after.yPt-bottom(before)>Math.min(before.heightPt,after.heightPt)/2||
+        Math.min(right(before),right(after))-Math.max(before.xPt,after.xPt)<=epsilon)return;
+  }
+  const xPt=Math.min(...lines.map(box=>box.xPt)),yPt=lines[0].yPt;
+  const xEnd=Math.max(...lines.map(right)),yEnd=Math.max(...lines.map(bottom));
+  if(neighbors.some(box=>Math.min(xEnd,right(box))-Math.max(xPt,box.xPt)>epsilon&&
+    Math.min(yEnd,bottom(box))-Math.max(yPt,box.yPt)>epsilon))return;
+  return {xPt,yPt,widthPt:xEnd-xPt,heightPt:yEnd-yPt};
+}
+
 // Build one contour from measured line spans. Draw only exposed edges at the
 // join so wrapped lines keep their actual widths without a border between them.
 export function paperFieldShape(boxes){

@@ -173,6 +173,7 @@ let roots:Outline[] = [], outlines=new Map<string,Outline>();
 const expanded=new Map<string,boolean>();
 const history:{definition:Definition;selection:Ref}[]=[];
 let previewInputsPending=false;
+let frameInputInvalid=false;
 let isSaving = false, isLoading = false, hasConflict = false, showingPreview = false;
 let trialBase:{previewId:string;trial:Trial;structure:number}|undefined;
 let preview: Preview | undefined, pendingPreview: AbortController | undefined, pageIndex = 0;
@@ -1435,7 +1436,8 @@ function updateDraftHeader(){
   previewTab.textContent=draft.readOnly&&canReview?'ตรวจร่าง / Preview':'ลองข้อมูล / Preview';
   saveDraft.hidden=directPreview||!!draft.readOnly||(showingPreview&&!dirty&&!isSaving);
   saveDraft.classList.toggle('primary',!showingPreview);
-  saveDraft.disabled=!dirty||isSaving||hasConflict||!!draft.readOnly;
+  saveDraft.disabled=!dirty||isSaving||hasConflict||!!draft.readOnly||frameInputInvalid;
+  saveDraft.title=frameInputInvalid?'แก้ค่ากรอบที่ไม่ถูกต้องก่อนบันทึกร่าง':'';
   saveDraft.textContent=isSaving?'กำลังบันทึก…':pendingSave?'ลองบันทึกอีกครั้ง':'บันทึกร่าง';
   reviewButton.hidden=!canReview||!showingPreview;
   reviewButton.disabled=!canReview||!!draft.reviewBlocked||dirty||isSaving||hasConflict||reviewButton.dataset.locked==='true';
@@ -1445,6 +1447,13 @@ function updateDraftHeader(){
   compareSaved.disabled=dirty||isSaving||hasConflict||!draft.revision;
   compareSaved.title=compareSaved.disabled?'บันทึกร่างก่อนทาบ':'เทียบโครงที่บันทึกกับรุ่นที่ระบบรับงานใช้อยู่';
   workbar.hidden=false;
+}
+function updatePreviewAvailability(dirty=isDirty()||!!pendingSave){
+  previewTab.disabled=personalPreviewUnavailable||previewInputsPending||((dirty||!templateId)&&!workingPreview())||isSaving||hasConflict||frameInputInvalid;
+  previewTab.title=personalPreviewUnavailable?'Preview ยังไม่พร้อมใช้งานในพื้นที่ส่วนตัว':
+    previewInputsPending?'กำลังเตรียมพื้นหลังและข้อมูลตัวอย่าง':
+    frameInputInvalid?'แก้ค่ากรอบที่ไม่ถูกต้องก่อนลองข้อมูล':
+    previewTab.disabled?'บันทึกโครงก่อนลองข้อมูล':workingPreview()?'ดูโครงที่แก้ก่อนบันทึก':'ลองค่าตัวแปรบนกระดาษเสมือน';
 }
 function refreshButtons(){
   const dirty=isDirty()||!!pendingSave;
@@ -1456,10 +1465,7 @@ function refreshButtons(){
   q<HTMLButtonElement>('undo-structure').disabled=isSaving||hasConflict||!history.length;
   q<HTMLButtonElement>('discard-structure').disabled=isSaving||!!pendingSave||hasConflict||!savedDefinition;
   q<HTMLButtonElement>('add-section').disabled=isSaving||hasConflict||!!draft.readOnly;
-  previewTab.disabled=personalPreviewUnavailable||previewInputsPending||((dirty||!templateId)&&!workingPreview())||isSaving||hasConflict;
-  previewTab.title=personalPreviewUnavailable?'Preview ยังไม่พร้อมใช้งานในพื้นที่ส่วนตัว':
-    previewInputsPending?'กำลังเตรียมพื้นหลังและข้อมูลตัวอย่าง':
-    previewTab.disabled?'บันทึกโครงก่อนลองข้อมูล':workingPreview()?'ดูโครงที่แก้ก่อนบันทึก':'ลองค่าตัวแปรบนกระดาษเสมือน';
+  updatePreviewAvailability(dirty);
   save.disabled=dirty||isSaving||hasConflict||!templateId||!!draft.readOnly;
   input.readOnly=dirty||isSaving||!!draft.readOnly;
   if(selection){showActions(selection);refreshStylePanel();}
@@ -1590,20 +1596,22 @@ function ask(title:string, fields:FormField[], run:(values:Record<string,string>
   setup?.(controls);
   dialog.showModal();
 }
-function stage(change:Change){
+function stage(change:Change,recordUndo=true){
   if(isSaving||hasConflict||draft.readOnly)return;
   const result=applyStructureChange(draft.definition,change);
   if(change.kind==='format'&&formatWorkspace){
     formatWorkspace=result.selection;
     sectionSheets.clear();paperNodes.clear();
   }
-  stageDefinition(result.definition,result.selection,change.kind);
+  stageDefinition(result.definition,result.selection,change.kind,recordUndo);
 }
-function stageDefinition(definition:Definition,keep:Ref,action:string){
+function stageDefinition(definition:Definition,keep:Ref,action:string,recordUndo=true){
   if(isSaving||hasConflict||draft.readOnly)return;
   const started=performance.now();
-  history.push({definition:draft.definition,selection:selection!.ref});
-  if(history.length>20)history.shift();
+  if(recordUndo){
+    history.push({definition:draft.definition,selection:selection!.ref});
+    if(history.length>20)history.shift();
+  }
   cancelPreview();
   showDraft({...draft,definition},keep);
   status.textContent=workingPreview()?'แก้บนกระดาษแล้ว · เปิด Preview ได้ก่อนบันทึก':'แก้บนกระดาษแล้ว · กดบันทึกร่างก่อนเปิด Preview';
@@ -1860,23 +1868,33 @@ function askBinding(item:Outline){
 function displayLength(value:Length){return new Intl.NumberFormat('th-TH',{maximumFractionDigits:3}).format(value.value)+' '+value.unit;}
 const frameInspector=q<HTMLFormElement>('frame-inspector');
 let inspectedFrame:Outline|undefined;
+let applyingFrameInput=false;
+function setFrameInputInvalid(invalid:boolean){
+  if(frameInputInvalid===invalid)return;
+  frameInputInvalid=invalid;
+  updateDraftHeader();
+  updatePreviewAvailability();
+}
 function showFrameInspector(item:Outline){
   const editable=item.type==='frame'&&Boolean(item.ref.band)&&creationMode()&&!draft.readOnly;
   frameInspector.hidden=!editable;
   if(!editable){
     inspectedFrame=undefined;
     frameInspector.replaceChildren();
-    frameInspector.onsubmit=null;
+    frameInspector.oninput=frameInspector.onchange=null;
+    setFrameInputInvalid(false);
     return;
   }
   const locked=isSaving||hasConflict;
-  if(item===inspectedFrame){
+  const sameFrame=inspectedFrame&&refKey(inspectedFrame.ref)===refKey(item.ref);
+  if(item===inspectedFrame||(applyingFrameInput&&sameFrame)){
+    inspectedFrame=item;
     frameInspector.querySelector('fieldset')!.disabled=locked;
     return;
   }
-  const sameFrame=inspectedFrame&&refKey(inspectedFrame.ref)===refKey(item.ref);
   const showAdvanced=sameFrame&&frameInspector.querySelector('details')?.open;
   inspectedFrame=item;
+  setFrameInputInvalid(false);
   const props=item.node?.props,fixed=!item.node?.childIds?.length;
   const display=(length?:Length,fallback='')=>length?String(Number(lengthInPoints(length).toFixed(8))):fallback;
   const fields=[
@@ -1907,50 +1925,72 @@ function showFrameInspector(item:Outline){
   }
   const advanced=element('details');advanced.className='frame-inspector-advanced';advanced.open=Boolean(showAdvanced);
   advanced.append(element('summary','ระยะขอบด้านใน'),fieldGrid(fields.slice(4)));
-  const feedback=element('p');feedback.className='frame-inspector-feedback';feedback.setAttribute('role','status');
-  const footer=element('div');footer.className='frame-inspector-footer';
-  const apply=element('button','ใช้กับกรอบนี้');apply.type='submit';apply.className='primary';
-  footer.append(apply,feedback);
+  const feedback=element('p');feedback.id='frame-inspector-feedback';feedback.className='frame-inspector-feedback';
+  feedback.setAttribute('role','status');
+  const note=element('p','เห็นผลบนกระดาษทันที กดบันทึกร่างเมื่อแก้เสร็จ');note.className='frame-inspector-note';
   const options=element('fieldset');options.disabled=locked;
-  options.append(fieldGrid(fields.slice(0,4)),advanced,footer);
+  options.append(fieldGrid(fields.slice(0,4)),advanced,note,feedback);
   frameInspector.replaceChildren(heading,description,options);
-  frameInspector.onsubmit=event=>{
-    event.preventDefault();
-    if(isSaving||hasConflict||draft.readOnly||selection!==item)return;
-    const values=Object.fromEntries([...controls].map(([key,control])=>[key,control.value.trim()]));
-    if(fields.every(field=>values[field.key]===field.value)){
-      feedback.textContent='ค่าของกรอบยังเหมือนเดิม';
-      delete feedback.dataset.error;
+  frameInspector.onsubmit=event=>event.preventDefault();
+  let applied=Object.fromEntries(fields.map(field=>[field.key,field.value]));
+  let lastEdit:{control:HTMLInputElement;definition:Definition}|undefined;
+  let invalidControl:HTMLInputElement|undefined;
+  function showError(control?:HTMLInputElement,message=''){
+    if(invalidControl!==control){
+      invalidControl?.removeAttribute('aria-invalid');
+      invalidControl?.removeAttribute('aria-describedby');
+      control?.setAttribute('aria-invalid','true');
+      control?.setAttribute('aria-describedby',feedback.id);
+      invalidControl=control;
+    }
+    if(feedback.textContent!==message)feedback.textContent=message;
+    if(message)feedback.dataset.error='true';
+    else delete feedback.dataset.error;
+    setFrameInputInvalid(Boolean(message));
+  }
+  const update=(event:Event)=>{
+    const control=event.target;
+    const current=inspectedFrame;
+    if(!(control instanceof HTMLInputElement)||!current||selection!==current||isSaving||hasConflict||draft.readOnly)return;
+    const invalid=[...controls.values()].find(input=>!input.validity.valid);
+    if(invalid){
+      showError(invalid,invalid.validity.valueMissing?'กรุณากรอกค่าในช่องที่ระบุ':'กรุณากรอกตัวเลขตั้งแต่ 0 ขึ้นไป');
       return;
     }
+    const values=Object.fromEntries([...controls].map(([key,input])=>[key,
+      input.type==='number'&&input.value!==''?String(Number(input.value)):input.value]));
+    if(fields.every(field=>values[field.key]===applied[field.key])){showError();return;}
+    const currentProps=current.node?.props;
     const length=(key:string,prior?:Length,fallback='')=>{
       const value=values[key];
       return !value||value===display(prior,fallback)?prior:{unit:'pt' as const,value:Number(value)};
     };
-    const width=values.width?length('width',props?.width):undefined;
-    const height=values.height?length('height',fixed?props?.height:props?.minHeight):undefined;
-    const stroke=length('stroke',props?.border?.width,'0.5');
+    const width=values.width?length('width',currentProps?.width):undefined;
+    const height=values.height?length('height',fixed?currentProps?.height:currentProps?.minHeight):undefined;
+    const stroke=length('stroke',currentProps?.border?.width,'0.5');
     const color=values.borderColor.slice(1).toUpperCase();
-    const borderColor=color===(props?.border?.color??'000000').toUpperCase()?props?.border?.color:color;
+    const borderColor=color===(currentProps?.border?.color??'000000').toUpperCase()?currentProps?.border?.color:color;
     const padding=Object.fromEntries(paddingSides.flatMap(side=>{
-      const value=length(side,props?.padding?.[side],'0');
+      const value=length(side,currentProps?.padding?.[side],'0');
       return value?[[side,value]]:[];
     }));
-    const focused=frameInspector.contains(document.activeElement);
+    const recordUndo=lastEdit?.control!==control||lastEdit.definition!==draft.definition;
+    applyingFrameInput=true;
     try{
-      stage({kind:'frame-geometry',at:item.ref,geometry:{
+      stage({kind:'frame-geometry',at:current.ref,geometry:{
         ...(width?{width}:{}),...(height?(fixed?{height}:{minHeight:height}):{}),
         ...(Object.keys(padding).length?{padding}:{}),
         ...(stroke||borderColor?{border:{...(stroke?{width:stroke}:{}),...(borderColor?{color:borderColor}:{})}}:{}),
-      }});
-      const status=frameInspector.querySelector('.frame-inspector-feedback');
-      if(status)status.textContent='ใช้กับร่างแล้ว · กดบันทึกร่างเพื่อเก็บการแก้ไข';
-      if(focused)frameInspector.querySelector<HTMLButtonElement>('[type=submit]')?.focus({preventScroll:true});
+      }},recordUndo);
+      applied=values;
+      lastEdit={control,definition:draft.definition};
+      showError();
     }catch(error){
-      feedback.dataset.error='true';
-      feedback.textContent=error instanceof Error?error.message:'แก้กรอบไม่สำเร็จ';
-    }
+      showError(control,error instanceof Error?error.message:'แก้กรอบไม่สำเร็จ');
+    }finally{applyingFrameInput=false;}
   };
+  frameInspector.oninput=frameInspector.onchange=update;
+  options.addEventListener('focusout',event=>{if(lastEdit?.control===event.target)lastEdit=undefined;});
 }
 function focusFrameInspector(){
   q('item-view').click();
@@ -3298,7 +3338,7 @@ sessionForm.addEventListener('submit',async event=>{
   finally{signingIn=false;submit.disabled=false;}
 });
 async function saveStructure(){
-  if((!isDirty()&&!pendingSave)||isSaving||hasConflict||draft.readOnly)return;
+  if((!isDirty()&&!pendingSave)||isSaving||hasConflict||draft.readOnly||frameInputInvalid)return;
   const started=performance.now(), keep=selection?.ref;
   isSaving=true;refreshButtons();
   status.textContent='กำลังตรวจโครงกับ Core และบันทึก…';

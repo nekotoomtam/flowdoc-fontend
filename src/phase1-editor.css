@@ -1055,27 +1055,13 @@ body:not(.library-paper) #editor #tree {
 #frame-inspector .frame-inspector-advanced[open]>summary {
   margin-block-end:6px;
 }
-#frame-inspector .frame-inspector-footer {
-  display:flex;
-  align-items:center;
-  justify-content:flex-end;
-  flex-wrap:wrap;
-  gap:6px 8px;
-}
-#frame-inspector .frame-inspector-footer button {
-  min-height:34px;
-  padding:5px 10px;
-  border:1px solid var(--ui-primary-bg);
-  border-radius:6px;
-  background:var(--ui-primary-bg);
-  color:var(--ui-primary-ink);
-  font-weight:600;
-}
-#frame-inspector .frame-inspector-footer button:disabled {
-  opacity:.6;
+#frame-inspector .frame-inspector-note {
+  margin:0;
+  color:var(--muted);
+  font-size:12px;
+  line-height:1.45;
 }
 #frame-inspector .frame-inspector-feedback {
-  flex:1 1 110px;
   margin:0;
   color:var(--muted);
   font-size:12px;
@@ -1090,8 +1076,7 @@ body:not(.library-paper) #editor #tree {
 }
 
 @media(max-width:800px) {
-  #frame-inspector .frame-inspector-field :is(select,input:not([type=checkbox],[type=radio])),
-  #frame-inspector .frame-inspector-footer button {
+  #frame-inspector .frame-inspector-field :is(select,input:not([type=checkbox],[type=radio])) {
     min-height:44px;
   }
 }

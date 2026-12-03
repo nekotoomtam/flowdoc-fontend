@@ -17,7 +17,8 @@ export type DocNode = {
   props?:{outline?:boolean;areaId?:string;verticalAlign?:string;colSpan?:number;rowSpan?:number;columnIndex?:number;
     anchorId?:unknown;headerRowCount?:number;repeatHeaderRows?:boolean;allowBreak?:boolean;textStyleId?:string;heightMode?:'content'|'fixed';
     borders?:Partial<Record<TableEdge,Stroke>>;borderStyle?:StrokeStyle;
-    width?:Length;height?:Length;gap?:Length;borderWidth?:Length;borderColor?:string;headerFillColor?:string;fillColor?:string;
+    width?:Length;height?:Length;minHeight?:Length;gap?:Length;border?:{width?:Length;color?:string};
+    borderWidth?:Length;borderColor?:string;headerFillColor?:string;fillColor?:string;
     textAlign?:string;align?:string;color?:string;thickness?:Length;spaceBefore?:Length;spaceAfter?:Length;padding?:CellPadding;source?:{scope:string;key:string}};
   rowIds?:string[];cellIds?:string[];childIds?:string[];
   columns?:{width?:Length;childIds?:string[];weight?:number}[];children?:Inline[];

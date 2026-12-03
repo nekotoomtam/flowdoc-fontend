@@ -174,6 +174,45 @@ function mixedGlyphParts(line,ranges){
   });
 }
 
+function frameInputZones(resolved,draw,sourceFor,lines,mixedLines){
+  const insideFrame=new Map();
+  for(const section of resolved.sections)for(const band of [section.header,section.footer]){
+    for(const frame of Object.values(band?.nodes??{})){
+      if(frame.type!=='frame')continue;
+      const containing=frame.childIds.flatMap(id=>(sourceFor(id)?.block.children??[])
+        .filter(child=>child.type==='field-ref').map(()=>id));
+      if(containing.length===1)insideFrame.set(containing[0],frame.id);
+    }
+  }
+  if(!insideFrame.size)return [];
+  return draw.pages.map(page=>{
+    const targets=new Map(),edges=new Map();
+    for(const command of page.commands){
+      const id=insideFrame.get(command.nodeId);
+      if(id===undefined||targets.has(id))continue;
+      const edit=lines.get(command)??mixedLines.get(command)?.find(piece=>piece.edit)?.edit;
+      if(edit)targets.set(id,{key:edit.key,occurrence:edit.occurrence});
+    }
+    for(const edge of page.borders??[]){
+      if(!targets.has(edge.nodeId))continue;
+      if(!edges.has(edge.nodeId))edges.set(edge.nodeId,[]);
+      edges.get(edge.nodeId).push(edge);
+    }
+    const hits=[];
+    for(const [id,bounds] of edges){
+      if(bounds.length!==4)continue;
+      const horizontal=bounds.filter(edge=>edge.y1Pt===edge.y2Pt&&edge.x1Pt!==edge.x2Pt);
+      const vertical=bounds.filter(edge=>edge.x1Pt===edge.x2Pt&&edge.y1Pt!==edge.y2Pt);
+      if(horizontal.length!==2||vertical.length!==2)continue;
+      const xPt=Math.min(...vertical.map(edge=>edge.x1Pt)),yPt=Math.min(...horizontal.map(edge=>edge.y1Pt));
+      const widthPt=Math.max(...vertical.map(edge=>edge.x1Pt))-xPt,heightPt=Math.max(...horizontal.map(edge=>edge.y1Pt))-yPt;
+      if([xPt,yPt,widthPt,heightPt].every(Number.isFinite)&&widthPt>0&&heightPt>0)
+        hits.push({...targets.get(id),xPt,yPt,widthPt,heightPt});
+    }
+    return hits;
+  });
+}
+
 export function trialBindings(definition,resolved,sample,draw,openOccurrence){
   const {sourceFor,inputPath}=sourceFields(definition,resolved);
   const contexts=new Map(),cache=new Map(),mixedCache=new Map(),lines=new Map(),mixedLines=new Map(),locations=new Map();
@@ -305,5 +344,5 @@ export function trialBindings(definition,resolved,sample,draw,openOccurrence){
     }
     formMarks.push(marks);
   }
-  return {lines,mixedLines,locations,tab,fieldPages,formMarks};
+  return {lines,mixedLines,locations,tab,fieldPages,formMarks,frameHits:frameInputZones(resolved,draw,sourceFor,lines,mixedLines)};
 }

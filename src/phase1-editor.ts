@@ -20,7 +20,7 @@ import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 import type {Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
 
 import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
-import {tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
+import {paperSizes,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
 type Draft = {excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
@@ -28,6 +28,7 @@ type Outline = {id:string;ref:Ref;label:string;type:string;section:Section;forma
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
 type DrawPage = {
   formMarks?:FieldMark[];
+  frameHits?:{key:string;occurrence:string;xPt:number;yPt:number;widthPt:number;heightPt:number}[];
   widthPt: number; heightPt: number; backgroundColor: string; sectionDefinitionId?:string;
   sampleImages?: {xPt:number; yPt:number; widthPt:number; heightPt:number; color?:string; resourceId?:string}[];
   glyphs?:Record<string,string>;
@@ -399,7 +400,6 @@ function drawBranch(items: Outline[], depth = 0) {
   }
   return list;
 }
-const paperSizes:Record<string,[number,number]>={A4:[595.276,841.89],A3:[841.89,1190.551],Letter:[612,792],Legal:[612,1008]};
 let sampleView=false;
 let caret:{item:Outline;offset:number}|undefined;
 function tagLabel(part:Outline){
@@ -1858,6 +1858,44 @@ function askBinding(item:Outline){
   });
 }
 function displayLength(value:Length){return new Intl.NumberFormat('th-TH',{maximumFractionDigits:3}).format(value.value)+' '+value.unit;}
+function editFrame(item:Outline){
+  const props=item.node?.props, fixed=!item.node?.childIds?.length;
+  const display=(length?:Length,fallback='')=>length?String(Number(lengthInPoints(length).toFixed(8))):fallback;
+  const fields:FormField[]=[
+    {key:'width',label:'ความกว้าง (pt)',numeric:true,value:display(props?.width)},
+    {key:'height',label:fixed?'ความสูงคงที่ (pt)':'ความสูงขั้นต่ำ (pt)',numeric:true,value:display(fixed?props?.height:props?.minHeight)},
+    {key:'stroke',label:'ความหนาเส้นขอบ (pt)',numeric:true,value:display(props?.border?.width,'0.5')},
+    {key:'borderColor',label:'สีเส้นขอบ',value:'#'+(props?.border?.color??'000000').toLowerCase()},
+    ...paddingSides.map(side=>({key:side,label:'ขอบด้าน'+paddingNames[side]+' (pt)',numeric:true,value:display(props?.padding?.[side],'0')})),
+  ];
+  ask('แก้รูปแบบกรอบ',fields,values=>{
+    if(fields.every(field=>values[field.key]===field.value))return;
+    const length=(key:string,prior?:Length,fallback='')=>{
+      const value=values[key];
+      return !value||value===display(prior,fallback)?prior:{unit:'pt' as const,value:Number(value)};
+    };
+    const width=values.width?length('width',props?.width):undefined;
+    const height=values.height?length('height',fixed?props?.height:props?.minHeight):undefined;
+    const stroke=length('stroke',props?.border?.width,'0.5');
+    const color=values.borderColor.slice(1).toUpperCase();
+    const borderColor=color===(props?.border?.color??'000000').toUpperCase()?props?.border?.color:color;
+    const padding=Object.fromEntries(paddingSides.flatMap(side=>{
+      const value=length(side,props?.padding?.[side],'0');
+      return value?[ [side,value] ]:[];
+    }));
+    stage({kind:'frame-geometry',at:item.ref,geometry:{
+      ...(width?{width}:{}),...(height?(fixed?{height}:{minHeight:height}):{}),
+      ...(Object.keys(padding).length?{padding}:{}),
+      ...(stroke||borderColor?{border:{...(stroke?{width:stroke}:{}),...(borderColor?{color:borderColor}:{})}}:{}),
+    }});
+  },fixed?'เว้นความกว้างเพื่อใช้ตามพื้นที่ที่วาง':'เว้นความกว้างเพื่อใช้ตามพื้นที่ที่วาง และเว้นความสูงขั้นต่ำเพื่อขยายตามข้อความ',controls=>{
+    controls.get('width')!.required=false;
+    controls.get('height')!.required=fixed;
+    (controls.get('width') as HTMLInputElement).placeholder='ตามพื้นที่ที่วาง';
+    if(!fixed)(controls.get('height') as HTMLInputElement).placeholder='ตามข้อความ';
+    (controls.get('borderColor') as HTMLInputElement).type='color';
+  });
+}
 function editLineSpacing(item:Outline,side:'before'|'after'){
   if(isSaving||hasConflict||draft.readOnly)return;
   const before=side==='before';
@@ -2489,7 +2527,8 @@ function showActions(item:Outline){
     if(item.type==='format')part('format','จัดเนื้อหา ตัวแปร และการวนแถว');
     if(item.type==='header'||item.type==='footer')part('band','จัดเนื้อหาและรูปแบบหัว–ท้าย');
     if(item.node&&at.formatId)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId,formatId:at.formatId},'format','แก้รูปแบบ · '+item.label,item.id),'edit',false);
-    if(item.node&&at.band)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId,band:at.band},'band','แก้รูปแบบ · '+item.label,item.id),'edit',false);
+    if(item.type==='frame')add('แก้รูปแบบรายการนี้',()=>editFrame(item),'edit',false);
+    else if(item.node&&at.band)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId,band:at.band},'band','แก้รูปแบบ · '+item.label,item.id),'edit',false);
   }
   if(item.type!=='table-cell'){
     const label='ลบ '+itemType(item);
@@ -3690,18 +3729,18 @@ function schedulePaperPosition(){
   if(!paperEdit||paperPositionFrame)return;
   paperPositionFrame=requestAnimationFrame(()=>{paperPositionFrame=0;positionPaperEditor();});
 }
-function beginPaperEdit(edit:PreviewEdit,offset:number,index:number){
+function beginPaperEdit(edit:PreviewEdit,offset:number|'end',index:number){
   if(paperInteractionBlocked)return;
   const value=trialForm?.read(edit.key);
   if(value===undefined)return;
-  paperEdit={key:edit.key,occurrence:edit.occurrence,pageIndex:index,affinity:paperAffinity(edit,offset),exactInk:!canvasPreview&&!!(workerActive||probing)&&legacyWorker(),
+  paperEdit={key:edit.key,occurrence:edit.occurrence,pageIndex:index,affinity:offset==='end'?'before':paperAffinity(edit,offset),exactInk:!canvasPreview&&!!(workerActive||probing)&&legacyWorker(),
     composing:false,previous:edit.previous,next:edit.next};
   if(trialPaperValue.value!==value)trialPaperValue.value=value;
   const label=trialForm?.reveal(edit.key);if(label)void locateFormField(edit.key,label,false,index);
   trialPaperValue.setAttribute('aria-label',label?'พิมพ์บนกระดาษ · '+label:'พิมพ์บนกระดาษ');
   trialPaperValue.hidden=false;
-  offset=paperOffsets(edit.key,value,index).toInput(offset);
-  trialPaperValue.setSelectionRange(offset,offset);
+  const caret=offset==='end'?value.length:paperOffsets(edit.key,value,index).toInput(offset);
+  trialPaperValue.setSelectionRange(caret,caret);
   positionPaperEditor();
   trialPaperValue.focus({preventScroll:true});
 }
@@ -3996,6 +4035,16 @@ function mountTrialHits(sheet:SVGElement,page:DrawPage,index:number){
   sheet.querySelector('.trial-hit-layer')?.remove();
   const hits=svg('g',{class:'trial-hit-layer'});
   const byOccurrence=new Map<string,PaperHit[]>();
+  const frameLayer=svg('g',{'aria-hidden':'true'});
+  if(!printAccurate)for(const frame of page.frameHits??[]){
+    const hit=svg('rect',{class:'trial-frame-hit',x:frame.xPt,y:frame.yPt,width:frame.widthPt,height:frame.heightPt,fill:'transparent'});
+    hit.addEventListener('click',()=>{
+      const target=byOccurrence.get(frame.occurrence)?.at(-1);
+      if(target?.edit.key===frame.key)beginPaperEdit(target.edit,'end',index);
+    });
+    frameLayer.append(hit);
+  }
+  if(frameLayer.childElementCount)hits.append(frameLayer);
   for(const line of page.lines){
     const edit=line.edit;
     if(printAccurate||!edit||trialForm?.read(edit.key)===undefined)continue;

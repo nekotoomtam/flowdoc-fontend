@@ -104,6 +104,7 @@ function remember(index){
 function pageKey(cache,index,layout=JSON.stringify(cache.draw.pages[index])){
   const page=cache.draw.pages[index],bindings=cache.bindings;
   let source=layout+JSON.stringify(bindings.formMarks[index]);
+  if(bindings.frameHits[index]?.length)source+=JSON.stringify(bindings.frameHits[index]);
   for(const [lineIndex,command] of page.commands.entries()){
     const identity=previewCommandBindingIdentity(bindings,command);
     if(identity)source+=JSON.stringify([lineIndex,identity]);
@@ -112,7 +113,7 @@ function pageKey(cache,index,layout=JSON.stringify(cache.draw.pages[index])){
 }
 function paperInk(page){
   return JSON.stringify([page.widthPt,page.heightPt,page.backgroundColor,page.borders,page.fills,page.sampleImages,
-    page.formMarks,page.glyphs,page.lines.map(({edit,...line})=>line)]);
+    page.formMarks,page.frameHits,page.glyphs,page.lines.map(({edit,...line})=>line)]);
 }
 function projectedLayoutHash(cache,initial,initialIndex){
   const pages=cache.draw.pages.map((_,index)=>JSON.stringify(index===initialIndex?initial:projectTrialPage(cache,index)));
@@ -173,8 +174,7 @@ function watchEditingPage(revision,trial,definition,document,sample,paths){
         // while showing the newly closed body from this same Engine.
         const snapshot={...page,commands:[...page.commands,...footer],pageNumbering:previous.pageNumbering,
           countedPageNumber:previous.countedPageNumber};
-        const projected=projectTrialPage({draw:{pages:[snapshot]},bindings,paths,fonts:Object.keys(paths)},0);
-        projected.formMarks=bindings.formMarks[pageIndex];
+        const projected=projectTrialPage({draw:{pages:[snapshot]},bindings,paths,fonts:Object.keys(paths)},0,pageIndex);
         pages.push([pageIndex,projected]);
       }
       published=new Map(pages.map(([pageIndex,page])=>[pageIndex,paperInk(page)]));

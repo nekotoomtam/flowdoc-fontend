@@ -1,4 +1,4 @@
-export function projectTrialPage(cache,index){
+export function projectTrialPage(cache,index,bindingIndex=index){
   const {commands,images,...page}=cache.draw.pages[index];
   const glyphs=Object.create(null);
   const lines=commands.flatMap(command=>{
@@ -26,7 +26,8 @@ export function projectTrialPage(cache,index){
         ...(cache.sources?{sourceId:cache.sources[command.nodeId]?.sourceId}:{}),...(edit?{edit}:{})};
     });
   });
-  return {...page,sampleImages:images??[],glyphs,lines,formMarks:cache.bindings?.formMarks[index]};
+  const frameHits=cache.bindings?.frameHits?.[bindingIndex];
+  return {...page,sampleImages:images??[],glyphs,lines,formMarks:cache.bindings?.formMarks[bindingIndex],...(frameHits?.length?{frameHits}:{})};
 }
 
 export function previewCommandBindingIdentity(bindings,command){

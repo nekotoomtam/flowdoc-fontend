@@ -315,7 +315,8 @@ main{padding:0 14px 24px}
 .trial-input-scroll{min-height:0;overflow:auto;scrollbar-gutter:stable;padding:0 12px 9px}
 #trial-form>button[type=submit]{margin-top:7px;width:100%}
 @media(max-width:800px){.trial-input-scroll{max-height:65dvh}}
-.trial-field-hit{cursor:text}
+.trial-field-hit,.trial-frame-hit{cursor:text}
+.trial-frame-hit:hover{stroke:var(--paper-field-edge);stroke-width:1;vector-effect:non-scaling-stroke}
 .trial-field-hit:focus-visible{fill:var(--paper-field-wash);stroke:var(--paper-field-edge);stroke-width:1;outline:none}
 
 #preview-paper:empty{display:none}

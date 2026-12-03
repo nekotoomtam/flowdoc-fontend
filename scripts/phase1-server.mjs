@@ -114,6 +114,7 @@ function identifyTrialPages(draw,bindings,fonts){
     // Image URLs belong to one run and can expire. Keep these pages within that run.
     if(page.images?.length)return null;
     const digest=createHash('sha256').update(fontHash).update(layout).update(JSON.stringify(bindings.formMarks[index]));
+    if(bindings.frameHits[index]?.length)digest.update(JSON.stringify(bindings.frameHits[index]));
     for(const [lineIndex,command] of page.commands.entries()){
       const identity=previewCommandBindingIdentity(bindings,command);
       if(identity)digest.update(JSON.stringify([lineIndex,identity]));

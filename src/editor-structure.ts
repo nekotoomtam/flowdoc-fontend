@@ -7,6 +7,7 @@ export type Length = {unit:'pt'|'mm';value:number};
 export const paddingSides=['top','right','bottom','left'] as const;
 type CellPadding=Partial<Record<typeof paddingSides[number],Length>>;
 export const defaultCellPadding=4;
+export const paperSizes:Record<string,[number,number]>={A4:[210*72/25.4,297*72/25.4],A3:[297*72/25.4,420*72/25.4],Letter:[612,792],Legal:[612,1008]};
 export const lengthInPoints=(value:Length)=>value.unit==='mm'?value.value*72/25.4:value.value;
 export const tableEdges=['top','right','bottom','left','insideHorizontal','insideVertical','headerBottom'] as const;
 export type TableEdge=typeof tableEdges[number];
@@ -39,6 +40,7 @@ export type Definition = {nodeModelVersion:number;book:{defaultPageLayoutId:stri
   pageLayouts?:Record<string,{page:{size:string;orientation?:string;margin?:Partial<Record<'top'|'right'|'bottom'|'left',Length>>}}>;
   sections:Section[];areaFormats?:Record<string,Format>;globalSchema:Schema};
 export type Ref = {sectionId:string;formatId?:string;band?:'header'|'footer';nodeId?:string;part?:string};
+export type FrameGeometry=Pick<NonNullable<DocNode['props']>,'width'|'height'|'minHeight'|'padding'|'border'>;
 export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:string;format:string}
   | {kind:'format';at:Ref;key:string} | {kind:'node';at:Ref;type:string;source?:{scope:string;key:string};imageFrame?:{width:number;height:number;declare?:boolean};pageField?:'current'|'total'|'sectionTotal';position?:{anchor:string;side:'before'|'after'}}
   | {kind:'tag-style';at:Ref;style:InlineStyle} | {kind:'remove-tag';at:Ref}
@@ -49,6 +51,7 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'layout-column';at:Ref;action:'add-before'|'add-after'|'remove'|'weight';weight?:number}
   | {kind:'column-content';at:Ref;type:'text-block'|'line';text?:string}
   | {kind:'spacer-height';at:Ref;length:Length}
+  | {kind:'frame-geometry';at:Ref;geometry:FrameGeometry}
   | {kind:'rule-geometry';at:Ref;width:Length;thickness:Length;align:'left'|'center'|'right'}
   | {kind:'line-spacing';at:Ref;side:'before'|'after';length:Length}
   | {kind:'paint';at:Ref;property:'color'|'borderColor'|'fillColor';value:string}
@@ -511,6 +514,25 @@ function ensureCellContentWidth(table:DocNode,fragment:Fragment){
     }
   }
 }
+function frameAvailableWidth(def:Definition,section:Section,band:Band,fragment:Fragment,id:string){
+  const parent=owner(fragment,id);
+  if(parent?.type==='table-cell'){
+    const row=owner(fragment,parent.id),table=row&&owner(fragment,row.id);
+    const start=parent.props?.columnIndex??row?.cellIds?.indexOf(parent.id)??0;
+    const width=table?.columns?.slice(start,start+(parent.props?.colSpan??1))
+      .reduce((sum,column)=>sum+(column.width?lengthInPoints(column.width):0),0)??0;
+    const {left,right}=parent.props?.padding??{};
+    return width-(left?lengthInPoints(left):defaultCellPadding)-(right?lengthInPoints(right):defaultCellPadding);
+  }
+  if(parent?.type!=='columns')return 0;
+  const columns=parent.columns??[],lane=columns.find(column=>column.childIds?.includes(id));
+  const page=def.pageLayouts?.[section.pageLayoutId??def.book.defaultPageLayoutId]?.page;
+  const [short,long]=paperSizes[page?.size??'A4']??paperSizes.A4;
+  const left=band.placement?.left??page?.margin?.left,right=band.placement?.right??page?.margin?.right;
+  const gap=parent.props?.gap?lengthInPoints(parent.props.gap):0;
+  const available=(page?.orientation==='landscape'?long:short)-(left?lengthInPoints(left):0)-(right?lengthInPoints(right):0)-gap*(columns.length-1);
+  return available*(lane?.weight??1)/columns.reduce((sum,column)=>sum+(column.weight??1),0);
+}
 function moveToPageBand(def:Definition,change:Extract<Change,{kind:'to-band'}>):Ref{
   const {section,fragment:body,node}=resolve(def,change.at);
   if(change.at.band||change.at.formatId||!node||!body?.rootIds.includes(node.id))return fail('เลือกชิ้นงานระดับ Section');
@@ -801,6 +823,29 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     selection=change.at;
   }else if(change.kind==='to-band'){
     selection=moveToPageBand(def,change);
+  }else if(change.kind==='frame-geometry'){
+    const {section,node,fragment}=resolve(def,change.at);
+    const band=change.at.band&&section[change.at.band];
+    if(!band||!fragment||node?.type!=='frame')return fail('เลือกกรอบในหัวหรือท้ายกระดาษก่อน');
+    const {width,height,minHeight,padding,border}=change.geometry;
+    if(node.childIds?.length?height!==undefined:!height||minHeight!==undefined)
+      return fail('กรอบเปล่าใช้ความสูงคงที่ กรอบข้อความใช้ความสูงขั้นต่ำ');
+    for(const length of [width,height,minHeight])if(length){
+      layoutLength(length);
+      if(length.value===0)return fail('กรอกขนาดมากกว่า 0 pt หรือเว้นช่องที่ไม่บังคับ');
+    }
+    for(const length of Object.values(padding??{}))layoutLength(length);
+    const stroke=border?.width?lengthInPoints(border.width):.5;
+    if(border?.width)layoutLength(border.width);
+    if(stroke<.25||stroke>12||!Number.isInteger(stroke*8))return fail('ความหนาเส้นขอบตั้งแต่ 0.25 ถึง 12 pt เพิ่มทีละ 0.125 pt');
+    if(border?.color!==undefined&&!/^[0-9a-f]{6}$/i.test(border.color))return fail('สีเส้นขอบต้องเป็นรหัสสี 6 หลัก');
+    const available=frameAvailableWidth(def,section,band,fragment,node.id),extent=width?lengthInPoints(width):available;
+    const inset=(side:typeof paddingSides[number])=>padding?.[side]?lengthInPoints(padding[side]):0;
+    if(!Number.isFinite(available)||extent>available+1e-6)return fail('กรอบกว้างเกินพื้นที่คอลัมน์หรือเซลล์');
+    if(extent<=2*stroke+inset('left')+inset('right'))return fail('ความกว้างต้องเหลือพื้นที่ให้เนื้อหาหลังหักขอบในและเส้นขอบ');
+    if(height&&lengthInPoints(height)<2*stroke+inset('top')+inset('bottom'))return fail('ความสูงคงที่ต้องพอสำหรับขอบในและเส้นขอบ');
+    node.props={...change.geometry};
+    selection=change.at;
   }else if(change.kind==='rule-geometry'){
     const {node,fragment}=resolve(def,change.at);
     if(node?.type!=='line'||!fragment)return fail('เลือกเส้นก่อน');

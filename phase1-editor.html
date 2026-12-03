@@ -73,7 +73,7 @@
     <button type="button" data-panel="properties" aria-controls="editor-properties-panel" aria-pressed="false">คุณสมบัติ</button>
   </nav>
   <div class="grid" id="editor" data-panel="paper" inert hidden>
-    <section id="editor-tree-panel" class="panel" aria-label="โครงสร้างเอกสาร"><h2>โครงสร้างเอกสาร</h2><div class="structure-tools"><button id="add-section" type="button">+ เพิ่ม Section</button></div><div class="region-loading tree-loading" role="status" aria-label="กำลังโหลดโครงสร้าง"><i></i><i></i><i></i></div><div id="tree"></div></section>
+    <section id="editor-tree-panel" class="panel" aria-label="โครงสร้างเอกสาร"><h2>โครงสร้างเอกสาร</h2><div class="structure-tools"><button id="add-section" type="button">+ เพิ่ม Section</button><button id="show-spacing-columns" type="button" aria-controls="tree" aria-pressed="false" hidden>แสดงคอลัมน์เว้นระยะ</button></div><div class="region-loading tree-loading" role="status" aria-label="กำลังโหลดโครงสร้าง"><i></i><i></i><i></i></div><div id="tree"></div></section>
     <section id="editor-paper-panel" class="panel workspace" aria-label="กระดาษนิยาม"><div class="paper-toolbar"><div><h2>กระดาษนิยาม</h2></div><div class="paper-controls"><button id="zoom-fit" type="button" aria-pressed="false">พอดีหน้า</button><button id="zoom-width" type="button" aria-pressed="false" title="ขยายกระดาษให้เต็มความกว้างของพื้นที่แก้โครง">พอดีกว้าง</button><button id="zoom-out" type="button" aria-label="ย่อกระดาษ">−</button><span id="paper-zoom" title="Ctrl + ล้อเมาส์เพื่อซูมกระดาษ">75%</span><button id="zoom-in" type="button" aria-label="ขยายกระดาษ">+</button><button id="zoom-selection" type="button" disabled>ขยายจุดที่เลือก</button><button id="show-guides" type="button" aria-pressed="true">เส้นช่วยดูโครง</button><details class="paper-view-options"><summary>มุมมอง</summary><div class="paper-view-menu"><button id="show-handles" type="button" aria-pressed="false">แสดงจุดเลือก</button><p id="paper-zoom-help">Ctrl + ล้อเมาส์ ซูมตรงจุดที่ชี้<br>เมื่อโฟกัสกระดาษ Ctrl +/− ซูม · Ctrl 0 กลับ 100%</p><p id="guide-legend"><i class="legend-grid" aria-hidden="true"></i> ตาราง <i class="legend-spacing" aria-hidden="true"></i> ระยะเว้น</p></div></details></div></div>
 
       <div id="tag-tools" class="tag-tools" role="group" aria-label="เครื่องมือข้อความ" hidden>
@@ -117,6 +117,7 @@
       </div>
       <div class="inspector-scroll">
       <form id="frame-inspector" aria-labelledby="frame-inspector-title" hidden></form>
+      <form id="cell-inspector" aria-labelledby="cell-inspector-title" hidden></form>
       <div id="paragraph-style-choice" hidden><label>ใช้สไตล์ <select id="paragraph-style"></select></label> <button id="edit-used-style" type="button">แก้สไตล์นี้</button></div>
       <section id="binding-inspector" class="panel" hidden><h2>ตัวแปรที่ผูกไว้</h2><button id="binding-name" type="button" title="ชี้ช่องที่ผูกไว้บนกระดาษ"></button><button id="binding-return" type="button">◎ ชี้บนกระดาษ</button><div id="binding-targets"></div></section>
       <details class="inspector-group" open><summary>เครื่องมือของชิ้นที่เลือก</summary><div class="inspector-body">

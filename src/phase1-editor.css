@@ -15,6 +15,8 @@ nav button[aria-pressed=true],.tree-row [aria-current=true]{background:var(--sel
 aside{display:grid;gap:10px}.panel h2{font-size:16px}.panel p,.type{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 #tree,#variables{max-height:60vh;overflow:auto;margin-top:7px}
 .tree{list-style:none;margin:0;padding:0}.tree .tree{margin-left:11px;padding-left:4px;border-left:1px solid var(--line)}
+#tree:not([data-show-spacing-columns]) li[data-spacing-column]:not(:has(> .tree-row > button[aria-current=true])){display:none}
+#editor #show-spacing-columns[aria-pressed=true]{background:var(--sidebar-selection);color:var(--ui-sidebar-ink);border-color:var(--sidebar-selection-edge)}
 .tree-row{display:flex;align-items:center;gap:3px;min-width:0}.tree-row button{padding:3px 5px;border:none;text-align:left;overflow-wrap:anywhere;min-width:0}.toggle{flex:0 0 25px}.type{font-size:11px}
 .workspace{background:var(--workspace)}.workspace article{min-height:360px;padding:18px;margin:10px auto 2px;background:white;box-shadow:0 4px 12px color-mix(in srgb,var(--shadow-color) 12%,transparent)}
 .workspace article button{display:block;text-align:left;margin:4px 0;max-width:100%;overflow-wrap:anywhere}
@@ -982,7 +984,7 @@ body:not(.library-paper) #editor #tree {
   outline-offset:1px;
 }
 
-#frame-inspector {
+:is(#frame-inspector,#cell-inspector) {
   box-sizing:border-box;
   display:grid;
   gap:12px;
@@ -994,10 +996,10 @@ body:not(.library-paper) #editor #tree {
   background:var(--surface-subtle);
   color:var(--ui-content-ink);
 }
-#frame-inspector[hidden] {
+:is(#frame-inspector,#cell-inspector)[hidden] {
   display:none;
 }
-#frame-inspector fieldset {
+:is(#frame-inspector,#cell-inspector) fieldset {
   display:grid;
   gap:10px;
   min-width:0;
@@ -1005,24 +1007,24 @@ body:not(.library-paper) #editor #tree {
   padding:0;
   border:0;
 }
-#frame-inspector .frame-inspector-description {
+:is(#frame-inspector,#cell-inspector) :is(.frame-inspector-description,.cell-inspector-description) {
   margin:-9px 0 0;
   color:var(--muted);
   font-size:12px;
 }
-#frame-inspector .frame-inspector-heading {
+:is(#frame-inspector,#cell-inspector) :is(.frame-inspector-heading,.cell-inspector-heading) {
   margin:0;
   color:var(--ui-content-ink);
   font-size:14px;
   font-weight:700;
   line-height:1.4;
 }
-#frame-inspector .frame-inspector-grid {
+:is(#frame-inspector,#cell-inspector) :is(.frame-inspector-grid,.cell-inspector-grid) {
   display:grid;
   grid-template-columns:repeat(2,minmax(0,1fr));
   gap:9px;
 }
-#frame-inspector .frame-inspector-field {
+:is(#frame-inspector,#cell-inspector) :is(.frame-inspector-field,.cell-inspector-field) {
   display:grid;
   align-content:start;
   gap:4px;
@@ -1031,10 +1033,10 @@ body:not(.library-paper) #editor #tree {
   font-weight:600;
   line-height:1.4;
 }
-#frame-inspector .frame-inspector-field:has(select):first-child {
+:is(#frame-inspector,#cell-inspector) :is(.frame-inspector-field,.cell-inspector-field):has(select):first-child {
   grid-column:1/-1;
 }
-#frame-inspector .frame-inspector-field :is(select,input:not([type=checkbox],[type=radio])) {
+:is(#frame-inspector,#cell-inspector) :is(.frame-inspector-field,.cell-inspector-field) :is(select,input:not([type=checkbox],[type=radio])) {
   box-sizing:border-box;
   width:100%;
   min-width:0;
@@ -1047,14 +1049,14 @@ body:not(.library-paper) #editor #tree {
   font:inherit;
   font-weight:400;
 }
-#frame-inspector .frame-inspector-field input[type=color] {
+:is(#frame-inspector,#cell-inspector) :is(.frame-inspector-field,.cell-inspector-field) input[type=color] {
   padding:3px;
   cursor:pointer;
 }
-#frame-inspector .frame-inspector-field [aria-invalid=true] {
+:is(#frame-inspector,#cell-inspector) :is(.frame-inspector-field,.cell-inspector-field) [aria-invalid=true] {
   border-color:var(--error-edge);
 }
-#frame-inspector :is(input,select,summary,button):focus-visible {
+:is(#frame-inspector,#cell-inspector) :is(input,select,summary,button):focus-visible {
   outline:2px solid var(--focus);
   outline-offset:1px;
 }
@@ -1072,36 +1074,36 @@ body:not(.library-paper) #editor #tree {
 #frame-inspector .frame-inspector-advanced[open]>summary {
   margin-block-end:6px;
 }
-#frame-inspector .frame-inspector-note {
+:is(#frame-inspector,#cell-inspector) :is(.frame-inspector-note,.cell-inspector-note) {
   margin:0;
   color:var(--muted);
   font-size:12px;
   line-height:1.45;
 }
-#frame-inspector .frame-inspector-feedback {
+:is(#frame-inspector,#cell-inspector) :is(.frame-inspector-feedback,.cell-inspector-feedback) {
   margin:0;
   color:var(--muted);
   font-size:12px;
   line-height:1.45;
   overflow-wrap:anywhere;
 }
-#frame-inspector .frame-inspector-feedback:empty {
+:is(#frame-inspector,#cell-inspector) :is(.frame-inspector-feedback,.cell-inspector-feedback):empty {
   display:none;
 }
-#frame-inspector .frame-inspector-feedback[data-error=true] {
+:is(#frame-inspector,#cell-inspector) :is(.frame-inspector-feedback,.cell-inspector-feedback)[data-error=true] {
   color:var(--error);
 }
 
 @media(max-width:800px) {
-  #frame-inspector .frame-inspector-field :is(select,input:not([type=checkbox],[type=radio])) {
+  :is(#frame-inspector,#cell-inspector) :is(.frame-inspector-field,.cell-inspector-field) :is(select,input:not([type=checkbox],[type=radio])) {
     min-height:44px;
   }
 }
 @media(max-width:360px) {
-  #frame-inspector {
+  :is(#frame-inspector,#cell-inspector) {
     padding:10px;
   }
-  #frame-inspector .frame-inspector-grid {
+  :is(#frame-inspector,#cell-inspector) :is(.frame-inspector-grid,.cell-inspector-grid) {
     grid-template-columns:minmax(0,1fr);
   }
 }
@@ -1110,4 +1112,37 @@ body:not(.library-paper) #editor #tree {
   #visual-definition-dialog .visual-form-body {
     scrollbar-color:auto;
   }
+}
+
+#cell-inspector .paint-control {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:wrap;
+  width:100%;
+}
+#cell-inspector .paint-control legend {
+  color:var(--ui-content-ink);
+  font-weight:600;
+}
+#cell-inspector .paint-control :is(button,input) {
+  box-sizing:border-box;
+  width:26px;
+  height:26px;
+  min-width:26px;
+  padding:0;
+  border:1px solid var(--control-line);
+  border-radius:50%;
+}
+#cell-inspector .paint-control input {
+  background:var(--ui-panel);
+  border-radius:5px;
+  padding:2px;
+}
+#cell-inspector .paint-control :disabled {
+  opacity:.6;
+  cursor:default;
+}
+#cell-inspector .cell-inspector-feedback[data-error] {
+  color:var(--error);
 }

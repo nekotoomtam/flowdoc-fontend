@@ -471,7 +471,10 @@ function mapLiveParagraph(item:Outline){
   for(const part of item.children){
     if(part.type!=='field-ref')continue;
     const chip=liveLine.view.dom.querySelector<HTMLElement>('[data-field-id="'+CSS.escape(part.inline!.id!)+'"]');
-    if(chip)paperNodes.set(part,chip);
+    if(chip){
+      chip.dataset.paperRef=refKey(part.ref);
+      paperNodes.set(part,chip);
+    }
   }
 }
 type FamilyStyle={font?:{releaseId?:string}};
@@ -559,6 +562,16 @@ function activateParagraph(item:Outline,block:HTMLElement){
     }
     formatPicker.add(new Option('+ สร้างตัวแปรแล้วแทรก',':new'));
   }
+  function syncFieldSelection(fieldId:string|undefined){
+    if(liveHost!==host||!liveRef)return;
+    const paragraph=outlines.get(refKey(liveRef));
+    if(!paragraph)return;
+    const target=(fieldId&&paragraph.children.find(part=>part.type==='field-ref'&&part.inline?.id===fieldId))||paragraph;
+    if(target.type==='field-ref'&&q('styles-view').getAttribute('aria-pressed')==='true')q('item-view').click();
+    if(target===selection)return;
+    mapLiveParagraph(paragraph);
+    select(target,false);
+  }
   liveLine=mountWordParagraph(host,bold,tagSize,item.node!.children!,fields,(style?.font?.weight??0)>=700||style?.fontWeight==='bold',style?.fontSize?lengthInPoints(style.fontSize):16,()=>{
     const result=applyStructureChange(draft.definition,{kind:'paragraph-parts',at:item.ref,parts:liveLine!.parts()});
     const view=liveLine!.view;
@@ -578,7 +591,15 @@ function activateParagraph(item:Outline,block:HTMLElement){
     const weight=inline.bold===undefined?(base?.font?.weight??400):inline.bold?700:400;
     const slant=inline.italic===undefined?(base?.font?.style??'normal'):inline.italic?'italic':'normal';
     return available.some(face=>face.weight===weight&&face.style===slant);
-  },baseFamily:familyKey(item.node!.props?.textStyleId),baseColor:style?.color,baseUnderline:style?.underline});
+  },baseFamily:familyKey(item.node!.props?.textStyleId),baseColor:style?.color,baseUnderline:style?.underline},syncFieldSelection);
+  host.addEventListener('mousedown',event=>{
+    if(event.button!==0||event.shiftKey||event.altKey||event.ctrlKey||event.metaKey||
+      !liveLine||!liveLine.view.editable||liveLine.view.composing)return;
+    const fieldId=(event.target as Element).closest<HTMLElement>('[data-field-id]')?.dataset.fieldId;
+    if(!fieldId||!liveLine.selectField(fieldId))return;
+    event.preventDefault();event.stopPropagation();
+    syncFieldSelection(fieldId);
+  },true);
   mapLiveParagraph(item);updateTagTools(item);
 }
 function editableParagraph(item?:Outline){
@@ -1426,6 +1447,7 @@ async function readDraftContext(){
 function updateDraftHeader(){
   if(!draft||paperOnly||sharedPreview)return;
   const dirty=isDirty()||!!pendingSave;
+  q('structure-pending').hidden=directPreview||!!draft.readOnly||(showingPreview&&!dirty);
   const origin=draftContext?.source?'ร่างจากรุ่น '+draftContext.source:'ฉบับร่างปัจจุบัน';
   const state=accessLost?'ไม่มีสิทธิ์บันทึก':hasConflict?'มีฉบับใหม่กว่า':isSaving?'กำลังบันทึก':pendingSave?'รอยืนยันผลบันทึก':isDirty()?'มีการแก้ไขที่ยังไม่บันทึก':draft.revision?'บันทึกครั้งที่ '+draft.revision:'ยังไม่บันทึก';
   q('revision').textContent=[origin,state,draftContext?.active?'ระบบรับงานใช้รุ่น '+draftContext.active:''].filter(Boolean).join(' · ');
@@ -1459,11 +1481,10 @@ function refreshButtons(){
   const dirty=isDirty()||!!pendingSave;
   if(liveLine)liveLine.view.setProps({editable:()=>!isSaving&&!hasConflict&&!draft.readOnly});
   updateDraftHeader();
-  q('structure-pending').hidden=!dirty;
   if(dirty)window.addEventListener('beforeunload',confirmNavigation);
   else window.removeEventListener('beforeunload',confirmNavigation);
-  q<HTMLButtonElement>('undo-structure').disabled=isSaving||hasConflict||!history.length;
-  q<HTMLButtonElement>('discard-structure').disabled=isSaving||!!pendingSave||hasConflict||!savedDefinition;
+  q<HTMLButtonElement>('undo-structure').disabled=!dirty||isSaving||hasConflict||!history.length;
+  q<HTMLButtonElement>('discard-structure').disabled=!dirty||isSaving||!!pendingSave||hasConflict||!savedDefinition;
   q<HTMLButtonElement>('add-section').disabled=isSaving||hasConflict||!!draft.readOnly;
   updatePreviewAvailability(dirty);
   save.disabled=dirty||isSaving||hasConflict||!templateId||!!draft.readOnly;

@@ -10,7 +10,13 @@
         <span class="editor-crumb-trail"><a id="editor-library-link" href="/library.html?phase1=1">‹ คลังโครงเอกสาร</a></span>
       </div>
       <div class="editor-document-heading"><h1 id="title">กำลังเปิดโครงเอกสาร</h1><span id="editor-badge" hidden></span></div>
-      <p id="revision"></p>
+      <div class="editor-revision-row">
+        <p id="revision"></p>
+        <div id="structure-pending" role="group" aria-label="การแก้ไขร่าง" hidden>
+          <button id="undo-structure" type="button" disabled>ย้อนขั้นล่าสุด</button>
+          <button id="discard-structure" type="button" disabled>ทิ้งการแก้โครง</button>
+        </div>
+      </div>
     </div>
     <div class="editor-toolbar" id="editor-toolbar" hidden>
       <nav aria-label="โหมดเอกสาร"><button id="define-tab" type="button" aria-pressed="true" aria-controls="editor">แก้โครง</button><button id="preview-tab" type="button" aria-pressed="false" aria-controls="preview maersk-import-preview" disabled>ลองข้อมูล / Preview</button></nav>
@@ -20,10 +26,11 @@
         <button id="review-company-draft" type="button" aria-describedby="company-review-status" hidden disabled>ยืนยันตรวจร่าง</button>
       </div>
     </div>
-    <p id="company-review-status" role="status"></p>
-    <div id="structure-pending" class="structure-tools" role="group" aria-label="การแก้โครงที่ยังไม่บันทึก" hidden><button id="undo-structure" type="button">ย้อนขั้นล่าสุด</button><button id="discard-structure" type="button">ทิ้งการแก้โครง</button></div>
   </header>
-  <p id="status" role="status"></p>
+  <div class="editor-notices">
+    <p id="company-review-status" role="status"></p>
+    <p id="status" role="status"></p>
+  </div>
   <section id="draft-recovery" hidden>
     <p role="alert">สิทธิ์แก้ไขสิ้นสุดลงหรือโครงนี้ใช้ไม่ได้แล้ว การแก้ไขยังอยู่ในหน้านี้ กรุณาเก็บข้อความก่อนปิด</p>
     <label id="recovery-label" hidden>ข้อความจากย่อหน้าที่แก้ <textarea id="recovery-text" rows="3" readonly></textarea></label>

@@ -57,7 +57,7 @@ export function editParagraph(parts:Inline[],fields:{key:string;scope:string}[],
   dialog.showModal();mounted.view.focus();mounted.sync();
 }
 
-export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,size:HTMLInputElement,parts:Inline[],fields:{key:string;scope:string}[],baseBold:boolean,baseSize:number,onChange?:()=>void,paint?:{color:HTMLInputElement;underline:HTMLButtonElement;baseColor?:string;baseUnderline?:boolean;family?:HTMLSelectElement;baseFamily?:string;supportsFace?:(family:string|undefined,style:InlineStyle)=>boolean}){
+export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,size:HTMLInputElement,parts:Inline[],fields:{key:string;scope:string}[],baseBold:boolean,baseSize:number,onChange?:()=>void,paint?:{color:HTMLInputElement;underline:HTMLButtonElement;baseColor?:string;baseUnderline?:boolean;family?:HTMLSelectElement;baseFamily?:string;supportsFace?:(family:string|undefined,style:InlineStyle)=>boolean},onFieldSelection?:(id:string|undefined)=>void){
   const content=parts.flatMap(part=>paragraphNode(part)??[]);
   editor.style.fontSize=baseSize+'pt';editor.style.fontWeight=baseBold?'bold':'normal';
   const state=EditorState.create({schema,doc:schema.node('doc',null,[schema.node('paragraph',null,content)]),plugins:[
@@ -71,6 +71,10 @@ export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,siz
     }}),
     history(),keymap({'Mod-z':undo,'Mod-y':redo,'Mod-Shift-z':redo,Enter:(s,dispatch)=>{dispatch?.(s.tr.replaceSelectionWith(schema.node('br')));return true;}}),keymap(baseKeymap)
   ]});
+  function selectedField(selection:EditorState['selection']):string|undefined{
+    return selection instanceof NodeSelection&&selection.node.type===schema.nodes.field
+      ?selection.node.attrs.part.id:undefined;
+  }
   const view=new EditorView(editor,{state,attributes:{'aria-label':'ข้อความในย่อหน้า',role:'textbox'},handleTextInput(v,from,to,text){
     if(v.composing||!text.endsWith('}'))return false;
     const before=v.state.doc.resolve(from).parent.textBetween(0,v.state.doc.resolve(from).parentOffset,'\n','\uFFFC');
@@ -94,7 +98,16 @@ export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,siz
     const p=previous.attrs.part,style=format.isInSet(previous.marks)?.attrs.style;
     const raw=schema.text('{{'+p.key+'}',marks(undefined,style,p));
     event.preventDefault();v.dispatch(closeHistory(v.state.tr).replaceWith(pos-1,pos,raw));return true;
-  },dispatchTransaction(tr){view.updateState(view.state.apply(tr));sync();if(tr.docChanged)onChange?.();}});
+  },dispatchTransaction(tr){
+    const before=onFieldSelection?selectedField(view.state.selection):undefined;
+    view.updateState(view.state.apply(tr));
+    sync();
+    if(tr.docChanged)onChange?.();
+    if(onFieldSelection&&!view.composing){
+      const after=selectedField(view.state.selection);
+      if(before!==after||(tr.docChanged&&after))onFieldSelection(after);
+    }
+  }});
   function sync(){
     const sel=view.state.selection;
     const sample=sel instanceof NodeSelection?sel.node:sel.$from.nodeAfter??sel.$from.nodeBefore;

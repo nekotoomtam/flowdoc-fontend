@@ -33,7 +33,6 @@ aside{display:grid;gap:10px}.panel h2{font-size:16px}.panel p,.type{color:var(--
 .structure-tools{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin:6px 0}
 .structure-tools:empty{display:none}
 .structure-tools button{padding:4px 8px;font-size:13px}
-#structure-pending{padding:8px;border-radius:7px;background:var(--selection)}
 #structure-dialog{padding:16px}
 #editor-session-dialog{width:min(420px,calc(100% - 32px));padding:22px;border:1px solid var(--line);border-radius:12px;background:var(--ui-panel,var(--surface));color:var(--ui-content-ink,var(--ink))}
 #editor-session-dialog::backdrop{background:var(--modal-shade)}
@@ -89,8 +88,13 @@ main{padding:0 14px 24px}
 .editor-document-heading h1{font-size:21px;line-height:1.3;margin:2px 0;min-width:0;overflow-wrap:anywhere}
 #editor-badge{color:var(--muted);font-size:12px}
 .editor-title #revision,#company-review-status{margin:0;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
-.editor-title :is(#company-review-status,#structure-pending){grid-column:1/-1}
-#company-review-status:not(:empty){margin-top:5px}
+.editor-revision-row{display:flex;align-items:center;gap:4px 8px;min-width:0}
+.editor-revision-row:has(#structure-pending:not([hidden])) #revision{
+  min-width:0;block-size:2.8em;line-height:1.4;align-content:center;overflow:auto;scrollbar-width:thin
+}
+#structure-pending{display:flex;align-items:center;flex:none;gap:4px}
+#structure-pending button{min-height:32px;padding:3px 7px;font-size:12px}
+#company-review-status:not(:empty){margin-top:4px}
 .editor-toolbar,.editor-toolbar nav,.editor-work-actions{display:flex;align-items:center;flex-wrap:wrap}
 .editor-toolbar{justify-content:flex-end;gap:8px}
 .editor-toolbar nav{gap:3px;padding:3px;border:1px solid var(--line);border-radius:9px;background:var(--surface-subtle)}
@@ -102,6 +106,14 @@ main{padding:0 14px 24px}
 .paper-toolbar button{font-size:12px;padding:4px 7px}
 .paper-toolbar button[aria-pressed=true]{background:var(--selection)}
 #status:not(:empty){font-size:13px;margin:4px 0}
+body:not(.library-paper):is([data-editor-opening],:has(#editor:not([hidden]))) .editor-notices{
+  display:flex;align-items:flex-start;gap:4px 12px;flex:none;block-size:1.65rem;margin-block:4px;overflow:auto;scrollbar-width:thin;overflow-wrap:anywhere
+}
+body:not(.library-paper):is([data-editor-opening],:has(#editor:not([hidden]))) .editor-notices p{min-width:0;margin:0}
+body:not(.library-paper):is([data-editor-opening],:has(#editor:not([hidden]))) #status{
+  min-height:0;font-size:.8125rem;line-height:1.5
+}
+body:has(#editor:not([hidden])) #save-structure{inline-size:9.25rem;max-inline-size:100%;white-space:nowrap}
 .selection-kicker{font-size:11px;color:var(--muted);font-weight:bold}
 #selection{font-size:16px;margin:2px 0 4px}
 #path{font-size:12px}
@@ -147,7 +159,12 @@ main{padding:0 14px 24px}
   .editor-toolbar{justify-content:flex-start;margin-top:7px}
 }
 @media(max-width:800px){.editor-title{position:static}.definition-viewport{height:65vh}}
-@media(max-width:500px){.editor-toolbar button{font-size:12px;padding:6px 8px;min-height:36px}}
+@media(max-width:500px){
+  .editor-toolbar button{font-size:12px;padding:6px 8px;min-height:36px}
+  .editor-revision-row{flex-direction:column;align-items:flex-start}
+  #structure-pending button{min-height:44px}
+  body:not(.library-paper):is([data-editor-opening],:has(#editor:not([hidden]))) .editor-notices{display:block;block-size:2.8rem}
+}
 
 
 .paper-controls{display:flex;align-items:center;gap:4px;flex:none}.paper-controls span{font-size:12px;color:var(--muted)}.paper-controls button{min-width:25px}#paper{width:min(calc(100% * var(--paper-zoom,1)),calc(680px * var(--paper-zoom,1)))}.tree-row .type{white-space:nowrap;flex:none}.tree-row button:not(.toggle){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.paper-toolbar p{max-width:33ch}@media(max-width:470px){.paper-toolbar{align-items:flex-start;flex-wrap:wrap}}
@@ -642,7 +659,7 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 #paper .column-resize-edge::before{content:'';position:absolute;left:5px;top:0;bottom:0;border-left:2px solid var(--selection-edge)}
 #paper .column-resize-edge::after{content:'';position:absolute;left:3px;top:50%;transform:translateY(-50%);width:6px;height:12px;background:white;border:1px solid var(--selection-edge);border-radius:4px}
 #paper .column-resize-edge:is(:hover,:focus-visible,.resizing)::after{background:var(--selection-edge)}
-.library-paper>header,.library-paper main>:not(#editor):not(#status),.library-paper #editor>:not(.workspace),.library-paper .paper-toolbar,.library-paper .definition-section-tools{display:none!important}
+.library-paper>header,.library-paper main>:not(#editor):not(.editor-notices),.library-paper #editor>:not(.workspace),.library-paper .paper-toolbar,.library-paper .definition-section-tools{display:none!important}
 .library-paper main,.library-paper #editor:not([hidden]),.library-paper .workspace{display:block;width:100%;max-width:none;height:auto;min-height:0;margin:0;padding:0;border:none}
 .library-paper .definition-viewport{width:100%;height:100dvh;max-height:100dvh;overflow:auto;padding:8px}
 .library-paper #paper [aria-current]{outline:none;box-shadow:none}

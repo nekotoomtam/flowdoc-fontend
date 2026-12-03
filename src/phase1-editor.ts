@@ -1858,18 +1858,71 @@ function askBinding(item:Outline){
   });
 }
 function displayLength(value:Length){return new Intl.NumberFormat('th-TH',{maximumFractionDigits:3}).format(value.value)+' '+value.unit;}
-function editFrame(item:Outline){
-  const props=item.node?.props, fixed=!item.node?.childIds?.length;
+const frameInspector=q<HTMLFormElement>('frame-inspector');
+let inspectedFrame:Outline|undefined;
+function showFrameInspector(item:Outline){
+  const editable=item.type==='frame'&&Boolean(item.ref.band)&&creationMode()&&!draft.readOnly;
+  frameInspector.hidden=!editable;
+  if(!editable){
+    inspectedFrame=undefined;
+    frameInspector.replaceChildren();
+    frameInspector.onsubmit=null;
+    return;
+  }
+  const locked=isSaving||hasConflict;
+  if(item===inspectedFrame){
+    frameInspector.querySelector('fieldset')!.disabled=locked;
+    return;
+  }
+  const sameFrame=inspectedFrame&&refKey(inspectedFrame.ref)===refKey(item.ref);
+  const showAdvanced=sameFrame&&frameInspector.querySelector('details')?.open;
+  inspectedFrame=item;
+  const props=item.node?.props,fixed=!item.node?.childIds?.length;
   const display=(length?:Length,fallback='')=>length?String(Number(lengthInPoints(length).toFixed(8))):fallback;
-  const fields:FormField[]=[
-    {key:'width',label:'ความกว้าง (pt)',numeric:true,value:display(props?.width)},
-    {key:'height',label:fixed?'ความสูงคงที่ (pt)':'ความสูงขั้นต่ำ (pt)',numeric:true,value:display(fixed?props?.height:props?.minHeight)},
-    {key:'stroke',label:'ความหนาเส้นขอบ (pt)',numeric:true,value:display(props?.border?.width,'0.5')},
+  const fields=[
+    {key:'width',label:'ความกว้าง (pt)',value:display(props?.width),placeholder:'พอดีพื้นที่'},
+    {key:'height',label:fixed?'ความสูงคงที่ (pt)':'ความสูงขั้นต่ำ (pt)',
+      value:display(fixed?props?.height:props?.minHeight),placeholder:fixed?'':'ตามข้อความ',required:fixed},
+    {key:'stroke',label:'ความหนาเส้นขอบ (pt)',value:display(props?.border?.width,'0.5'),required:true},
     {key:'borderColor',label:'สีเส้นขอบ',value:'#'+(props?.border?.color??'000000').toLowerCase()},
-    ...paddingSides.map(side=>({key:side,label:'ขอบด้าน'+paddingNames[side]+' (pt)',numeric:true,value:display(props?.padding?.[side],'0')})),
+    ...paddingSides.map(side=>({key:side,label:'ขอบด้าน'+paddingNames[side]+' (pt)',value:display(props?.padding?.[side],'0')})),
   ];
-  ask('แก้รูปแบบกรอบ',fields,values=>{
-    if(fields.every(field=>values[field.key]===field.value))return;
+  const heading=element('h3','รูปแบบกรอบ');heading.className='frame-inspector-heading';heading.id='frame-inspector-title';
+  const description=element('p',fixed?'กรอบขนาดคงที่':'กรอบขยายตามข้อความ');description.className='frame-inspector-description';
+  const controls=new Map<string,HTMLInputElement>();
+  function fieldGrid(group:typeof fields){
+    const grid=element('div');grid.className='frame-inspector-grid';
+    for(const field of group){
+      const label=element('label',field.label);label.className='frame-inspector-field';
+      const input=element('input');input.name=field.key;input.value=field.value;
+      if(field.key==='borderColor')input.type='color';
+      else{
+        input.type='number';input.min='0';input.step='any';
+        input.required=Boolean('required' in field&&field.required);
+        input.placeholder='placeholder' in field?field.placeholder??'':'';
+      }
+      controls.set(field.key,input);label.append(input);grid.append(label);
+    }
+    return grid;
+  }
+  const advanced=element('details');advanced.className='frame-inspector-advanced';advanced.open=Boolean(showAdvanced);
+  advanced.append(element('summary','ระยะขอบด้านใน'),fieldGrid(fields.slice(4)));
+  const feedback=element('p');feedback.className='frame-inspector-feedback';feedback.setAttribute('role','status');
+  const footer=element('div');footer.className='frame-inspector-footer';
+  const apply=element('button','ใช้กับกรอบนี้');apply.type='submit';apply.className='primary';
+  footer.append(apply,feedback);
+  const options=element('fieldset');options.disabled=locked;
+  options.append(fieldGrid(fields.slice(0,4)),advanced,footer);
+  frameInspector.replaceChildren(heading,description,options);
+  frameInspector.onsubmit=event=>{
+    event.preventDefault();
+    if(isSaving||hasConflict||draft.readOnly||selection!==item)return;
+    const values=Object.fromEntries([...controls].map(([key,control])=>[key,control.value.trim()]));
+    if(fields.every(field=>values[field.key]===field.value)){
+      feedback.textContent='ค่าของกรอบยังเหมือนเดิม';
+      delete feedback.dataset.error;
+      return;
+    }
     const length=(key:string,prior?:Length,fallback='')=>{
       const value=values[key];
       return !value||value===display(prior,fallback)?prior:{unit:'pt' as const,value:Number(value)};
@@ -1881,20 +1934,28 @@ function editFrame(item:Outline){
     const borderColor=color===(props?.border?.color??'000000').toUpperCase()?props?.border?.color:color;
     const padding=Object.fromEntries(paddingSides.flatMap(side=>{
       const value=length(side,props?.padding?.[side],'0');
-      return value?[ [side,value] ]:[];
+      return value?[[side,value]]:[];
     }));
-    stage({kind:'frame-geometry',at:item.ref,geometry:{
-      ...(width?{width}:{}),...(height?(fixed?{height}:{minHeight:height}):{}),
-      ...(Object.keys(padding).length?{padding}:{}),
-      ...(stroke||borderColor?{border:{...(stroke?{width:stroke}:{}),...(borderColor?{color:borderColor}:{})}}:{}),
-    }});
-  },fixed?'เว้นความกว้างเพื่อใช้ตามพื้นที่ที่วาง':'เว้นความกว้างเพื่อใช้ตามพื้นที่ที่วาง และเว้นความสูงขั้นต่ำเพื่อขยายตามข้อความ',controls=>{
-    controls.get('width')!.required=false;
-    controls.get('height')!.required=fixed;
-    (controls.get('width') as HTMLInputElement).placeholder='ตามพื้นที่ที่วาง';
-    if(!fixed)(controls.get('height') as HTMLInputElement).placeholder='ตามข้อความ';
-    (controls.get('borderColor') as HTMLInputElement).type='color';
-  });
+    const focused=frameInspector.contains(document.activeElement);
+    try{
+      stage({kind:'frame-geometry',at:item.ref,geometry:{
+        ...(width?{width}:{}),...(height?(fixed?{height}:{minHeight:height}):{}),
+        ...(Object.keys(padding).length?{padding}:{}),
+        ...(stroke||borderColor?{border:{...(stroke?{width:stroke}:{}),...(borderColor?{color:borderColor}:{})}}:{}),
+      }});
+      const status=frameInspector.querySelector('.frame-inspector-feedback');
+      if(status)status.textContent='ใช้กับร่างแล้ว · กดบันทึกร่างเพื่อเก็บการแก้ไข';
+      if(focused)frameInspector.querySelector<HTMLButtonElement>('[type=submit]')?.focus({preventScroll:true});
+    }catch(error){
+      feedback.dataset.error='true';
+      feedback.textContent=error instanceof Error?error.message:'แก้กรอบไม่สำเร็จ';
+    }
+  };
+}
+function focusFrameInspector(){
+  q('item-view').click();
+  if(compactWorkbench.matches)setWorkbenchPanel(editor,buildPanels,'properties');
+  frameInspector.querySelector('input')?.focus();
 }
 function editLineSpacing(item:Outline,side:'before'|'after'){
   if(isSaving||hasConflict||draft.readOnly)return;
@@ -2285,6 +2346,7 @@ function showActions(item:Outline){
   const actions=q('actions'),paperActions=q('paper-actions');
   actions.replaceChildren();paperActions.replaceChildren();
   showPaperLocation(item);
+  showFrameInspector(item);
   if(draft.readOnly)return;
   const quick=element('div');
   quick.className='paper-quick-action';
@@ -2527,7 +2589,7 @@ function showActions(item:Outline){
     if(item.type==='format')part('format','จัดเนื้อหา ตัวแปร และการวนแถว');
     if(item.type==='header'||item.type==='footer')part('band','จัดเนื้อหาและรูปแบบหัว–ท้าย');
     if(item.node&&at.formatId)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId,formatId:at.formatId},'format','แก้รูปแบบ · '+item.label,item.id),'edit',false);
-    if(item.type==='frame')add('แก้รูปแบบรายการนี้',()=>editFrame(item),'edit',false);
+    if(item.type==='frame'&&at.band)add('แก้รูปแบบรายการนี้',focusFrameInspector,'edit',false);
     else if(item.node&&at.band)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId,band:at.band},'band','แก้รูปแบบ · '+item.label,item.id),'edit',false);
   }
   if(item.type!=='table-cell'){

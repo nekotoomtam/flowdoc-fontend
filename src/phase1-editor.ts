@@ -4616,7 +4616,7 @@ function clearEditingPages(){
   delete previewPaper.dataset.editingRun;
 }
 type PaperInputRun=NonNullable<ReturnType<typeof recordPaperEdit>>;
-type PaperEdit={key:string;occurrence:string;pageIndex:number;affinity:'before'|'after';exactInk:boolean;inputRun?:PaperInputRun;composing:boolean;previous?:TrialTab;next?:TrialTab};
+type PaperEdit={key:string;occurrence:string;pageIndex:number;affinity:'before'|'after';exactInk:boolean;inputRun?:PaperInputRun;composing:boolean;localTyping?:boolean;previous?:TrialTab;next?:TrialTab};
 type PaperHit={element:SVGElement;edit:PreviewEdit;pageIndex:number;width:number;left:number;stops:[number,number][]};
 let paperEdit:PaperEdit|undefined,paperPositionFrame=0;
 let paperDrag:{pointer:number;owner:PaperEdit;anchor:number}|undefined;
@@ -4659,13 +4659,12 @@ function positionNativeEditor(){
   if(!showingPreview){updatePaperInk();return;}
   if(paperEdit){
     const slot=pageSlots[paperEdit.pageIndex];
-    const hits=[...slot?.querySelectorAll<SVGRectElement>('[data-trial-key]')??[]]
-      .filter(hit=>hit.dataset.trialOccurrence===paperEdit?.occurrence);
-    trialPaperValue.style.opacity=hits.length?'':'0';
-    if(!hits.length){updatePaperInk();return;}
-    const owner=trialHits.get(hits[0])!.edit;
-    paperEdit.previous=owner.previous;paperEdit.next=owner.next;
-    fitPaperInput(trialPaperValue,hits[0],hits.at(-1)!);
+    const fragment=pagePaperHits(paperEdit.pageIndex)?.get(paperEdit.occurrence);
+    const first=fragment?.[0],last=fragment?.at(-1);
+    trialPaperValue.style.opacity=first?'':'0';
+    if(!first||!last){updatePaperInk();return;}
+    paperEdit.previous=first.edit.previous;paperEdit.next=first.edit.next;
+    fitPaperInput(trialPaperValue,first.element as SVGRectElement,last.element as SVGRectElement);
     updatePaperInk(slot.firstElementChild,paperEdit.occurrence);
     return;
   }
@@ -4753,30 +4752,27 @@ function hitOffset(hit:PaperHit,clientX:number){
   const bounds=hit.element.getBoundingClientRect();
   return pointOffset(hit,(clientX-bounds.left)*hit.width/bounds.width);
 }
+function completePaperField(edit:PaperEdit){
+  const fragment=pagePaperHits(edit.pageIndex)?.get(edit.occurrence);
+  const value=paintedPaperValue(edit.key,edit.pageIndex)??'';
+  return fragment?.[0]?.edit.start===0&&fragment.at(-1)?.edit.end===value.length;
+}
 function positionPaperEditor(follow=false){
   if(paperPositionFrame){cancelAnimationFrame(paperPositionFrame);paperPositionFrame=0;}
   const edit=paperEdit;
   previewPaper.classList.toggle('editing-exact-field',!!edit?.exactInk);
-  const lines=edit&&showingPreview?editingLines(edit.occurrence):[];
-  const first=lines[0],last=lines.at(-1);
   const painted=edit?paintedPaperValue(edit.key,edit.pageIndex)??'':'';
-  // A pending edit may update a measured line, but only the Engine can split
-  // it. Other edits keep the real glyph geometry and the same focused input.
-  const liveLine=!!edit&&!edit.exactInk&&lines.length===1&&trialPaperValue.value!==painted&&!trialPaperValue.value.includes('\n')&&
-    first?.pageIndex===edit.pageIndex&&last?.pageIndex===edit.pageIndex&&
-    first.edit.start===0&&last.edit.end===painted.length;
-  trialPaperValue.classList.toggle('live-paper-ink',liveLine);
-  trialPaperValue.classList.toggle('live-paper-line',liveLine);
-  trialPaperValue.classList.toggle('worker-caret',!!edit&&!liveLine);
+  // Keep native input visible inside the measured field until the Engine settles.
+  const liveInput=!!edit&&showingPreview&&!!edit.localTyping&&trialPaperValue.value!==painted&&completePaperField(edit);
+  trialPaperValue.classList.toggle('live-paper-ink',liveInput);
+  trialPaperValue.classList.toggle('worker-caret',!!edit&&!liveInput);
   delete paperMarkers.dataset.pageIndex;
-  if(!edit||liveLine){
+  if(!edit||liveInput){
     paperMarkers.replaceChildren();
     positionNativeEditor();
-    // Show the latest characters inside the previous line's bounds.
-    if(liveLine&&trialPaperValue.selectionStart===trialPaperValue.value.length)
-      trialPaperValue.scrollLeft=trialPaperValue.scrollWidth;
     return;
   }
+  const lines=showingPreview?editingLines(edit.occurrence):[];
   trialPaperDraft.hidden=true;updatePaperInk();
   if(!showingPreview||!paperEdit){paperMarkers.replaceChildren();return;}
   const offsets=paperOffsets(edit.key,trialPaperValue.value);
@@ -4861,15 +4857,21 @@ function syncPaperEdit(composing:boolean,direction?:TrialTailDirection){
   const active=paperEdit,{key,occurrence}=active,value=trialPaperValue.value;
   const fallback={key,occurrence,pageIndex:active.pageIndex,offset:trialPaperValue.selectionStart};
   const readFocus=()=>paperEdit===active?{...fallback,pageIndex:active.pageIndex,offset:trialPaperValue.selectionStart}:fallback;
-  // During a single-field edit, undo to the committed value can reuse the
+  active.localTyping=completePaperField(active);
+  stopScheduledServicePreview();
+  setWaitingPaperField();
+  trialForm?.write(key,value,readFocus,composing,active.localTyping,direction);
+  if(active.localTyping){
+    schedulePaperPosition();
+    return;
+  }
+  // During a multi-page edit, undo to the committed value can reuse the
   // mounted sheets in the input event, even if another keystroke follows it.
   const canUndo=editingPages?.current()&&renderedTrial&&
     trialValueChanges(renderedTrial,editingPages.trial,new Set([key]))?.length===1;
   let previous:unknown=renderedTrial;
   if(canUndo)for(const part of JSON.parse(key))previous=(previous as Record<string,unknown>)?.[part];
-  stopScheduledServicePreview();
-  setWaitingPaperField();
-  trialForm?.write(key,value,readFocus,composing,direction);
+
   if(canUndo&&previous===value){
     restoreCommittedSheets();
     positionPaperEditor(true);
@@ -5699,11 +5701,13 @@ function getPreviewWorker(){
     if(data.revision===warmLayoutRunning){
       warmLayoutRunning=undefined;
       const next=warmLayoutPending;warmLayoutPending=undefined;
-      if(next?.usable()&&(next.current()||next.pendingTail()||pendingPaperInput(next)))sendWorkerPreview(next);
+      if(next?.usable()&&(next.current()||(!waitingPaperField&&!paperEdit?.localTyping&&
+        (next.pendingTail()||pendingPaperInput(next)))))sendWorkerPreview(next);
     }
     if(data.kind!=='layout'||!task?.usable()||!showingPreview||data.revision<=paintedWorkerRevision)return;
     const current=task.current();
-    if(!current&&(!legacyWorker()||!(canPaintPendingPaperInput(task)||canPaintPendingTail(task))))return;
+    if(!current&&(waitingPaperField!==undefined||paperEdit?.localTyping||!legacyWorker()||
+      !(canPaintPendingPaperInput(task)||canPaintPendingTail(task))))return;
     if(data.error){
       if(current&&!task.trial.focus)setWaitingPaperField();
       if(legacyWorker()&&data.layoutOverflow){
@@ -5786,11 +5790,13 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
   layoutRecoveryButton.hidden=true;
   const started=performance.now(), revision=draft.revision, fingerprint=draft.fingerprint;
   const readerPreview=readPreviewRequested&&draft.readOnly&&!draft.canReview;
+  const stale=()=>!current()&&(workerActive||waitingPaperField!==undefined||paperEdit?.localTyping||
+    !trial?.focus||trial.focus.occurrence!==paperEdit?.occurrence);
   clearPreviewIssue();issuePreviewId=undefined;
   const request=new AbortController();pendingPreview=request;
   refreshPreview.disabled=true;
   const progressTimer=window.setTimeout(()=>{
-    if(pendingPreview===request&&usable())previewStatus.textContent=preview
+    if(pendingPreview===request&&usable()&&!stale())previewStatus.textContent=preview
       ?'กำลังจัดหน้าใหม่ · แสดงผลก่อนหน้า'
       :'กำลังจัดหน้าตัวอย่าง…';
   },180);
@@ -5809,6 +5815,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     if(workspaceRenderer&&[401,403,404].includes(response.status)){
       cancelPreview();closeRevokedDraft();return;
     }
+    if(stale())return;
     let data=await response.json() as Preview & {error?:string;issues?:{code:string;path?:string;message?:string;reason?:string}[]};
     if(patch&&response.status===409&&data.error==='trial_base_unavailable'){
       if(!usable()||pendingPreview!==request)return;
@@ -5818,7 +5825,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       if(!usable()||pendingPreview!==request)return;
       data=await response.json() as typeof data;
     }
-    if(!usable()||pendingPreview!==request)return;
+    if(!usable()||pendingPreview!==request||stale())return;
     if(response.status===409){
       if(workerActive||probing)disableWorker();
       previewStatus.textContent=readerPreview?'ร่างเปลี่ยนแล้ว กรุณากลับรายละเอียดโครงเอกสารแล้วเปิด Preview อีกครั้ง':
@@ -5873,7 +5880,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       ready.add(selected);
     }
     if(pendingPreview!==request||!usable()||draft.revision!==revision||!showingPreview)return;
-    if(!current()&&workerActive)return;
+    if(stale())return;
     if(current()&&!trial?.focus)setWaitingPaperField();
     if(current())paperDraft=undefined;
     rememberPreviousEdit(trial);
@@ -5896,7 +5903,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       'แสดงผลจัดหน้าล่าสุดระหว่างพิมพ์ · กำลังจัดหน้าต่อ…';
     afterPaint('flowdoc:engine-preview',started,{revision,pageCount:data.pageCount,engineMs:data.engineMs,renderMs:data.renderMs,layoutHash:data.layoutHash,renderPath:data.renderPath});
   }catch{
-    if(!request.signal.aborted&&pendingPreview===request){
+    if(!request.signal.aborted&&pendingPreview===request&&!stale()){
       if(current()&&!trial?.focus)setWaitingPaperField();
       if(workerActive||probing)disableWorker();
       if(current()){
@@ -6135,7 +6142,6 @@ function openPreview(){
       setWaitingPaperField(key);
       paperDraft=undefined;
       if(!trialPaperDraft.hidden){trialPaperDraft.hidden=true;updatePaperInk();}
-      previewStatus.textContent='กำลังอัปเดตช่องบนกระดาษ…';
       return;
     }else if(key){
       if(paperDraft?.key===key&&!trialPaperDraft.hidden)showDraftText();
@@ -6144,6 +6150,7 @@ function openPreview(){
     previewStatus.textContent='กำลังอัปเดต…';
   },async(trial,current,usable,structure,fields,pendingTail)=>{
     if(trialVersion!==version||!showingPreview||(isDirty()&&!workingPreview()))return;
+    if(!current()&&(waitingPaperField!==undefined||paperEdit?.localTyping))return;
     if(printAccurate){
       const snapshot=await trialForm!.exportSnapshot();
       if(!current()||!usable()||!printAccurate||!showingPreview)return;
@@ -6162,7 +6169,7 @@ function openPreview(){
       }
     }
   },(key,label)=>{void locateFormField(key,label);},sample?{data:sample.data,sections:hasRecords?[records[recordIndex]]:records,images:recoveryTrial?.images??draft.importImages}:undefined,
-  ()=>workerActive&&legacyWorker()?0:80,()=>workerActive&&legacyWorker()&&!printAccurate);
+  ()=>workerActive&&legacyWorker()?0:80,setWaitingPaperField);
 }
 let previewIssueRequest:AbortController|undefined;
 function clearPreviewIssue(){

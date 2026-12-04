@@ -347,7 +347,6 @@ body:has(#editor:not([hidden])) #save-structure{inline-size:9.25rem;max-inline-s
 #trial-paper-value,#trial-paper-draft{position:fixed;z-index:12;box-sizing:border-box;padding:0;margin:0;border:0;background:var(--paper-field-bg);color:var(--paper-ink);font-family:FlowDocLab,sans-serif;overflow-wrap:anywhere;white-space:pre-wrap}
 #trial-paper-value{resize:none;outline:1px solid var(--paper-field-edge);overflow:auto;scrollbar-width:none}
 #trial-paper-value.live-paper-ink{outline:none}
-#trial-paper-value.live-paper-line{white-space:pre;overflow-wrap:normal}
 #preview-paper.editing-exact-field [data-trial-literal]{fill:var(--muted)}
 #trial-paper-draft{overflow:hidden;pointer-events:none}
 #trial-paper-draft{white-space:pre;overflow-wrap:normal}
@@ -517,8 +516,15 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 .form-field-mark{pointer-events:none;fill:var(--paper-field-wash);stroke:var(--paper-field-edge);stroke-width:2;vector-effect:non-scaling-stroke}
 .field-frame-box{fill:color-mix(in srgb,var(--paper-field-edge) 5%,transparent);stroke-width:1;vector-effect:non-scaling-stroke}
 .field-frame-outline{fill:none;stroke-width:1;vector-effect:non-scaling-stroke}
-.form-field-mark[data-pending] :is(.field-frame-outline,.field-frame-box),.form-field-mark[data-pending]:is(rect){stroke-dasharray:3 2}
-#trial-form label:has(textarea[data-paper-sync="pending"])::after{content:'กำลังอัปเดต…';color:var(--muted);font-size:.75rem}
+.form-field-mark[data-pending] :is(.field-frame-outline,.field-frame-box),.form-field-mark[data-pending]:is(rect){
+  stroke-dasharray:4 3;animation:paper-field-sync 700ms linear infinite;
+}
+.form-field-mark[data-pending] .field-frame-box,.form-field-mark[data-pending]:is(rect){fill:var(--paper-field-wash)}
+@keyframes paper-field-sync{to{stroke-dashoffset:-14}}
+@media(prefers-reduced-motion:reduce){
+  .form-field-mark[data-pending] :is(.field-frame-outline,.field-frame-box),.form-field-mark[data-pending]:is(rect){animation:none}
+}
+#trial-form textarea[data-paper-sync="pending"]{border-style:dashed}
 #trial-location{font-size:.85rem;font-weight:600;color:var(--selection-text)}#trial-location:empty{display:none}
 #trial-form label:focus-within{color:var(--selection-text)}#trial-form textarea[rows="1"]{min-height:2.2em}
 @supports(field-sizing:content){

@@ -49,7 +49,7 @@ async function fileBytes(file:File){
   for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
   return btoa(binary);
 }
-export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string,waitingOnForm?:boolean)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],pendingTail:()=>TrialTailEdit|undefined)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages},inputDelay=()=>80,deferMirror=()=>false){
+export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string,waitingOnForm?:boolean)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],pendingTail:()=>TrialTailEdit|undefined)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages},inputDelay=()=>80,onInvalid=()=>{}){
   const fieldName=paperFieldNames(definition);
   const error=node('p');error.className='trial-error';error.setAttribute('role','alert');
   let editVersion=0,structureVersion=0,bindings=new Map<string,HTMLTextAreaElement>(),running=false;
@@ -57,6 +57,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   let timer:number|undefined,queued:(()=>TrialFocus|undefined)|undefined,disposed=false;
   let formIdleTimer:number|undefined,paperIdleTimer:number|undefined;
   let paperValue:{input:HTMLTextAreaElement;value:string}|undefined;
+  let pendingPaperLayout:(()=>TrialFocus)|undefined;
   let tail:TrialTailEdit|undefined;
   const encoded=new WeakMap<File,Promise<string>>();
   const sampleImageId=crypto.randomUUID();
@@ -64,24 +65,26 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   const valueOf=(input:HTMLTextAreaElement)=>paperValue?.input===input?paperValue.value:input.value;
   function flushPaperValue(write=true){
     window.clearTimeout(paperIdleTimer);paperIdleTimer=undefined;
-    const pending=paperValue;paperValue=undefined;
-    if(!pending)return;
-    delete pending.input.dataset.paperSync;
-    pending.input.removeAttribute('aria-busy');
-    if(write&&form.contains(pending.input))pending.input.value=pending.value;
+    const pending=paperValue,focus=pendingPaperLayout;
+    paperValue=undefined;pendingPaperLayout=undefined;
+    if(pending){
+      delete pending.input.dataset.paperSync;
+      pending.input.removeAttribute('aria-busy');
+      if(write&&form.contains(pending.input))pending.input.value=pending.value;
+    }
+    if(write&&focus){queued=focus;schedule(0);}
   }
-  function setPaperValue(input:HTMLTextAreaElement,value:string,composing:boolean){
+  function setPaperValue(input:HTMLTextAreaElement,value:string){
     if(paperValue&&paperValue.input!==input)flushPaperValue();
-    if(!deferMirror()||input.value===value){
+    if(input.value===value){
       flushPaperValue(false);input.value=value;
       return;
     }
     if(!paperValue){input.dataset.paperSync='pending';input.setAttribute('aria-busy','true');}
     paperValue={input,value};
-    window.clearTimeout(paperIdleTimer);
-    paperIdleTimer=composing?undefined:window.setTimeout(flushPaperValue,mirrorIdleMs);
   }
   function cancelFormIdle(){window.clearTimeout(formIdleTimer);formIdleTimer=undefined;}
+  function cancelQueuedRender(){queued=undefined;window.clearTimeout(timer);timer=undefined;}
   function flushFormPreview(){
     if(formIdleTimer===undefined)return;
     cancelFormIdle();queued=()=>undefined;schedule(0);
@@ -98,7 +101,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     for(const output of form.querySelectorAll<HTMLOutputElement>('output[data-formula-result]'))output.value='—';
     if(structural){flushPaperValue();structureVersion++;bindings.clear();keys=undefined;filterFields();}
     changed(structural,key,waitingOnForm);
-    if(composing||waitingOnForm){queued=undefined;window.clearTimeout(timer);timer=undefined;}
+    if(composing||waitingOnForm)cancelQueuedRender();
     if(!composing){
       if(waitingOnForm)formIdleTimer=window.setTimeout(flushFormPreview,mirrorIdleMs);
       else{queued=()=>undefined;schedule();}
@@ -451,10 +454,14 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   }
   search.addEventListener('input',filterFields);
   filterFields();
+  function textFieldKey(input:HTMLTextAreaElement|HTMLInputElement){
+    return (input instanceof HTMLTextAreaElement ? keys?.get(input) : undefined) ??
+      input.closest<HTMLElement>('[data-form-key]')?.dataset.formKey;
+  }
   const finishComposition=(event:CompositionEvent)=>{
     if(event.target instanceof HTMLTextAreaElement){
-      const key=keys?.get(event.target);
-      invalidate(false,false,key,undefined,undefined,!!key&&deferMirror());
+      const key=textFieldKey(event.target);
+      invalidate(false,false,key,undefined,undefined,Boolean(key));
     }
   };
   form.addEventListener('compositionend',finishComposition);
@@ -464,8 +471,9 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     const {inputType,isComposing}=event as InputEvent;
     const text=input instanceof HTMLTextAreaElement?input:undefined;
     if(text&&paperValue?.input===text)flushPaperValue(false);
-    const key=text?keys?.get(text):undefined;
-    invalidate(false,isComposing,key,text&&!isComposing?trialTailDirection(text,inputType):undefined,text?.value,!!key&&deferMirror());
+    const typed=text??(input instanceof HTMLInputElement&&['text','number','url','search'].includes(input.type)?input:undefined);
+    const key=typed?textFieldKey(typed):undefined;
+    invalidate(false,isComposing,key,text&&!isComposing?trialTailDirection(text,inputType):undefined,text?.value,Boolean(typed));
   };
   form.onchange=event=>{
     if(event.target instanceof HTMLSelectElement||event.target instanceof HTMLInputElement&&event.target.type==='file')
@@ -494,11 +502,14 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
           for(const [key,input] of bindings)keys.set(input,key);
         }
         const pendingTail=()=>edit&&tail&&run===tail&&continuesTailEdit(edit.direction,edit.value,tail.value)&&
-          (focus||!deferMirror()&&sample.fields.get(edit.key)===document.activeElement)?edit:undefined;
+          focus?edit:undefined;
         await render({...sample.trial,focus},current,usable,structure,sample.fields,pendingTail);
       }
     }catch(cause){
-      if(current())error.textContent=cause instanceof Error?cause.message:'จัดหน้าทดลองไม่สำเร็จ';
+      if(current()){
+        error.textContent=cause instanceof Error?cause.message:'จัดหน้าทดลองไม่สำเร็จ';
+        onInvalid();
+      }
     }finally{running=false;schedule(0);}
   }
   let selectedField:HTMLElement|undefined;
@@ -549,15 +560,22 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       const row=field.closest<HTMLElement>('[data-form-key]');
       if(row){selectField(row);return row.dataset.fieldName;}
     },
-    write(key:string,value:string,focus:()=>TrialFocus,composing:boolean,direction?:TrialTailDirection){
+    write(key:string,value:string,focus:()=>TrialFocus,composing:boolean,deferLayout:boolean,direction?:TrialTailDirection){
       const input=bindings.get(key);
       if(!input||!form.contains(input))return;
       cancelFormIdle();
       trackTail(key,composing?undefined:direction,value);
-      setPaperValue(input,value,composing);
+      setPaperValue(input,value);
       editVersion++;
-      if(composing){queued=undefined;window.clearTimeout(timer);timer=undefined;}
-      else{queued=focus;schedule();}
+      window.clearTimeout(paperIdleTimer);paperIdleTimer=undefined;
+      if(composing||deferLayout){
+        cancelQueuedRender();
+        pendingPaperLayout=focus;
+      }else{
+        pendingPaperLayout=undefined;
+        queued=focus;schedule();
+      }
+      if(!composing)paperIdleTimer=window.setTimeout(flushPaperValue,mirrorIdleMs);
     },
     dispose(){
       disposed=true;editVersion++;queued=undefined;window.clearTimeout(timer);

@@ -5,7 +5,7 @@ body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) {
 }
 body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) > main {
   flex:1; display:flex; flex-direction:column; width:100%; min-height:0;
-  max-width:none; box-sizing:border-box; padding-bottom:5px;
+  max-width:none; box-sizing:border-box; padding-bottom:0;
 }
 body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) > main > .editor-notices {
   display:flex; align-items:center; gap:6px; block-size:22px; box-sizing:border-box; flex:none;
@@ -23,8 +23,7 @@ body.paper-authoring.unified-paper-view:has(:is(#editor,#preview):not([hidden]))
 body.paper-authoring.unified-paper-view:has(:is(#editor,#preview):not([hidden])) > main > .editor-title{
   padding-inline:14px;
 }
-body.paper-authoring.unified-paper-view #editor.canvas-drawer-stage:not([hidden]) > #editor-paper-panel,
-body.paper-authoring.unified-paper-view #preview:not([hidden]) #trial-result{
+body.paper-authoring.unified-paper-view #editor.canvas-drawer-stage:not([hidden]) > #editor-paper-panel{
   border:0;border-radius:0;
 }
 body.paper-authoring.unified-paper-view .editor-revision-row > .editor-notices{
@@ -48,10 +47,14 @@ body.unified-paper-view #preview #trial-result {
   align-self:stretch; border:1px solid var(--line); border-radius:10px; overflow:hidden;
 }
 body.unified-paper-view #preview .trial-layout {
-  position:relative; display:flex; flex-direction:column; align-items:stretch;
-  flex:1; min-width:0; min-height:0; width:100%; max-width:none; margin:0; gap:0;
+  position:relative; flex:1; width:100%;
 }
-body.unified-paper-view #preview #trial-result {position:relative; flex:1}
+body.unified-paper-view #preview #trial-result {position:relative; border:0; border-radius:0}
+@media(max-width:800px){
+  body.unified-paper-view #preview .trial-layout:has(>#trial-input:not([hidden])) {
+    grid-template-rows:minmax(0,2fr) minmax(0,3fr);
+  }
+}
 body.unified-paper-view #editor .paper-toolbar,
 body.unified-paper-view #preview #trial-paper-tools {
   position:relative; top:auto; flex:0 0 var(--stage-tools); min-height:var(--stage-tools);

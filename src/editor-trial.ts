@@ -353,10 +353,10 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     return {data:global.read(context,['data']),sections:sections.map((section,i)=>section.read(context,['sections',i]))};
   }
   const fieldsPanel=node('div');fieldsPanel.className='trial-input-scroll';
-  const sampleStatus=node('p','เติมเฉพาะช่องว่าง');
+  const sampleStatus=node('p','เฉพาะช่องว่าง');
   sampleStatus.className='trial-sample-status';
   sampleStatus.setAttribute('role','status');
-  const sampleButton=button('เติมข้อมูลตัวอย่าง',()=>void fillSample());
+  const sampleButton=button('เติมตัวอย่าง',()=>void fillSample());
   async function fillSample(){
     sampleButton.disabled=true;
     sampleStatus.textContent='กำลังเตรียมข้อมูลตัวอย่าง…';
@@ -379,7 +379,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       global.fill(sample);
       for(const section of sections)section.fill(sample);
       if(filled)invalidate(true);
-      sampleStatus.textContent=filled?'เติมข้อมูลตัวอย่างแล้ว':'ช่องที่เติมตัวอย่างได้มีข้อมูลครบแล้ว';
+      sampleStatus.textContent=filled?'เติมตัวอย่างแล้ว':'ข้อมูลครบแล้ว';
     }catch(cause){sampleStatus.textContent=cause instanceof Error?cause.message:'เติมข้อมูลตัวอย่างไม่สำเร็จ';}
     finally{sampleButton.disabled=false;}
   }

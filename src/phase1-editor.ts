@@ -83,7 +83,6 @@ const editorApi=company?'/api/companies/'+encodeURIComponent(company)+'/drafts':
 const editorLibraryLink=q<HTMLAnchorElement>('editor-library-link');
 const compactWorkbench=matchMedia('(max-width:800px)');
 const buildPanels=q('build-panels').querySelectorAll<HTMLButtonElement>('button[data-panel]');
-const previewPanels=q('preview-panels').querySelectorAll<HTMLButtonElement>('button[data-panel]');
 if(paperAuthoring){
   document.body.classList.add('paper-authoring');
   const header=document.querySelector<HTMLElement>('.editor-title')!;
@@ -104,7 +103,7 @@ if(paperAuthoring){
   q('guide-legend').hidden=true;
 }
 const buildRuler=editor.querySelector<HTMLElement>('.paper-toolbar')!;
-const buildDrawers=paperAuthoring?mountCanvasDrawers(editor,q('build-panels'),buildRuler,editor,{
+const buildDrawers=paperAuthoring?mountCanvasDrawers(editor,q('build-panels'),buildRuler,{
   paper:q('editor-paper-panel'),
   capturePosition(){
     const anchor=paperAnchor(paperViewport,buildSheets());
@@ -114,36 +113,24 @@ const buildDrawers=paperAuthoring?mountCanvasDrawers(editor,q('build-panels'),bu
     };
   }
 }):undefined;
-const previewDrawers=(paperAuthoring||readPreviewRequested)?mountCanvasDrawers(previewPanel.querySelector<HTMLElement>('.trial-layout')!,q('preview-panels'),q('trial-paper-tools'),previewPanel):undefined;
-function setWorkbenchPanel(container:HTMLElement,buttons:NodeListOf<HTMLButtonElement>,panel:string){
-  const drawers=container===editor?buildDrawers:previewDrawers;
-  if(drawers){
-    if(panel==='paper')drawers.closeAll();
-    else if(panel==='tree'||panel==='properties'||panel==='data')drawers.open(panel);
+function setBuildPanel(panel:'paper'|'tree'|'properties'){
+  if(buildDrawers){
+    if(panel==='paper')buildDrawers.closeAll();
+    else buildDrawers.open(panel);
     return;
   }
-  container.dataset.panel=panel;
-  for(const control of buttons)control.setAttribute('aria-pressed',String(control.dataset.panel===panel));
+  editor.dataset.panel=panel;
+  for(const control of buildPanels)control.setAttribute('aria-pressed',String(control.dataset.panel===panel));
 }
 function showBuildPaper(){
   if(!paperAuthoring&&!compactWorkbench.matches)return;
-  setWorkbenchPanel(editor,buildPanels,'paper');
+  setBuildPanel('paper');
   if(!buildDrawers)fitPaper();
 }
 if(!buildDrawers)for(const control of buildPanels)control.onclick=()=>{
-  const requested=control.dataset.panel!;
-  const panel=paperAuthoring&&editor.dataset.panel===requested?'paper':requested;
-  setWorkbenchPanel(editor,buildPanels,panel);
+  const panel=control.dataset.panel as 'paper'|'tree'|'properties';
+  setBuildPanel(panel);
   if(control.dataset.panel==='paper')fitPaper();
-};
-if(!previewDrawers)for(const control of previewPanels)control.onclick=()=>{
-  const panel=control.dataset.panel!;
-  if(panel==='data'&&paperEdit)closePaperEdit();
-  setWorkbenchPanel(previewPanel,previewPanels,panel);
-  if(panel==='paper'){
-    pumpPages();
-    if(formSelection)void locateFormField(formSelection.key,formSelection.label);
-  }
 };
 let workspaceName=company??'พื้นที่ส่วนตัว';
 if(company){
@@ -198,7 +185,7 @@ function showOpeningWorkspace(){
   paper.replaceChildren();
   previewPanel.hidden=false;
   q('trial-empty-sheet').hidden=false;
-  previewStatus.textContent='กำลังเตรียมกระดาษและข้อมูลทดลอง…';
+  previewStatus.textContent='กำลังเตรียมกระดาษ…';
 }
 showOpeningWorkspace();
 const workspaceRenderer=Boolean(company)||personalPreview;
@@ -809,7 +796,7 @@ q('tag-change-binding').onclick=()=>{
 };
 q('tag-inspect-binding').onclick=()=>{
   q('item-view').click();
-  setWorkbenchPanel(editor,buildPanels,'properties');
+  setBuildPanel('properties');
   setTextToolsOpen(false);
   (selection?.inline?.type==='field-ref'?q('binding-name'):layerChoice).focus({preventScroll:true});
 };
@@ -1755,7 +1742,7 @@ function updateDraftHeader(){
   editorBadge.textContent=draft.readOnly?'อ่านอย่างเดียว':'';
   const canReview=Boolean(company&&draft.canReview);
   defineTab.textContent=draft.readOnly?'ดูโครง':'แก้โครง';
-  previewTab.textContent=draft.readOnly&&canReview?'ตรวจร่าง / Preview':'ลองข้อมูล / Preview';
+  previewTab.textContent=draft.readOnly&&canReview?'ตรวจร่าง':'Preview';
   saveDraft.hidden=directPreview||!!draft.readOnly||(showingPreview&&!dirty&&!isSaving);
   saveDraft.classList.toggle('primary',!showingPreview);
   saveDraft.disabled=!dirty||isSaving||hasConflict||!!draft.readOnly||!!invalidInspector;
@@ -2574,7 +2561,7 @@ function showFrameInspector(item:Outline){
 }
 function focusFrameInspector(){
   q('item-view').click();
-  if(paperAuthoring||compactWorkbench.matches)setWorkbenchPanel(editor,buildPanels,'properties');
+  if(paperAuthoring||compactWorkbench.matches)setBuildPanel('properties');
   frameInspector.querySelector('input')?.focus();
 }
 function editLineSpacing(item:Outline,side:'before'|'after'){
@@ -3008,7 +2995,7 @@ function showPaperLocation(item:Outline){
   const selected=q('paper-selection');
   const type=itemType(item);
   const hasType=item.label===type||item.label.startsWith(type+' ');
-  selected.replaceChildren(element('span','เลือกอยู่ · '+(hasType?item.label:type)));
+  selected.replaceChildren(element('span',hasType?item.label:type));
   if(!hasType)selected.append(document.createTextNode(item.label));
   selected.title=outlinePath(item);
   if(draft.readOnly){
@@ -3024,10 +3011,7 @@ function showPaperLocation(item:Outline){
   }
   const ordered=item;
   const state=structureOrder(draft.definition,ordered.ref);
-  if(state?.ids.length===1&&state.up==='ถึงขอบเขตที่ย้ายได้แล้ว'){
-    order.append(element('p','มีรายการเดียวในตำแหน่งนี้'));
-    return;
-  }
+  if(state?.ids.length===1&&state.up==='ถึงขอบเขตที่ย้ายได้แล้ว')return;
   if(item.type==='table-cell'&&item.parent){
     const row=item.parent;
     order.append(button('เลือก'+itemType(row),()=>select(row,true)),element('span','เซลล์อยู่กับแถว'));
@@ -3409,7 +3393,7 @@ function openPaperContext(item:Outline,control:HTMLElement){
     const details=button('ดูตัวแปรในคุณสมบัติ',()=>{
       closePaperContext();
       q('item-view').click();
-      setWorkbenchPanel(editor,buildPanels,'properties');
+      setBuildPanel('properties');
       q('binding-name').focus({preventScroll:true});
     });
     details.dataset.contextAction='';list.append(details);
@@ -5063,9 +5047,13 @@ async function locateFormField(key:string,label:string,scroll=true,fromPage=page
   const mark=sheet.querySelector('.form-field-mark');
   if(!mark){status.textContent=label+' · ยังไม่มีตำแหน่งบนหน้าที่จัดแล้ว';return;}
   status.textContent=label+' · หน้า '+(target+1);
-  if(scroll&&(!compactWorkbench.matches||previewPanel.dataset.panel==='paper')){
-    const box=mark.getBoundingClientRect(),top=q('trial-paper-tools').getBoundingClientRect().bottom;
-    if(box.top<top+12||box.bottom>innerHeight-12)mark.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+  if(scroll){
+    const box=mark.getBoundingClientRect(),viewport=previewPaper.getBoundingClientRect();
+    const top=box.top<viewport.top||box.bottom>viewport.bottom
+      ? (box.top+box.bottom-viewport.top-viewport.bottom)/2 : 0;
+    const left=box.left<viewport.left ? box.left-viewport.left
+      : box.right>viewport.right ? box.right-viewport.right : 0;
+    if(top||left)previewPaper.scrollBy({top,left,behavior:'instant'});
     reportPage(target);
   }
 }
@@ -6096,7 +6084,6 @@ function openPreview(){
   q('trial-view').hidden=!custom||sharedPreview||!!draft.readOnly;
   q('open-preview-share').hidden=workingPreview()||sharedPreview||!draft.canSharePreview||draft.revision<1;
   q('trial-input').hidden=!custom;
-  if(!custom)setWorkbenchPanel(previewPanel,previewPanels,'paper');
   q('legacy-preview-description').hidden=custom;
   q('trial-edit-hint').hidden=!custom;
   const blankSheet=q('trial-empty-sheet');blankSheet.hidden=!custom;
@@ -6129,7 +6116,7 @@ function openPreview(){
   formSelection=undefined;q('trial-location').textContent='';
   printAccurate=false;updatePreviewView(false);
   trialForm?.dispose();paperDraft=undefined;closePaperEdit();
-  previewStatus.textContent='กำลังเปิดกระดาษจากโครง · Revision '+draft.revision;
+  previewStatus.textContent='กำลังจัดหน้า…';
   const starter=new Map<string,string>();
   for(const id of activeFormats.values()){
     const format=draft.definition.areaFormats?.[id];
@@ -6154,7 +6141,7 @@ function openPreview(){
       if(paperDraft?.key===key&&!trialPaperDraft.hidden)showDraftText();
       else{paperDraft={key};positionPaperEditor();}
     }
-    previewStatus.textContent='กำลังอัปเดตข้อมูลทดลอง…';
+    previewStatus.textContent='กำลังอัปเดต…';
   },async(trial,current,usable,structure,fields,pendingTail)=>{
     if(trialVersion!==version||!showingPreview||(isDirty()&&!workingPreview()))return;
     if(printAccurate){

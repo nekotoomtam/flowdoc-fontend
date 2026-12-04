@@ -5,7 +5,6 @@ export function mountPreviewWorkspace(panel: HTMLElement, paper: HTMLElement, cu
   const zoomIn = panel.querySelector<HTMLButtonElement>('#preview-zoom-in')!;
   const fit = panel.querySelector<HTMLButtonElement>('#preview-zoom-fit')!;
   const zoomLabel = panel.querySelector<HTMLOutputElement>('#preview-zoom-level')!;
-  const dataToggle = panel.querySelector<HTMLButtonElement>('#preview-data-toggle')!;
   let zoom = 1;
 
   function updateViewport(change: () => void) {
@@ -45,9 +44,4 @@ export function mountPreviewWorkspace(panel: HTMLElement, paper: HTMLElement, cu
   fit.onclick = () => sharedZoom?updateViewport(sharedZoom.fit):setZoom(1);
   if(sharedZoom)zoomLabel.setAttribute('aria-label','ซูมกระดาษ');
 
-  dataToggle.onclick = () => updateViewport(() => {
-    const collapsed = panel.toggleAttribute('data-data-collapsed');
-    dataToggle.textContent = collapsed ? 'แสดงข้อมูล' : 'ซ่อนข้อมูล';
-    dataToggle.setAttribute('aria-expanded', String(!collapsed));
-  });
 }

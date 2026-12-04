@@ -1,14 +1,13 @@
 import './editor-canvas-drawers.css';
 
-type DrawerKey = 'tree'|'properties'|'data';
+type DrawerKey = 'tree'|'properties';
 type Drawer = {key:DrawerKey; panel:HTMLElement; toggle:HTMLButtonElement};
 type Dock = {paper:HTMLElement; capturePosition:()=>()=>void};
 
 /** Keep the editing surface mounted when opening or closing its tools. */
-export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTMLElement, stateOwner:HTMLElement=stage, dock?:Dock) {
+export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTMLElement, dock:Dock) {
   const fold = nav.querySelector<HTMLButtonElement>('[data-panel="paper"]')!;
   const narrow = matchMedia('(max-width:800px)');
-  const order:DrawerKey[] = [];
   const drawers:Drawer[] = Array.from(nav.querySelectorAll<HTMLButtonElement>('button[data-panel]:not([data-panel="paper"])'), toggle => {
     const key = toggle.dataset.panel as DrawerKey;
     const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!;
@@ -21,27 +20,18 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     toggle.prepend(icon);
     return {key,panel,toggle};
   });
-  stage.classList.add('canvas-drawer-stage');
+  const order = narrow.matches ? [] : drawers.map(({key}) => key);
+  stage.classList.add('canvas-drawer-stage','canvas-docked-stage');
   nav.classList.add('canvas-drawer-controls');
-  if(dock){
-    stage.classList.add('canvas-docked-stage');
-    stage.prepend(ruler);
-    ruler.prepend(nav);
-  }else stage.prepend(nav);
-  fold.textContent = dock ? 'กระดาษ' : '×';
-  const multiple = drawers.length > 1;
+  stage.prepend(ruler);
+  ruler.prepend(nav);
   fold.setAttribute('aria-controls',drawers.map(d => d.panel.id).join(' '));
-  const setTop = () => {
-    const bounds = ruler.getBoundingClientRect();
-    if(bounds.height) stage.style.setProperty('--flow-drawer-top', (bounds.bottom - stage.getBoundingClientRect().top) + 'px');
-  };
-  if(!dock){new ResizeObserver(setTop).observe(ruler);setTop();}
 
   function paint(initial=false) {
-    const restore=initial ? undefined : dock?.capturePosition();
+    const restore=initial ? undefined : dock.capturePosition();
     const last = order.at(-1);
-    stateOwner.dataset.panel = last ?? 'paper';
-    if(dock)dock.paper.inert=Boolean(last)&&narrow.matches;
+    stage.dataset.panel = last ?? 'paper';
+    dock.paper.inert=Boolean(last)&&narrow.matches;
     for(const {key,panel,toggle} of drawers) {
       const open = order.includes(key);
       panel.inert = !open;
@@ -91,7 +81,7 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     };
   }
   fold.onclick = () => closeAll(true);
-  if(multiple)narrow.addEventListener('change',() => {
+  narrow.addEventListener('change',() => {
     if(!narrow.matches || order.length<2){paint();return;}
     const active=drawers.find(d=>d.panel.contains(document.activeElement));
     open(active?.key ?? order[order.length-1]);

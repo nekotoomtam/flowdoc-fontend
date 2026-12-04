@@ -344,13 +344,7 @@ body:has(#editor:not([hidden])) #save-structure{inline-size:9.25rem;max-inline-s
 #preview-paper:not(:empty)+#trial-empty-sheet{display:none}
 #trial-empty-sheet{background:var(--ui-paper-stage,var(--workspace));padding:16px}
 #trial-empty-sheet .preview-page-sheet{aspect-ratio:595.276/841.89}
-#trial-paper-value,#trial-paper-draft{position:fixed;z-index:12;box-sizing:border-box;padding:0;margin:0;border:0;background:var(--paper-field-bg);color:var(--paper-ink);font-family:FlowDocLab,sans-serif;overflow-wrap:anywhere;white-space:pre-wrap}
-#trial-paper-value{resize:none;outline:1px solid var(--paper-field-edge);overflow:auto;scrollbar-width:none}
-#trial-paper-value.live-paper-ink{outline:none;field-sizing:content}
 #preview-paper.editing-exact-field [data-trial-literal]{fill:var(--muted)}
-#trial-paper-draft{overflow:hidden;pointer-events:none}
-#trial-paper-draft{white-space:pre;overflow-wrap:normal}
-.trial-ink-active{visibility:hidden}
 .trial-field-blank{fill:var(--paper-field-wash);stroke:var(--paper-field-guide);stroke-width:.65;stroke-dasharray:3 2}
 #paper{background:transparent;box-shadow:none}
 .definition-section+.definition-section{margin-top:16px}

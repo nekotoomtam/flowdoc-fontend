@@ -10,14 +10,14 @@ export const browserFontAssets={
 
 export function browserFont(face){
   const legacy=Object.hasOwn(face,'id');
-  const key=legacy?(face.id==='font-regular'?'400':face.id):String(face.weight);
+  const key=legacy?(face.id==='font-regular'?'400':face.id):face.weight===700?'font-bold':String(face.weight);
   const asset=Object.hasOwn(browserFontAssets,key)?browserFontAssets[key]:undefined;
   if(!asset||asset.sha256!==face.sha256)return;
   if(legacy){
     if(!['font-regular','font-bold','font-italic','font-bold-italic'].includes(face.id))return;
     return {...asset,key,id:face.id};
   }
-  if(face.style!=='normal'||!face.releaseId||!face.faceId||![300,400].includes(face.weight))return;
+  if(face.style!=='normal'||!face.releaseId||!face.faceId||![300,400,700].includes(face.weight))return;
   const {releaseId,faceId,weight,style,sha256}=face;
   return {...asset,key,id:'library-'+releaseId+'-'+faceId+'-'+sha256,selection:{releaseId,weight,style}};
 }

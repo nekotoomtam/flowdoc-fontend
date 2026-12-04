@@ -142,6 +142,56 @@ async function tryPrefixFit(runtime, text2, fontId, size, frame, epsilon2) {
   return Number.isFinite(upper) && upper <= frame + epsilon2;
 }
 
+// src/layout/wrapParagraph.ts
+var thaiRun = /^(?:(?=\p{Script_Extensions=Thai})[\p{Letter}\p{Mark}])+/u;
+async function wrapParagraph(paragraph, opportunities, fits, emit, allowThaiContinuation = true) {
+  const breaks = [.../* @__PURE__ */ new Set([...opportunities, paragraph.length])].sort((a, b) => a - b);
+  let graphemes;
+  let start = 0, firstBreak = 0, continueUntil = 0;
+  async function fitGraphemes(limit) {
+    graphemes ??= new Intl.Segmenter("th", { granularity: "grapheme" });
+    let end = start;
+    for (const part of graphemes.segment(paragraph.slice(start, limit))) {
+      const candidate = start + part.index + part.segment.length;
+      if (!await fits(start, candidate)) break;
+      end = candidate;
+    }
+    return end;
+  }
+  while (start < paragraph.length) {
+    let end = start;
+    while (breaks[firstBreak] <= start) firstBreak++;
+    let candidate = firstBreak;
+    if (start < continueUntil) {
+      end = await fitGraphemes(continueUntil);
+      if (end < continueUntil) {
+        if (end === start) return false;
+        await emit(start, end);
+        start = end;
+        continue;
+      }
+      while (breaks[candidate] <= end) candidate++;
+    }
+    for (; candidate < breaks.length; candidate++) {
+      const boundary = breaks[candidate];
+      if (!await fits(start, boundary)) break;
+      end = boundary;
+    }
+    if (end === start) {
+      const limit = breaks[candidate];
+      if (allowThaiContinuation) {
+        const run = thaiRun.exec(paragraph.slice(start));
+        if (run && start + run[0].length >= limit) continueUntil = start + run[0].length;
+      }
+      end = await fitGraphemes(Math.max(limit, continueUntil));
+    }
+    if (end === start) return false;
+    await emit(start, end);
+    start = end;
+  }
+  return true;
+}
+
 // src/layout/measureText.ts
 async function measureText(node, style, available, runtime, firstLineWidth = available) {
   let lineWidth = firstLineWidth;
@@ -159,14 +209,19 @@ async function measureText(node, style, available, runtime, firstLineWidth = ava
   const fontId = fontIdForStyle(style, runtime);
   if (available <= 0) throw new LayoutError(id, "No content width");
   const cache = /* @__PURE__ */ new Map();
-  const shape = async (text3) => {
-    if (!cache.has(text3)) {
-      const native = await runtime.shape(text3, fontId, size);
-      cache.set(text3, runtime.spacingProbe?.shapedText?.(id, text3, fontId, size, native) ?? native);
-    }
-    return cache.get(text3);
-  };
-  const extent = (s) => Math.max(s.glyphs.reduce((a, g) => a + g.advancePt, 0), s.inkRightPt ?? 0) - Math.min(0, s.inkLeftPt ?? 0);
+  const sizes = runtime.spacingProbe ? void 0 : runtime.browserCache;
+  async function measure(text3) {
+    const cached = cache.get(text3);
+    if (cached) return cached;
+    const native = await runtime.shape(text3, fontId, size);
+    const shaped = runtime.spacingProbe?.shapedText?.(id, text3, fontId, size, native) ?? native;
+    const advance = shaped.glyphs.reduce((sum, g) => sum + g.advancePt, 0);
+    const extent = Math.max(advance, shaped.inkRightPt ?? 0) - Math.min(0, shaped.inkLeftPt ?? 0);
+    const result = { shaped, advance, extent };
+    cache.set(text3, result);
+    sizes?.rememberTextWidth(fontId, size, text3, extent);
+    return result;
+  }
   const lines = [];
   const emit = async (text3, sourceStart = 0) => {
     if (!text3) {
@@ -174,12 +229,12 @@ async function measureText(node, style, available, runtime, firstLineWidth = ava
       lineWidth = available;
       return;
     }
-    const shaped = await shape(text3), advance = shaped.glyphs.reduce((a, g) => a + g.advancePt, 0);
-    if (extent(shaped) > lineWidth + epsilon2) throw new LayoutError(id, "Text ink does not fit the configured line");
+    const { shaped, advance, extent } = await measure(text3);
+    if (extent > lineWidth + epsilon2) throw new LayoutError(id, "Text ink does not fit the configured line");
     const actualHeight = Math.max(lineHeight, shaped.ascentPt + shaped.descentPt, probe?.heightPt ?? 0);
     const baseline = runtime.spacingProbe?.baselineOffsetPt?.(id, style, actualHeight, shaped);
     if (baseline !== void 0 && (!Number.isFinite(baseline) || baseline < 0 || baseline > actualHeight)) throw new LayoutError(id, "Invalid spacing probe baseline");
-    lines.push({ heightPt: actualHeight, occupiedWidthPt: extent(shaped), run: { nodeId: id, kind: "glyph-run", text: text3, fontId, fontSizePt: size, lineHeightPt: actualHeight, baselineOffsetPt: baseline ?? probe?.baselineOffsetPt ?? shaped.ascentPt + (actualHeight - shaped.ascentPt - shaped.descentPt) / 2, color: style.color?.toUpperCase() ?? "000000", ...style.underline ? { underline: true } : {}, bounds: { xPt: -Math.min(0, shaped.inkLeftPt ?? 0), yPt: 0, widthPt: advance, heightPt: actualHeight }, glyphs: shaped.glyphs, ...spans.length ? { sourceStart, ...shaped.glyphInkBoundsPt ? { glyphInkBoundsPt: shaped.glyphInkBoundsPt } : {}, links: spans.filter((s) => s.start < sourceStart + text3.length && s.end > sourceStart) } : {} } });
+    lines.push({ heightPt: actualHeight, occupiedWidthPt: extent, run: { nodeId: id, kind: "glyph-run", text: text3, fontId, fontSizePt: size, lineHeightPt: actualHeight, baselineOffsetPt: baseline ?? probe?.baselineOffsetPt ?? shaped.ascentPt + (actualHeight - shaped.ascentPt - shaped.descentPt) / 2, color: style.color?.toUpperCase() ?? "000000", ...style.underline ? { underline: true } : {}, bounds: { xPt: -Math.min(0, shaped.inkLeftPt ?? 0), yPt: 0, widthPt: advance, heightPt: actualHeight }, glyphs: shaped.glyphs, ...spans.length ? { sourceStart, ...shaped.glyphInkBoundsPt ? { glyphInkBoundsPt: shaped.glyphInkBoundsPt } : {}, links: spans.filter((s) => s.start < sourceStart + text3.length && s.end > sourceStart) } : {} } });
     lineWidth = available;
   };
   const text2 = raw.replace(/\r\n?/g, "\n").replace(/\t/g, " ");
@@ -190,29 +245,13 @@ async function measureText(node, style, available, runtime, firstLineWidth = ava
       paragraphStart++;
       continue;
     }
-    const breaks = [.../* @__PURE__ */ new Set([...await runtime.breaks(paragraph), paragraph.length])].sort((a, b) => a - b);
-    let start = 0;
-    while (start < paragraph.length) {
-      let end = start;
-      for (const boundary of breaks) {
-        if (boundary <= start) continue;
-        const text3 = paragraph.slice(start, boundary);
-        if (await tryPrefixFit(runtime, text3, fontId, size, lineWidth, epsilon2) || extent(await shape(text3)) <= lineWidth + epsilon2) end = boundary;
-        else break;
-      }
-      if (end === start) {
-        const firstBreak = breaks.find((b) => b > start);
-        for (const part of new Intl.Segmenter("th", { granularity: "grapheme" }).segment(paragraph.slice(start, firstBreak))) {
-          const boundary = start + part.index + part.segment.length;
-          const text3 = paragraph.slice(start, boundary);
-          if (await tryPrefixFit(runtime, text3, fontId, size, lineWidth, epsilon2) || extent(await shape(text3)) <= lineWidth + epsilon2) end = boundary;
-          else break;
-        }
-      }
-      if (end === start) throw new LayoutError(id, "A whole grapheme cannot fit the content width");
-      await emit(paragraph.slice(start, end), paragraphStart + start);
-      start = end;
-    }
+    const wrapped = await wrapParagraph(paragraph, await runtime.breaks(paragraph), async (start, end) => {
+      const part = paragraph.slice(start, end);
+      const known = cache.get(part)?.extent ?? sizes?.textWidth(fontId, size, part);
+      if (known !== void 0 && sizes) return known <= lineWidth + epsilon2;
+      return await tryPrefixFit(runtime, part, fontId, size, lineWidth, epsilon2) || (await measure(part)).extent <= lineWidth + epsilon2;
+    }, (start, end) => emit(paragraph.slice(start, end), paragraphStart + start), firstLineWidth === available);
+    if (!wrapped) throw new LayoutError(id, "A whole grapheme cannot fit the content width");
     paragraphStart += paragraph.length + 1;
   }
   return lines;
@@ -1423,26 +1462,15 @@ async function measureStyledCell(node, styles, width, runtime) {
   let offset = 0;
   for (const paragraph of text2.split("\n")) {
     if (!paragraph) result.push(await line(offset, offset));
-    const breaks = [.../* @__PURE__ */ new Set([...await runtime.breaks(paragraph), paragraph.length])].sort((a, b) => a - b);
-    let pos = 0;
-    while (pos < paragraph.length) {
-      let chosen = pos;
-      for (const boundary of breaks) {
-        if (boundary <= pos) continue;
-        if ((await line(offset + pos, offset + boundary)).occupiedWidthPt > width + 1e-6) break;
-        chosen = boundary;
+    const wrapped = await wrapParagraph(
+      paragraph,
+      await runtime.breaks(paragraph),
+      async (start, end) => (await line(offset + start, offset + end)).occupiedWidthPt <= width + 1e-6,
+      async (start, end) => {
+        result.push(await line(offset + start, offset + end));
       }
-      if (chosen === pos) {
-        for (const g of new Intl.Segmenter("th", { granularity: "grapheme" }).segment(paragraph.slice(pos))) {
-          const boundary = pos + g.index + g.segment.length;
-          if ((await line(offset + pos, offset + boundary)).occupiedWidthPt > width + 1e-6) break;
-          chosen = boundary;
-        }
-      }
-      if (chosen === pos) throw new LayoutError(node.id, "A whole grapheme cannot fit the content width");
-      result.push(await line(offset + pos, offset + chosen));
-      pos = chosen;
-    }
+    );
+    if (!wrapped) throw new LayoutError(node.id, "A whole grapheme cannot fit the content width");
     offset += paragraph.length + 1;
   }
   return result;
@@ -3549,6 +3577,7 @@ function decodeShape(raw, text2, sizePt) {
   const scale = sizePt / raw.unitsPerEm;
   const starts = [...new Set(raw.glyphs.map((g) => g.cluster))].sort((a, b) => a - b);
   if (starts[0] !== 0 || starts.some((n) => !offsets.has(n) || n === utf8Bytes)) throw Error("Invalid shape cluster");
+  const ends = new Map(starts.map((start, index) => [start, offsets.get(starts[index + 1] ?? utf8Bytes)]));
   let cursor = 0, left = 0, right = 0, top = raw.ascent * scale, bottom = -raw.descent * scale;
   const glyphs = raw.glyphs.map((g) => {
     if (!Number.isInteger(g.glyphId) || g.glyphId <= 0 || g.glyphId > 65535 || ![g.xAdvance, g.yAdvance, g.xOffset, g.yOffset].every(Number.isFinite) || g.yAdvance !== 0 || g.xAdvance < 0) throw Error("Unsupported glyph metrics");
@@ -3560,7 +3589,7 @@ function decodeShape(raw, text2, sizePt) {
       bottom = Math.max(bottom, -(g.yOffset + g.ink.yMin) * scale);
     }
     cursor += g.xAdvance * scale;
-    return { glyphId: g.glyphId, advancePt: g.xAdvance * scale, offsetXPt: g.xOffset * scale, offsetYPt: g.yOffset * scale, clusterStartOffset: offsets.get(g.cluster), clusterEndOffset: offsets.get(starts[starts.indexOf(g.cluster) + 1] ?? utf8Bytes) };
+    return { glyphId: g.glyphId, advancePt: g.xAdvance * scale, offsetXPt: g.xOffset * scale, offsetYPt: g.yOffset * scale, clusterStartOffset: offsets.get(g.cluster), clusterEndOffset: ends.get(g.cluster) };
   });
   return { glyphs, ascentPt: top, descentPt: bottom, inkLeftPt: left, inkRightPt: right, glyphInkBoundsPt: raw.glyphs.map((g) => g.ink ? { left: (g.xOffset + g.ink.xMin) * scale, right: (g.xOffset + g.ink.xMax) * scale } : null) };
 }
@@ -3569,10 +3598,34 @@ function decodeShape(raw, text2, sizePt) {
 var BrowserLayoutCache = class {
   lines = /* @__PURE__ */ new Map();
   bytes = 0;
+  textWidths = /* @__PURE__ */ new Map();
+  widthBytes = 0;
   plans = /* @__PURE__ */ new Map();
   planBytes = /* @__PURE__ */ new Map();
   totalPlanBytes = 0;
   stats = { measuredBlocks: 0, reusedBlocks: 0, replayedCuts: 0 };
+  textWidth(font, size, text2) {
+    if (text2.length > 1024) return;
+    const key = JSON.stringify([font, size, text2]);
+    const width = this.textWidths.get(key);
+    if (width !== void 0) {
+      this.textWidths.delete(key);
+      this.textWidths.set(key, width);
+    }
+    return width;
+  }
+  rememberTextWidth(font, size, text2, width) {
+    if (text2.length > 1024) return;
+    const key = JSON.stringify([font, size, text2]);
+    if (this.textWidths.delete(key)) this.widthBytes -= 2 * key.length + 64;
+    while (this.widthBytes + 2 * key.length + 64 > 2 * 1024 * 1024 || this.textWidths.size >= 8192) {
+      const oldest = this.textWidths.keys().next().value;
+      this.widthBytes -= 2 * oldest.length + 64;
+      this.textWidths.delete(oldest);
+    }
+    this.textWidths.set(key, width);
+    this.widthBytes += 2 * key.length + 64;
+  }
   async measure(node, style, width, fontId, compute) {
     const key = JSON.stringify([node, style, width, fontId]);
     const cached = this.lines.get(key);

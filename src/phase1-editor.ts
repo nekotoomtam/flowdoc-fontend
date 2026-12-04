@@ -1,4 +1,4 @@
-import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldRoom,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
+import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
 import {installMeasuredPaper} from './editor-measured-paper';
 import {installInkPicker} from './ink-picker';
 import {installTemplateStyles} from './template-styles';
@@ -4404,7 +4404,7 @@ function cancelPreview() {
   authoritativePreview=undefined;authoritativeTrial=undefined;nextServicePreview=undefined;disposePreviewWorker();clearEditingPages();renderedTrial=undefined;
   issuePreviewId=undefined;
   pendingPreview?.abort();pendingPreview=undefined;
-  paperDraft=undefined;closePaperEdit();
+  closePaperEdit();
   resetPreviewPages();paperInteractionBlocked=false;jump.disabled=true;
   preview=undefined;trialBase=undefined;previewPaper.replaceChildren();
   delete previewPaper.dataset.revision;
@@ -4602,7 +4602,6 @@ function canvasSurface(page:DrawPage,cssWidth:number,sheet:SVGElement){
   return surface;
 }
 const trialPaperValue=q<HTMLTextAreaElement>('trial-paper-value');
-const trialPaperDraft=q('trial-paper-draft');
 const paperMarkers=q('trial-paper-markers');
 const paperCaret=element('span');paperCaret.className='paper-caret';
 let trialForm:ReturnType<typeof mountTrial>|undefined;
@@ -4616,114 +4615,13 @@ function clearEditingPages(){
   delete previewPaper.dataset.editingRun;
 }
 type PaperInputRun=NonNullable<ReturnType<typeof recordPaperEdit>>;
-type PaperEdit={key:string;occurrence:string;pageIndex:number;affinity:'before'|'after';exactInk:boolean;inputRun?:PaperInputRun;composing:boolean;localTyping?:boolean;overflowing?:boolean;previous?:TrialTab;next?:TrialTab};
+type PaperEdit={key:string;occurrence:string;pageIndex:number;affinity:'before'|'after';inputRun?:PaperInputRun;composing:boolean;previous?:TrialTab;next?:TrialTab};
 type PaperHit={element:SVGElement;edit:PreviewEdit;pageIndex:number;width:number;left:number;stops:[number,number][]};
 let paperEdit:PaperEdit|undefined,paperPositionFrame=0;
 let paperDrag:{pointer:number;owner:PaperEdit;anchor:number}|undefined;
 let paperBeforeInput:{owner:PaperEdit;type:string;value:string;offset:number}|undefined;
 const trialHits=new WeakMap<Element,PaperHit>();
 const hitsBySheet=new WeakMap<Element,Map<string,PaperHit[]>>();
-let paperDraft:{key:string;occurrence?:string}|undefined;
-
-let coveredInk:{surface:Element;occurrence:string}|undefined;
-function updatePaperInk(surface?:Element|null,occurrence?:string){
-  if(coveredInk&&coveredInk.surface===surface&&coveredInk.occurrence===occurrence)return;
-  if(coveredInk){
-    const previous=coveredInk.surface;
-    for(const ink of previous.querySelectorAll('.trial-ink-active'))ink.classList.remove('trial-ink-active');
-    if(previous!==surface||!occurrence)canvasInk.get(previous)?.();
-  }
-  coveredInk=surface&&occurrence?{surface,occurrence}:undefined;
-  if(coveredInk){
-    for(const ink of coveredInk.surface.querySelectorAll<SVGElement>('[data-trial-ink]'))
-      if(ink.dataset.trialInk===occurrence)ink.classList.add('trial-ink-active');
-    canvasInk.get(coveredInk.surface)?.(occurrence);
-  }
-}
-const liveFieldRooms=new WeakMap<SVGRectElement,ReturnType<typeof paperFieldRoom>>();
-const nativeFieldSizing=CSS.supports('field-sizing','content');
-function liveFieldRoom(first:SVGRectElement,last:SVGRectElement){
-  const cached=liveFieldRooms.get(first);
-  if(cached)return cached;
-  const sheet=first.ownerSVGElement,geometry=sheet&&markSources.get(sheet);
-  if(!geometry)return;
-  const {trialKey:key,trialOccurrence:occurrence}=first.dataset;
-  const box={xPt:first.x.baseVal.value,yPt:first.y.baseVal.value,widthPt:first.width.baseVal.value,
-    heightPt:last.y.baseVal.value+last.height.baseVal.value-first.y.baseVal.value};
-  const zones=geometry.frameHits?.filter(hit=>hit.key===key&&hit.occurrence===occurrence);
-  const frame=zones?.find(hit=>hit.outline)??zones?.[0];
-  const lines=geometry.lines.filter(line=>line.edit?.occurrence!==occurrence&&line.widthPt>0);
-  const borders=(geometry.borders??[]).map(edge=>{
-    const stroke=edge.widthPt;
-    return {xPt:Math.min(edge.x1Pt,edge.x2Pt)-stroke/2,yPt:Math.min(edge.y1Pt,edge.y2Pt)-stroke/2,
-      widthPt:Math.abs(edge.x2Pt-edge.x1Pt)+stroke,heightPt:Math.abs(edge.y2Pt-edge.y1Pt)+stroke};
-  });
-  const room=paperFieldRoom(box,frame,[...lines,...(geometry.sampleImages??[]),...borders],geometry.heightPt);
-  liveFieldRooms.set(first,room);
-  return room;
-}
-function fitPaperInput(input:HTMLElement,first:SVGRectElement,last:SVGRectElement,grow=false){
-  const bounds=first.getBoundingClientRect();
-  const bottom=Math.min(last.getBoundingClientRect().bottom,first.closest('.preview-page-sheet')!.getBoundingClientRect().bottom);
-  const scale=bounds.height/Number(first.getAttribute('height'));
-  const room=grow?liveFieldRoom(first,last):undefined;
-  const maxHeight=room?room.heightPt*scale:Math.max(0,bottom-bounds.top);
-  const minHeight=room?Math.min(bounds.height,maxHeight):maxHeight;
-  const left=bounds.left+(room?(room.xPt-first.x.baseVal.value)*scale:0);
-  const top=bounds.top+(room?(room.yPt-first.y.baseVal.value)*scale:0);
-  Object.assign(input.style,{
-    left:left+'px',top:top+'px',
-    width:(room?room.widthPt*scale:bounds.width)+'px',
-    height:room?'auto':minHeight+'px',minHeight:room?minHeight+'px':'',maxHeight:room?maxHeight+'px':'',
-    fontSize:Number(first.dataset.fontSize)*scale+'px',lineHeight:bounds.height+'px',
-    fontWeight:first.dataset.weight??'400',textAlign:first.dataset.align??'left',color:first.dataset.inkColor??'#172b21',
-  });
-  if(room&&!nativeFieldSizing)input.style.height=Math.min(maxHeight,input.scrollHeight)+'px';
-}
-function showDraftText(){
-  trialPaperDraft.textContent=(paperDraft&&trialForm?.read(paperDraft.key)||'').split('\n',1)[0];
-  trialPaperDraft.scrollLeft=trialPaperDraft.scrollWidth;
-}
-function positionNativeEditor(){
-  trialPaperDraft.hidden=true;
-  if(!showingPreview){updatePaperInk();return;}
-  if(paperEdit){
-    const slot=pageSlots[paperEdit.pageIndex];
-    const fragment=pagePaperHits(paperEdit.pageIndex)?.get(paperEdit.occurrence);
-    const first=fragment?.[0],last=fragment?.at(-1);
-    trialPaperValue.style.opacity=first?'':'0';
-    if(!first||!last){updatePaperInk();return;}
-    paperEdit.previous=first.edit.previous;paperEdit.next=first.edit.next;
-    fitPaperInput(trialPaperValue,first.element as SVGRectElement,last.element as SVGRectElement,true);
-    paperEdit.overflowing=trialPaperValue.scrollHeight>trialPaperValue.clientHeight+3;
-    updatePaperInk(slot.firstElementChild,paperEdit.occurrence);
-    return;
-  }
-  if(paperDraft){
-    const {key,occurrence:preferred}=paperDraft;
-    for(const index of [...mountedPages].sort((a,b)=>Math.abs(a-pageIndex)-Math.abs(b-pageIndex))){
-      const slot=pageSlots[index];
-      const hits=[...slot.querySelectorAll<SVGRectElement>('[data-trial-key]')].filter(hit=>
-        hit.dataset.trialKey===key&&(!preferred||hit.dataset.trialOccurrence===preferred));
-      const visible=hits.find(hit=>{
-        const bounds=hit.getBoundingClientRect();
-        return bounds.bottom>0&&bounds.top<innerHeight;
-      });
-      if(!visible)continue;
-      const occurrence=visible.dataset.trialOccurrence;
-      const fragment=hits.filter(hit=>hit.dataset.trialOccurrence===occurrence);
-      const painted=paintedPaperValue(key,index)??'';
-      const range=trialHits.get(visible)!.edit;
-      if(fragment.length!==1||range.start!==0||range.end!==painted.length)continue;
-      fitPaperInput(trialPaperDraft,visible,visible);
-      trialPaperDraft.hidden=false;
-      showDraftText();
-      updatePaperInk(slot.firstElementChild,occurrence);
-      return;
-    }
-  }
-  updatePaperInk();
-}
 function textTrialValue(trial:Trial|undefined,key:string){
   let value:unknown=trial;
   for(const part of JSON.parse(key) as (string|number)[]){
@@ -4783,30 +4681,14 @@ function hitOffset(hit:PaperHit,clientX:number){
   const bounds=hit.element.getBoundingClientRect();
   return pointOffset(hit,(clientX-bounds.left)*hit.width/bounds.width);
 }
-function completePaperField(edit:PaperEdit){
-  const fragment=pagePaperHits(edit.pageIndex)?.get(edit.occurrence);
-  const value=paintedPaperValue(edit.key,edit.pageIndex)??'';
-  return fragment?.[0]?.edit.start===0&&fragment.at(-1)?.edit.end===value.length;
-}
 function positionPaperEditor(follow=false){
   if(paperPositionFrame){cancelAnimationFrame(paperPositionFrame);paperPositionFrame=0;}
   const edit=paperEdit;
-  previewPaper.classList.toggle('editing-exact-field',!!edit?.exactInk);
-  const painted=edit?paintedPaperValue(edit.key,edit.pageIndex)??'':'';
-  // Keep native input visible inside the measured field until the Engine settles.
-  const liveInput=!!edit&&showingPreview&&!!edit.localTyping&&trialPaperValue.value!==painted&&completePaperField(edit);
-  trialPaperValue.classList.toggle('live-paper-ink',liveInput);
-  trialPaperValue.classList.toggle('worker-caret',!!edit&&!liveInput);
-  if(!liveInput){trialPaperValue.style.minHeight='';trialPaperValue.style.maxHeight='';if(edit)edit.overflowing=false;}
+  previewPaper.classList.toggle('editing-exact-field',!!edit&&!canvasPreview);
+  trialPaperValue.classList.toggle('worker-caret',!!edit);
   delete paperMarkers.dataset.pageIndex;
-  if(!edit||liveInput){
-    paperMarkers.replaceChildren();
-    positionNativeEditor();
-    return;
-  }
-  const lines=showingPreview?editingLines(edit.occurrence):[];
-  trialPaperDraft.hidden=true;updatePaperInk();
-  if(!showingPreview||!paperEdit){paperMarkers.replaceChildren();return;}
+  if(!edit||!showingPreview){paperMarkers.replaceChildren();return;}
+  const lines=editingLines(edit.occurrence);
   const offsets=paperOffsets(edit.key,trialPaperValue.value);
   const start=offsets.toPaper(trialPaperValue.selectionStart),end=offsets.toPaper(trialPaperValue.selectionEnd);
   const cursor=trialPaperValue.selectionDirection==='backward'?start:end;
@@ -4818,7 +4700,7 @@ function positionPaperEditor(follow=false){
   }
   paperMarkers.dataset.pageIndex=String(caret.pageIndex);
   edit.pageIndex=caret.pageIndex;
-  paperEdit.previous=caret.edit.previous;paperEdit.next=caret.edit.next;
+  edit.previous=caret.edit.previous;edit.next=caret.edit.next;
   const caretBounds=caret.element.getBoundingClientRect();
   const left=caretBounds.left+caretX(caret,cursor)*caretBounds.width/caret.width;
   function place(target:HTMLElement,x:number,y:number,height:number){
@@ -4861,7 +4743,7 @@ function beginPaperEdit(edit:PreviewEdit,offset:number|'end',index:number){
   if(paperInteractionBlocked)return;
   const value=trialForm?.read(edit.key);
   if(value===undefined)return;
-  paperEdit={key:edit.key,occurrence:edit.occurrence,pageIndex:index,affinity:offset==='end'?'before':paperAffinity(edit,offset),exactInk:!canvasPreview&&!!(workerActive||probing)&&legacyWorker(),
+  paperEdit={key:edit.key,occurrence:edit.occurrence,pageIndex:index,affinity:offset==='end'?'before':paperAffinity(edit,offset),
     composing:false,previous:edit.previous,next:edit.next};
   if(trialPaperValue.value!==value)trialPaperValue.value=value;
   const label=trialForm?.reveal(edit.key);if(label)void locateFormField(edit.key,label,false,index);
@@ -4889,14 +4771,9 @@ function syncPaperEdit(composing:boolean,direction?:TrialTailDirection){
   const active=paperEdit,{key,occurrence}=active,value=trialPaperValue.value;
   const fallback={key,occurrence,pageIndex:active.pageIndex,offset:trialPaperValue.selectionStart};
   const readFocus=()=>paperEdit===active?{...fallback,pageIndex:active.pageIndex,offset:trialPaperValue.selectionStart}:fallback;
-  active.localTyping=completePaperField(active);
   stopScheduledServicePreview();
   setWaitingPaperField();
-  trialForm?.write(key,value,readFocus,composing,active.localTyping&&!active.overflowing,direction);
-  if(active.localTyping){
-    schedulePaperPosition();
-    return;
-  }
+  trialForm?.write(key,value,readFocus,composing,direction);
   // During a multi-page edit, undo to the committed value can reuse the
   // mounted sheets in the input event, even if another keystroke follows it.
   const canUndo=editingPages?.current()&&renderedTrial&&
@@ -4910,7 +4787,6 @@ function syncPaperEdit(composing:boolean,direction?:TrialTailDirection){
     reportPage(active.pageIndex);
     pumpPages();
   }else restorePreviousEdit(active,value);
-  if(!workerActive)paperDraft={key,occurrence};
   schedulePaperPosition();
   if(!previewStatus.textContent?.startsWith('กำลังจัดหน้า'))previewStatus.textContent='กำลังจัดหน้าตามข้อความที่พิมพ์…';
 }
@@ -4920,7 +4796,7 @@ trialPaperValue.addEventListener('compositionstart',()=>{
 trialPaperValue.addEventListener('beforeinput',event=>{
   const {isComposing,inputType}=event as InputEvent;
   const {selectionStart,selectionEnd,value}=trialPaperValue;
-  paperBeforeInput=paperEdit&&(paperEdit.exactInk||paperEdit.overflowing)&&!isComposing&&!paperEdit.composing&&selectionStart===selectionEnd
+  paperBeforeInput=paperEdit&&!isComposing&&!paperEdit.composing&&selectionStart===selectionEnd
     ?{owner:paperEdit,type:inputType,value,offset:selectionStart}:undefined;
 });
 trialPaperValue.addEventListener('input',event=>{
@@ -5243,14 +5119,13 @@ function restorePage(index:number){
   if(!sheet)return false;
   pageSlots[index].replaceChildren(sheet);mountedPages.add(index);
   refreshPaperTabStops();
-  if(paperEdit?.pageIndex===index||(!paperEdit&&paperDraft))positionPaperEditor();
+  if(paperEdit?.pageIndex===index)positionPaperEditor();
   return true;
 }
 function retainPage(index:number){
   if(editingPages?.indexes.has(index))return;
   const sheet=pageSlots[index].firstElementChild;
   if(!sheet)return;
-  if(coveredInk?.surface===sheet)updatePaperInk();
   const nodes=1+sheet.querySelectorAll('*').length;
   const canvas=sheet.querySelector('canvas');
   const bitmapBytes=canvas?canvas.width*canvas.height*4:0;
@@ -5357,7 +5232,7 @@ function mountPreview(result:Preview,focusPage?:number){
       if(edited?.has(index))mountTrialHits(pageSlots[index].querySelector('svg')!,ready.get(index)!,index);
       continue;
     }
-    if(index===start&&paperEdit?.exactInk&&result.renderPath==='browser-wasm'&&!edited?.has(index)&&initial.lines.every(line=>line.glyphUses)){
+    if(index===start&&paperEdit&&result.renderPath==='browser-wasm'&&!edited?.has(index)&&initial.lines.every(line=>line.glyphUses)){
       const sheet=pageSlots[index].firstElementChild;
       const ink=sheet instanceof SVGElement?glyphInkBySheet.get(sheet):undefined;
       if(ink&&ink.shell===paperInkShell(initial)){
@@ -5546,7 +5421,7 @@ function probeWorker(result:Preview,trial:Trial){
   if(result.blankMarkersOmitted||result.engineVersion!=='0.6.0'||previewWorker||rejectedWorker===trialVersion||!eligibleWorkerTrial(trial)||!result.workerFonts?.length||!result.layoutHash)return;
   if(result.workerFonts.some(f=>!browserFont(f)))return;
   const legacy=result.workerFonts.every(f=>'id' in f);
-  if(legacy?result.pageCount!==1:result.pageCount<3)return;
+  if(legacy&&result.pageCount!==1)return;
   verifiedFonts=result.workerFonts;
   const revision=++workerSequence;
   probing={revision,id:++workerSequence,hash:result.layoutHash,timeout:window.setTimeout(disableWorker,4500)};
@@ -5734,14 +5609,12 @@ function getPreviewWorker(){
     if(data.revision===warmLayoutRunning){
       warmLayoutRunning=undefined;
       const next=warmLayoutPending;warmLayoutPending=undefined;
-      if(next?.usable()&&(next.current()||(!waitingPaperField&&(!paperEdit?.localTyping||paperEdit.overflowing)&&
+      if(next?.usable()&&(next.current()||(waitingPaperField===undefined&&
         (next.pendingTail()||pendingPaperInput(next)))))sendWorkerPreview(next);
     }
     if(data.kind!=='layout'||!task?.usable()||!showingPreview||data.revision<=paintedWorkerRevision)return;
     const current=task.current();
-    if(!current&&(waitingPaperField!==undefined||!legacyWorker()||
-      (paperEdit?.localTyping?(!paperEdit.overflowing||!canPaintPendingPaperInput(task)):
-        !(canPaintPendingPaperInput(task)||canPaintPendingTail(task)))))return;
+    if(!current&&(waitingPaperField!==undefined||!(canPaintPendingPaperInput(task)||canPaintPendingTail(task))))return;
     if(data.error){
       if(current&&!task.trial.focus)setWaitingPaperField();
       if(legacyWorker()&&data.layoutOverflow){
@@ -5800,7 +5673,7 @@ function restoreCommittedSheets(){
 function sendWorkerPreview(task:WorkerLayout){
   const worker=getPreviewWorker(),revision=++workerSequence;
   workerLayouts.set(revision,task);
-  if(legacyWorker())warmLayoutRunning=revision;
+  warmLayoutRunning=revision;
   worker.postMessage({kind:'layout',revision,trial:task.trial});
 }
 function queueWorkerPreview(trial:Trial,current:()=>boolean,usable:()=>boolean,pendingTail:()=>TrialTailEdit|undefined){
@@ -5827,16 +5700,17 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
   const owner=paperEdit,run=owner?.inputRun;
   const focus=trial?.focus;
   const requested=focus&&textTrialValue(trial,focus.key);
-  function sameOverflowEdit(){
-    if(!owner?.overflowing||owner!==paperEdit||!owner.localTyping||!run||run!==owner.inputRun||
+  function samePaperEdit(){
+    if(!owner||owner!==paperEdit||!run||run!==owner.inputRun||
       focus?.key!==owner.key||focus.occurrence!==owner.occurrence||requested===undefined||
       document.activeElement!==trialPaperValue)return false;
     const {value,selectionStart,selectionEnd}=trialPaperValue;
+    const painted=paintedPaperValue(owner.key,owner.pageIndex);
     return run.value===value&&run.caret===selectionStart&&selectionStart===selectionEnd&&
-      advancesPaperEdit(run,requested,value);
+      advancesPaperEdit(run,requested,value)&&painted!==undefined&&advancesPaperEdit(run,painted,requested);
   }
   const stale=()=>!current()&&(workerActive||waitingPaperField!==undefined||
-    !focus||focus.occurrence!==paperEdit?.occurrence||paperEdit?.localTyping&&!sameOverflowEdit());
+    !samePaperEdit());
   clearPreviewIssue();issuePreviewId=undefined;
   const request=new AbortController();pendingPreview=request;
   refreshPreview.disabled=true;
@@ -5927,7 +5801,6 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     if(pendingPreview!==request||!usable()||draft.revision!==revision||!showingPreview)return;
     if(stale())return;
     if(current()&&!trial?.focus)setWaitingPaperField();
-    if(current())paperDraft=undefined;
     rememberPreviousEdit(trial);
     authoritativePreview=data;authoritativeTrial=trial;
     trialBase=!printAccurate&&trial&&data.trialPatchBase&&data.previewId?{previewId:data.previewId,trial,structure}:undefined;
@@ -6167,7 +6040,7 @@ function openPreview(){
   trialVersion=version;trialDefinition=draft.definition;trialBase=undefined;
   formSelection=undefined;q('trial-location').textContent='';
   printAccurate=false;updatePreviewView(false);
-  trialForm?.dispose();paperDraft=undefined;closePaperEdit();
+  trialForm?.dispose();closePaperEdit();
   previewStatus.textContent='กำลังจัดหน้า…';
   const starter=new Map<string,string>();
   for(const id of activeFormats.values()){
@@ -6182,20 +6055,15 @@ function openPreview(){
       formSelection=undefined;q('trial-location').textContent='';
       previewPaper.querySelectorAll('.form-field-mark').forEach(mark=>mark.remove());
       disposePreviewWorker();clearEditingPages();
-      paperInteractionBlocked=true;paperDraft=undefined;closePaperEdit();
+      paperInteractionBlocked=true;closePaperEdit();
     }else if(waitingOnForm){
       setWaitingPaperField(key);
-      paperDraft=undefined;
-      if(!trialPaperDraft.hidden){trialPaperDraft.hidden=true;updatePaperInk();}
       return;
-    }else if(key){
-      if(paperDraft?.key===key&&!trialPaperDraft.hidden)showDraftText();
-      else{paperDraft={key};positionPaperEditor();}
     }
     previewStatus.textContent='กำลังอัปเดต…';
   },async(trial,current,usable,structure,fields,pendingTail)=>{
     if(trialVersion!==version||!showingPreview||(isDirty()&&!workingPreview()))return;
-    if(!current()&&(waitingPaperField!==undefined||paperEdit?.localTyping&&!paperEdit.overflowing))return;
+    if(!current()&&waitingPaperField!==undefined)return;
     if(printAccurate){
       const snapshot=await trialForm!.exportSnapshot();
       if(!current()||!usable()||!printAccurate||!showingPreview)return;
@@ -6205,7 +6073,7 @@ function openPreview(){
       if(workerActive&&eligibleWorkerTrial(snapshot)){
         queueWorkerPreview(snapshot,current,usable,pendingTail);
         const verify=async()=>{if(current()&&showingPreview)await loadPreview(snapshot,current,usable,structure,fields);};
-        if(legacyWorker())scheduleSettledServicePreview(verify);
+        if(trial.focus||legacyWorker())scheduleSettledServicePreview(verify);
         else void scheduleServicePreview(verify);
       }else{
         if(workerActive)disableWorker();
@@ -6214,7 +6082,7 @@ function openPreview(){
       }
     }
   },(key,label)=>{void locateFormField(key,label);},sample?{data:sample.data,sections:hasRecords?[records[recordIndex]]:records,images:recoveryTrial?.images??draft.importImages}:undefined,
-  ()=>paperEdit?.localTyping?(workerActive&&legacyWorker()?120:280):workerActive&&legacyWorker()?0:80,setWaitingPaperField);
+  ()=>workerActive?24:80,setWaitingPaperField);
 }
 let previewIssueRequest:AbortController|undefined;
 function clearPreviewIssue(){

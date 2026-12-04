@@ -560,7 +560,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       const row=field.closest<HTMLElement>('[data-form-key]');
       if(row){selectField(row);return row.dataset.fieldName;}
     },
-    write(key:string,value:string,focus:()=>TrialFocus,composing:boolean,deferLayout:boolean,direction?:TrialTailDirection){
+    write(key:string,value:string,focus:()=>TrialFocus,composing:boolean,direction?:TrialTailDirection){
       const input=bindings.get(key);
       if(!input||!form.contains(input))return;
       cancelFormIdle();
@@ -568,7 +568,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       setPaperValue(input,value);
       editVersion++;
       window.clearTimeout(paperIdleTimer);paperIdleTimer=undefined;
-      if(composing||deferLayout){
+      if(composing){
         cancelQueuedRender();
         pendingPaperLayout=focus;
       }else{

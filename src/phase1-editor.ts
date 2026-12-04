@@ -5418,7 +5418,7 @@ function finishWorkerProbe(){
   probing=undefined;
 }
 function probeWorker(result:Preview,trial:Trial){
-  if(result.blankMarkersOmitted||result.engineVersion!=='0.6.0'||previewWorker||rejectedWorker===trialVersion||!eligibleWorkerTrial(trial)||!result.workerFonts?.length||!result.layoutHash)return;
+  if(result.blankMarkersOmitted||result.engineVersion!==__FLOWDOC_WORKER_CORE_VERSION__||previewWorker||rejectedWorker===trialVersion||!eligibleWorkerTrial(trial)||!result.workerFonts?.length||!result.layoutHash)return;
   if(result.workerFonts.some(f=>!browserFont(f)))return;
   const legacy=result.workerFonts.every(f=>'id' in f);
   if(legacy&&result.pageCount!==1)return;

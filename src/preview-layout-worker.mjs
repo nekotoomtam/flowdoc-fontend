@@ -221,7 +221,7 @@ async function layout({revision,trial}){
   const header={revision:draft.revision,fingerprint,pages:[initial],priorityPages,confirmedPages,pageIndex,paged:true,
     pageCount:draw.pages.length,pageSizes,pageKeys,previewId,renderPath:'browser-wasm',
     layoutHash:cache.layoutHash,
-    fieldPages:bindings.fieldPages,engineVersion:'0.6.0 / WASM',engineMs,renderMs:performance.now()-started};
+    fieldPages:bindings.fieldPages,engineVersion:__FLOWDOC_WORKER_CORE_VERSION__+' / WASM',engineMs,renderMs:performance.now()-started};
   runs.set(previewId,cache);
   lastComplete=cache;
   while(runs.size>2)runs.delete(runs.keys().next().value);

@@ -1,0 +1,6246 @@
+import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
+import {installMeasuredPaper} from './editor-measured-paper';
+import {installInkPicker} from './ink-picker';
+import {installTemplateStyles} from './template-styles';
+import {TextSelection} from 'prosemirror-state';
+import {displayParagraphPart,mountWordParagraph} from './editor-word-paragraph';
+import {mountColumnEdges} from './editor-column-edges';
+import {mountFrameResize,paperFrameSelector} from './editor-frame-resize';
+import {treeIcon} from './editor-tree-icon';
+import {addBand,addVariable,sumSources,applyPart,canEditSectionContent,changePage,newDefinition,partValue,settings} from './editor-creation';
+import type {Part} from './editor-creation';
+import {openVisualAuthoring} from './editor-visual-authoring';
+import {continuesTailEdit,mountTrial,trialTailDirection} from './editor-trial';
+import {issuePanel, type IssueContext} from './editor-api-issue';
+import {installTrialExport} from './editor-trial-export';
+import {installPreviewShare} from './editor-preview-share';
+import {mountPreviewWorkspace} from './editor-preview-workspace';
+import {paperAnchor,restorePaperAnchor} from './workbench-paper-view';
+import {mountPaperTextToolbar} from './paper-text-toolbar';
+import {mountCanvasDrawers} from './editor-canvas-drawers';
+import {draftSaveRequest,draftChangedAfterRequest,draftSaveNeedsRetry} from './editor-draft-save';
+import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
+import {browserFont} from '../scripts/preview-worker-fonts.mjs';
+import type {Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
+
+import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
+import {frameAvailableWidth,frameContentWidth,frameInsets,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
+import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
+
+type Draft = {excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
+type Outline = {id:string;ref:Ref;label:string;type:string;section:Section;format?:Format;children:Outline[];parent?:Outline;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
+type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
+type DrawPage = {
+  formMarks?:FieldMark[];
+  frameHits?:{key:string;occurrence:string;xPt:number;yPt:number;widthPt:number;heightPt:number;outline?:boolean}[];
+  widthPt: number; heightPt: number; backgroundColor: string; sectionDefinitionId?:string;
+  sampleImages?: {xPt:number; yPt:number; widthPt:number; heightPt:number; color?:string; resourceId?:string}[];
+  glyphs?:Record<string,string>;
+  fills?: {xPt: number; yPt: number; widthPt: number; heightPt: number; color: string}[];
+  borders?: {x1Pt: number; y1Pt: number; x2Pt: number; y2Pt: number; widthPt: number; color: string; style?:string}[];
+  lines: {text: string; xPt: number; yPt: number; widthPt:number; heightPt:number; fontSizePt: number; baselineOffsetPt: number; color: string; weight?: number; scale?:number; glyphUses?:[string,number,number][]; edit?:PreviewEdit}[];
+};
+type TrialTab = {occurrence:string;pageIndex:number};
+type PreviewEdit = {previous?:TrialTab;next?:TrialTab;key:string;occurrence:string;start:number;end:number;blank?:boolean;contentWidth?:number;align?:string;clusters:[number,number,number][]};
+type WorkerFont={id:string;sha256:string}|{releaseId:string;faceId:string;weight:number;style:string;sha256:string};
+type Preview = {workerFonts?:WorkerFont[];priorityPages?:[number,DrawPage][];confirmedPages?:number[];formulaResults?:{instanceKey:string;values:Record<string,number>}[];fieldPages?:Record<string,number>;trialPatchBase?:boolean;blankMarkersOmitted?:boolean;pageKeys?:(string|null)[];pageSizes?:[number,number,string][];pageIndex?:number;previewId?:string;revision: number; fingerprint: string; engineVersion: string; engineMs: number; renderMs: number; layoutHash: string; renderPath?:string; pageCount: number; pages: DrawPage[]; paged?:boolean; entryCount?:number; imagePlacements?:number};
+type ServiceReply = {ok: boolean; value?: Draft; expiresAt?:string; issues?: {code: string; path?:string}[]};
+const q = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id)! as T;
+const title = q('title'), status = q('status'), editor = q('editor'), tree = q('tree'), paper = q('paper'), variables = q('variables');
+const form = q<HTMLFormElement>('rename'), input = q<HTMLInputElement>('section-name'), save = q<HTMLButtonElement>('save');
+const defineTab = q<HTMLButtonElement>('define-tab'), previewTab = q<HTMLButtonElement>('preview-tab');
+const saveDraft=q<HTMLButtonElement>('save-structure'), reviewButton=q<HTMLButtonElement>('review-company-draft');
+const workbar=q('editor-toolbar'), editorBadge=q('editor-badge'), reviewNotice=q('company-review-status');
+const conflict = q('conflict'), previewPanel = q('preview'), previewStatus = q('preview-status'), previewPaper = q('preview-paper');
+const previous = q<HTMLButtonElement>('previous-page'), next = q<HTMLButtonElement>('next-page'), refreshPreview = q<HTMLButtonElement>('refresh-preview');
+const jump=q<HTMLInputElement>('jump-page');
+const previewUtils=q('preview-utils'), previewPageNavigation=q('preview-page-navigation');
+const sharedPreview=location.pathname==='/shared-preview';
+const editorQuery=new URLSearchParams(location.search);
+const company=editorQuery.get('company');
+const editorView=editorQuery.get('view');
+const paperOnly=!sharedPreview&&editorView==='paper';
+const readPreviewRequested=!sharedPreview&&Boolean(company)&&editorView==='preview';
+const paperAuthoring=!sharedPreview&&!paperOnly&&!readPreviewRequested;
+const unifiedPaper=paperAuthoring||readPreviewRequested;
+if(unifiedPaper)document.body.classList.add('unified-paper-view');
+const paperVersion=paperOnly?new URLSearchParams(location.search).get('version'):null;
+const paperCover=paperOnly&&new URLSearchParams(location.search).get('cover')==='1';
+if(paperOnly)document.body.classList.add('library-paper');
+if(paperCover)document.body.classList.add('library-paper-cover');
+const sharedPreviewHeaders:Record<string,string>=sharedPreview?{
+  'X-FlowDoc-Preview-Share':location.hash.slice(1),
+  'X-FlowDoc-Preview-Session':crypto.randomUUID()
+}:{};
+const shareUnavailable='ลิงก์หมดอายุหรือถูกยกเลิกแล้ว กรุณาขอลิงก์ใหม่';
+const benchmark=!sharedPreview&&!readPreviewRequested&&sessionStorage.getItem('flowdoc:benchmark-preview')==='1';
+const canvasPreview=new URLSearchParams(location.search).get('previewRenderer')==='canvas';
+const resumablePreview=!sharedPreview&&new URLSearchParams(location.search).get('previewEngine')==='resume';
+const fullTrialTransport=new URLSearchParams(location.search).get('previewTransport')==='full'||
+  sessionStorage.getItem('flowdoc:full-trial-transport')==='1';
+let pendingPage:AbortController|undefined;
+const editorApi=company?'/api/companies/'+encodeURIComponent(company)+'/drafts':'/api/editor-phase1/drafts';
+const editorLibraryLink=q<HTMLAnchorElement>('editor-library-link');
+const compactWorkbench=matchMedia('(max-width:800px)');
+const buildPanels=q('build-panels').querySelectorAll<HTMLButtonElement>('button[data-panel]');
+if(paperAuthoring){
+  document.body.classList.add('paper-authoring');
+  const header=document.querySelector<HTMLElement>('.editor-title')!;
+  const revisionRow=header.querySelector<HTMLElement>('.editor-revision-row')!;
+  const notices=document.querySelector<HTMLElement>('.editor-notices')!;
+  const placeNotices=()=>{
+    if(!editor.hidden || !previewPanel.hidden) {
+      if(notices.parentElement!==revisionRow) revisionRow.append(notices);
+    }
+    else if(notices.parentElement===revisionRow) header.after(notices);
+  };
+  const modeVisibility=new MutationObserver(placeNotices);
+  for(const modePanel of [editor,previewPanel]) modeVisibility.observe(modePanel,{attributeFilter:['hidden']});
+  placeNotices();
+  q('show-handles').parentElement?.prepend(q('tag-view'));
+  paper.classList.remove('show-guides');
+  q('show-guides').setAttribute('aria-pressed','false');
+  q('guide-legend').hidden=true;
+}
+const buildRuler=editor.querySelector<HTMLElement>('.paper-toolbar')!;
+const buildDrawers=paperAuthoring?mountCanvasDrawers(editor,q('build-panels'),buildRuler,{
+  paper:q('editor-paper-panel'),
+  capturePosition(){
+    const anchor=paperAnchor(paperViewport,buildSheets());
+    return ()=>{
+      fitPaper();
+      if(anchor)restorePaperAnchor(paperViewport,buildSheets(),anchor);
+    };
+  }
+}):undefined;
+function setBuildPanel(panel:'paper'|'tree'|'properties'){
+  if(buildDrawers){
+    if(panel==='paper')buildDrawers.closeAll();
+    else buildDrawers.open(panel);
+    return;
+  }
+  editor.dataset.panel=panel;
+  for(const control of buildPanels)control.setAttribute('aria-pressed',String(control.dataset.panel===panel));
+}
+function showBuildPaper(){
+  if(!paperAuthoring&&!compactWorkbench.matches)return;
+  setBuildPanel('paper');
+  if(!buildDrawers)fitPaper();
+}
+if(!buildDrawers)for(const control of buildPanels)control.onclick=()=>{
+  const panel=control.dataset.panel as 'paper'|'tree'|'properties';
+  setBuildPanel(panel);
+  if(control.dataset.panel==='paper')fitPaper();
+};
+let workspaceName=company??'พื้นที่ส่วนตัว';
+if(company){
+  const catalog='/library.html?'+new URLSearchParams({phase1:'1',company});
+  editorLibraryLink.href=catalog;
+  q<HTMLAnchorElement>('editor-brand').href=catalog;
+  const scope=document.querySelector<HTMLMetaElement>('meta[name="flowdoc-workspace-name"]')?.content;
+  if(scope){
+    try{workspaceName=decodeURIComponent(scope)||workspaceName;}
+    catch{/* The route still identifies the workspace when a display name is unavailable. */}
+  }
+}
+if(!sharedPreview&&!paperOnly){
+  const existing=editorLibraryLink.parentElement?.querySelector('.editor-workspace-name');
+  if(existing)workspaceName=existing.textContent||workspaceName;
+  else{
+    const label=document.createElement('span');label.textContent=workspaceName;label.className='editor-workspace-name';
+    editorLibraryLink.before(label,document.createTextNode(' / '));
+  }
+}
+const newMode=!sharedPreview&&new URLSearchParams(location.search).get('new')==='1';
+let templateId = new URLSearchParams(location.search).get('id');
+const fromTemplate=editorQuery.get('from');
+const requestedFromTab=editorQuery.get('fromTab');
+const fromTab=requestedFromTab==='draft'||requestedFromTab==='versions'?requestedFromTab:null;
+let editorDetailsLink:HTMLAnchorElement|undefined;
+function setEditorDetailsLink(id:string|null){
+  if(sharedPreview||paperOnly||!id||!/^[a-f0-9-]{36}$/i.test(id))return;
+  if(!editorDetailsLink){
+    editorDetailsLink=document.createElement('a');
+    editorDetailsLink.textContent='รายละเอียดโครงเอกสาร';
+    editorLibraryLink.after(document.createTextNode(' / '),editorDetailsLink);
+  }
+  const url=new URL(editorLibraryLink.href);
+  if(fromTab)url.searchParams.set('detailTab',fromTab);
+  url.hash=id;
+  editorDetailsLink.href=url.href;
+}
+setEditorDetailsLink(fromTemplate??templateId);
+let endpoint=sharedPreview?'/shared-preview/api':editorApi+'/'+encodeURIComponent(templateId??'');
+let pendingSave:ReturnType<typeof draftSaveRequest>|undefined;
+const editorAccount=document.querySelector<HTMLMetaElement>('meta[name="flowdoc-editor-account"]')?.content;
+const editorLogin=document.querySelector<HTMLMetaElement>('meta[name="flowdoc-editor-login"]')?.content;
+const editorAccountHeaders:Record<string,string>=editorAccount?{'X-FlowDoc-Editor-Account':editorAccount}:{};
+const personalPreview=!company&&!sharedPreview&&!paperOnly&&document.querySelector<HTMLMetaElement>('meta[name="flowdoc-personal-preview"]')?.content==='1';
+const directPreview=!newMode&&(readPreviewRequested||personalPreview&&editorView==='preview');
+function showOpeningWorkspace(){
+  if(!directPreview){document.body.dataset.editorOpening='';return;}
+  document.body.dataset.previewWorkspace='';
+  document.title='Preview · FlowDoc';
+  title.textContent='กำลังเปิด Preview';
+  paper.replaceChildren();
+  previewPanel.hidden=false;
+  q('trial-empty-sheet').hidden=false;
+  previewStatus.textContent='กำลังเตรียมกระดาษ…';
+}
+showOpeningWorkspace();
+const workspaceRenderer=Boolean(company)||personalPreview;
+const personalPreviewUnavailable=Boolean(editorAccount)&&!company&&!personalPreview;
+const rendererHeaders={...sharedPreviewHeaders,...(personalPreview?editorAccountHeaders:{})};
+let formatWorkspace:Ref|undefined;
+let formatSizeObserver:ResizeObserver|undefined;
+const creationMode=()=>Boolean(formatWorkspace)||newMode||Boolean(draft?.importSourcePages||draft?.docKey?.startsWith('editor-draft-'));
+const kinds: Record<string,string> = {section:'Section',area:'Area',format:'Format',table:'ตาราง','table-row':'แถว','table-cell':'เซลล์','text-block':'ข้อความ','page-break':'ขึ้นหน้าใหม่',image:'ภาพ',line:'เส้น',frame:'กรอบ','table-of-contents':'สารบัญ',header:'หัวกระดาษ',footer:'ท้ายกระดาษ',columns:'ชุดคอลัมน์',column:'คอลัมน์','field-ref':'ตัวแปร',text:'ข้อความคงที่','system-page-field':'เลขหน้า','row-group':'กลุ่มแถว',repeat:'วนซ้ำ'};
+const treeNodes = new Map<Outline, HTMLButtonElement>();
+const showSpacingColumns=q<HTMLButtonElement>('show-spacing-columns');
+showSpacingColumns.onclick=()=>{
+  const show=showSpacingColumns.getAttribute('aria-pressed')!=='true';
+  showSpacingColumns.setAttribute('aria-pressed',String(show));
+  tree.toggleAttribute('data-show-spacing-columns',show);
+};
+const rootRows=new Map<Outline,HTMLLIElement>();
+const paperNodes = new Map<Outline, HTMLElement>();
+let savedDefinition:Definition|undefined;
+let draft: Draft, selection: Outline | undefined;
+const sectionSheets=new Map<Outline,HTMLElement>();
+const activeFormats=new Map<string,string>();
+let roots:Outline[] = [], outlines=new Map<string,Outline>();
+// These outline instances reflect edits since their section was last fully rendered.
+const editedOutlineSections=new Set<string>();
+const expanded=new Map<string,boolean>();
+const history:{definition:Definition;selection:Ref}[]=[];
+let previewInputsPending=false;
+let invalidInspector:'frame'|'cell'|undefined;
+let isSaving = false, isLoading = false, hasConflict = false, showingPreview = false;
+let trialBase:{previewId:string;trial:Trial;structure:number}|undefined;
+let preview: Preview | undefined, pendingPreview: AbortController | undefined, pageIndex = 0;
+
+type SectionBackground={sha256:string;name:string;format:'png'|'jpeg'};
+let sectionBackgrounds:Record<string,SectionBackground>={};
+let sectionBackgroundEnabled=false,sectionPublicationEnabled=false;
+const sectionBackgroundUrl=(key='')=>endpoint+'/section-backgrounds'+(key?'/'+encodeURIComponent(key):'');
+function sectionBackgroundImage(id:string|undefined){
+  const setting=id&&sectionBackgrounds[id];
+  return setting?sectionBackgroundUrl(setting.sha256):undefined;
+}
+function setSheetBackground(sheet:HTMLElement,id:string|undefined){
+  const background=sectionBackgroundImage(id);
+  sheet.style.backgroundImage=background?'url("'+background+'")':'';
+  sheet.style.backgroundSize=background?'100% 100%':'';
+}
+function updateSheetBackgrounds(){
+  for(const [outline,section] of sectionSheets){
+    for(const sheet of section.querySelectorAll<HTMLElement>(':scope > .definition-sheet')){
+      setSheetBackground(sheet,outline.section.id);
+    }
+  }
+}
+let backgroundRequest=0,publicationRequest=0;
+async function readBackgroundAssets(){
+  if(sharedPreview||!templateId)return;
+  const request=++backgroundRequest;
+  const response=await fetch(sectionBackgroundUrl(),{signal:AbortSignal.timeout(8000)});
+  const result=response.ok?await response.json():null;
+  if(request===backgroundRequest){
+    sectionBackgroundEnabled=response.ok&&result?.editable!==false;
+    sectionBackgrounds=result?.value??{};
+  }
+}
+async function readPublicationAccess(){
+  if(sharedPreview||!templateId)return;
+  const request=++publicationRequest;
+  const response=await fetch(endpoint+'/section-publication',{signal:AbortSignal.timeout(8000)});
+  if(request===publicationRequest)sectionPublicationEnabled=response.ok;
+}
+async function readSectionBackgrounds(){
+  await Promise.all([readBackgroundAssets(),readPublicationAccess().catch(()=>{})]);
+}
+async function publishSectionBackground(){
+  if(isSaving||isDirty()){status.textContent='บันทึกโครงก่อนเผยแพร่';return;}
+  isSaving=true;refreshButtons();
+  try{
+    const backgrounds=Object.fromEntries(Object.entries(sectionBackgrounds).filter(([id])=>draft.definition.sections.some(section=>section.id===id)).sort().map(([id,item])=>[id,item.sha256]));
+    const response=await fetch(endpoint+'/section-publication',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:draft.revision,fingerprint:draft.fingerprint,backgrounds})});
+    const result=await response.json();
+    if(!response.ok)throw Error(result.error==='STALE_CURRENT'?'ร่างเปลี่ยนแล้ว กรุณาเปิดใหม่':result.error==='background_required'?'บันทึกภาพพื้นหลังก่อนเผยแพร่':'เผยแพร่ไม่สำเร็จ');
+    status.textContent='เผยแพร่เวอร์ชัน '+result.value.version+' แล้ว';
+  }catch(e){status.textContent=e instanceof Error?e.message:'เผยแพร่ไม่สำเร็จ';}
+  finally{isSaving=false;refreshButtons();}
+}
+async function editSectionBackground(item:Outline){
+  const dialog=document.createElement('dialog');
+  dialog.className='section-background-dialog';
+  const title=document.createElement('h2');title.textContent='พื้นหลัง · '+item.label;
+  const label=document.createElement('label');label.textContent='เลือกภาพ PNG หรือ JPEG';
+  const file=document.createElement('input');file.type='file';file.accept='image/png,image/jpeg';label.append(file);
+  const detail=document.createElement('p');detail.textContent=sectionBackgrounds[item.section.id]?.name??'ยังไม่มีภาพ';
+  detail.setAttribute('role','status');
+  const saveButton=button('บันทึกภาพ',()=>void submit('PUT'));saveButton.disabled=true;
+  const remove=button('ลบภาพพื้นหลัง',()=>void submit('DELETE'));remove.disabled=!sectionBackgrounds[item.section.id];
+  const close=button('ปิด',()=>dialog.close());
+  file.onchange=()=>{saveButton.disabled=!file.files?.length;};
+  dialog.append(title,detail,label,saveButton,remove,close);
+  document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();
+  async function submit(method:'PUT'|'DELETE'){
+    saveButton.disabled=remove.disabled=true;
+    const picture=file.files?.[0];
+    try{
+      if(method==='PUT'&&picture){const url=URL.createObjectURL(picture);try{const image=new Image();image.src=url;await image.decode();}finally{URL.revokeObjectURL(url);}}
+      const response=await fetch(sectionBackgroundUrl(item.section.id),{method,headers:{
+        'If-Match':sectionBackgrounds[item.section.id]?.sha256??'none',
+        'X-Image-Name':encodeURIComponent(picture?.name??'')
+      },body:method==='PUT'?picture:undefined});
+      if(!response.ok)throw Error(response.status===409?'ภาพถูกแก้จากอีกหน้าต่าง กรุณาเปิดโครงใหม่':response.status===413?'ภาพใหญ่เกิน 8 MiB':'บันทึกภาพไม่สำเร็จ');
+      sectionBackgrounds=(await response.json()).value;
+      updateSheetBackgrounds();
+      cancelPreview();
+      status.textContent=method==='PUT'?'บันทึกพื้นหลังแล้ว':'ลบพื้นหลังแล้ว';
+      dialog.close();
+    }catch(e){detail.textContent=e instanceof Error?e.message:'บันทึกภาพไม่สำเร็จ';}
+    finally{saveButton.disabled=!file.files?.length;remove.disabled=!sectionBackgrounds[item.section.id];}
+  }
+}
+
+const element = <K extends keyof HTMLElementTagNameMap>(tag: K, label?: string) => {
+  const item = document.createElement(tag);
+  if (label !== undefined) item.textContent = label;
+  return item;
+};
+const button = (label: string, run: () => void) => {
+  const item = element('button', label);
+  item.type = 'button';
+  item.addEventListener('click', run);
+  return item;
+};
+function afterPaint(name: string, started: number, detail?: unknown) {
+  requestAnimationFrame(() => requestAnimationFrame(() => performance.measure(name, {start:started, detail})));
+}
+function inlineText(inline:Inline){
+  if(inline.type==='field-ref')return '{{'+inline.key+'}}';
+  if(inline.type==='system-page-field')return '{{'+(inline.field==='total'?'จำนวนหน้า':'เลขหน้า')+'}}';
+  if(inline.type==='line-break')return 'ขึ้นบรรทัดใหม่';
+  return inline.text||kinds[inline.type]||inline.type;
+}
+function outline(section: Section): Outline {
+  const root: Outline = {id:section.id, ref:{sectionId:section.id},label:section.label, type:'section',section,children:[]};
+  function nodes(fragment: Fragment, ids: string[], parent: Outline, host: Host, format?: Format): Outline[] {
+    return ids.map((id, position) => {
+      const node = fragment.nodes[id];
+      const areaField = node.type==='area' ? [section.inputSchema, draft.definition.globalSchema].flatMap(s=>Object.entries(s.fields))
+        .find(([,f])=>f.type==='area'&&f.areaId===node.props?.areaId)?.[0] : undefined;
+      const inline = node.children?.map(inlineText).join('');
+      const gap=node.type==='text-block'&&!node.children?.length&&node.props?.heightMode==='fixed'&&node.props.height;
+      const label = areaField ?? ((inline&&!inline.trim()?'เว้นวรรค':inline) || (gap?'เว้นระยะ '+displayLength(gap):['table-row','table-cell'].includes(node.type) ? kinds[node.type]+' '+(position+1) : kinds[node.type]??node.type));
+      const result: Outline = {id,ref:{...parent.ref,nodeId:id,part:undefined},label,type:node.type,section,node,format,parent,band:parent.band,children:[]};
+      if (node.type==='area') {
+        result.children = Object.entries(draft.definition.areaFormats??{}).filter(([,f])=>f.ownerAreaId===node.props?.areaId).map(([formatId,f])=>{
+          const item: Outline = {id:formatId,ref:{sectionId:section.id,formatId},label:f.label??f.key,type:'format',section,parent:result,format:f,children:[]};
+          item.children=nodes(f.fragment,f.fragment.rootIds,item,f,f);
+          return item;
+        });
+      } else {
+        const part=(id:string,label:string,type:string,detail?:string):Outline=>({
+          id,ref:{...result.ref,part:id},type,label,section,parent:result,format,band:parent.band,children:[],detail
+        });
+        if(node.type==='columns'){
+          result.children=(node.columns??[]).map((column,i)=>{
+            const item=part('column:'+i,'คอลัมน์ '+(i+1),'column','สัดส่วน '+(column.weight??1));
+            item.children=nodes(fragment,column.childIds??[],item,host,format);return item;
+          });
+        }else{
+          result.children=nodes(fragment,node.rowIds??node.cellIds??node.childIds??[],result,host,format);
+        }
+        for(const [i,inline] of (node.children??[]).entries()){
+          const item=part('inline:'+(inline.id??i),inlineText(inline),inline.type,inline.scope?'ขอบเขต '+inline.scope:undefined);
+          item.inline=inline;result.children.push(item);
+        }
+        for(const [i,group] of (host.rowGroups??[]).entries())if(group.tableId===id){
+          result.children.push(part('group:'+i,'กลุ่มแถว · '+group.source.key,'row-group',
+            group.source.scope+':'+group.source.key+'[] › '+group.memberRepeat.source.key+'[] · แถวสมาชิก '+group.memberRepeat.rowTemplateId+' · แถวว่าง '+group.memberRepeat.emptyRowTemplateId));
+        }
+        for(const [i,repeat] of (host.repeats??[]).entries())if(repeat.tableId===id){
+          result.children.push(part('repeat:'+i,'วนแถว · '+repeat.source?.key,'repeat','แถวต้นแบบ '+repeat.rowTemplateId));
+        }
+        for(const [i,repeat] of (host.cellRepeats??[]).entries())if(repeat.cellId===id){
+          result.children.push(part('cell-repeat:'+i,'วนเนื้อหาเซลล์ · '+repeat.source?.key,'repeat',repeat.childTemplateIds.join(' · ')));
+        }
+      }
+      return result;
+    });
+  }
+  const fragment=section.source.fragment;
+  const makeBand = (band:Band, type:string, label:string) => {
+    const part:Outline={id:section.id+'-'+type,ref:{sectionId:section.id,band:type as 'header'|'footer'},label,type,section,parent:root,band,children:[]};
+    part.children=nodes(band.fragment,band.fragment.rootIds,part,band);
+    return part;
+  };
+  if(section.header)root.children.push(makeBand(section.header,'header','หัวกระดาษ'));
+  if(fragment)root.children.push(...nodes(fragment,fragment.rootIds,root,section.source));
+  if(section.footer)root.children.push(makeBand(section.footer,'footer','ท้ายกระดาษ'));
+  return root;
+}
+function treeItem(item:Outline):Outline {
+  return item.inline&&item.parent?.type==='text-block'&&item.inline.type!=='field-ref' ? item.parent : item;
+}
+function isSpacingColumn(item:Outline){
+  return item.type==='column'&&item.parent?.type==='columns'&&item.children.length===0;
+}
+function hasSpacingColumns(item:Outline):boolean{
+  return isSpacingColumn(item)||item.children.some(hasSpacingColumns);
+}
+function treeContentLabel(item:Outline,kind:'text'|'field-ref'):string|undefined{
+  const inline=item.inline;
+  if(inline?.type===kind){
+    if(kind==='field-ref'&&inline.key){
+      const schema=variableScopes(item).find(scope=>scope.scope===inline.scope)?.schema;
+      return schema?.fields[inline.key]?.label?.trim()||inline.key;
+    }
+    const text=inline.text?.replace(/\s+/gu,' ').trim();
+    if(text&&/[\p{L}\p{N}]/u.test(text))return text;
+  }
+  for(const child of item.children){
+    const label=treeContentLabel(child,kind);
+    if(label)return label;
+  }
+  return undefined;
+}
+function treeCaption(item:Outline){
+  if(item.type==='area')return areaCaption(item);
+  if(item.inline?.type==='field-ref')return item.inline.key??item.label;
+  if(isSpacingColumn(item))return item.label+' · เว้นระยะ';
+  if(item.type==='frame'&&!item.children.length)return 'กรอบว่าง';
+  if(item.type!=='frame'&&item.type!=='column'&&item.type!=='columns')return item.label;
+  const primary=item.type==='frame'?'field-ref':'text';
+  const summary=treeContentLabel(item,primary)??treeContentLabel(item,primary==='text'?'field-ref':'text');
+  return summary?summary+' · '+item.label:item.label;
+}
+function drawBranch(items: Outline[], depth = 0) {
+  const list = element('ul');
+  list.className='tree';
+  for (const item of items) {
+    const prior=depth===0?rootRows.get(item):undefined;
+    if(prior){list.append(prior);continue;}
+    const li=element('li'), row=element('div');
+    row.className='tree-row';
+    const itemButton=button(item.label,()=>{
+      if(item.type==='area'&&!draft.readOnly&&!paperOnly)openArea(item);
+      else if(item.type==='field-ref')focusPaper(item);
+      else select(item,true);
+    });
+    const spacer=item.node?.type==='text-block'&&(item.node.children?.length ? item.node.children.every(i=>i.type==='text'&&!i.text?.trim()) : item.node.props?.heightMode==='fixed'&&item.node.props.height);
+    const kindLabel=spacer?'ระยะเว้น':kinds[item.type]??item.type;
+    const treeLabel=treeCaption(item);
+    if(isSpacingColumn(item))li.dataset.spacingColumn='';
+    itemButton.replaceChildren(treeIcon(spacer?'spacer':item.type),element('span',treeLabel));
+    if(draft.tableMeasurement&&item.type==='table'){
+      const size=element('small');size.className='tree-table-height';size.dataset.tableHeightRef=refKey(item.ref);
+      itemButton.append(size);
+    }
+    itemButton.title=treeLabel!==item.label&&!item.inline?treeLabel:item.label===kindLabel?kindLabel:item.label+' · '+kindLabel;
+    itemButton.setAttribute('aria-description',kindLabel);
+    itemButton.dataset.kind=item.type;
+    itemButton.dataset.nodeId=item.id;
+    itemButton.dataset.ref=refKey(item.ref);
+    treeNodes.set(item,itemButton);
+
+    const children=item.type==='text-block'?item.children.filter(child=>treeItem(child)===child):item.children;
+    const toggle=button('▸',()=>{
+      if (!branch) branch=li.appendChild(drawBranch(children,depth+1));
+      branch.hidden=toggle.getAttribute('aria-expanded')==='true';
+      toggle.setAttribute('aria-expanded',String(!branch.hidden));
+      expanded.set(refKey(item.ref),!branch.hidden);
+      toggle.textContent=branch.hidden?'▸':'▾';
+      if(!branch.hidden)measuredPaper.refreshLabels();
+      if(selection)treeNodes.get(treeItem(selection))?.setAttribute('aria-current','true');
+    });
+    toggle.className='toggle';
+    toggle.setAttribute('aria-label','ขยายหรือยุบ '+treeLabel);
+    const open=children.length>0&&(expanded.get(refKey(item.ref))??(depth<2&&item.type!=='text-block'&&(item.type!=='area'||children.length<=4)));
+    toggle.setAttribute('aria-expanded',String(open));
+    toggle.hidden=!children.length;
+    row.append(toggle,itemButton);
+    if(item.type==='area')row.append(element('small',children.length+' รูปแบบ'));
+    li.append(row);
+    let branch: HTMLUListElement|undefined;
+    if(open){
+      branch=li.appendChild(drawBranch(children,depth+1));
+      toggle.textContent='▾';
+    }
+    if(depth===0)rootRows.set(item,li);
+    list.append(li);
+  }
+  return list;
+}
+let sampleView=false;
+let caret:{item:Outline;offset:number}|undefined;
+function tagLabel(part:Outline){
+  if(!sampleView)return part.label;
+  const field=part.inline!;
+  const value=variableScopes(part).find(s=>s.scope===field.scope)?.schema.fields[field.key!]?.default;
+  return value===undefined||value===null?'ไม่มีค่าตัวอย่าง':String(value);
+}
+function insertAt(item:Outline,offset:number){
+  const options=variableScopes(item).flatMap(s=>Object.entries(s.schema.fields)
+    .filter(([,f])=>['number','string'].includes(f.type)).map(([key])=>[JSON.stringify([s.scope,key]),s.label+' › '+key] as [string,string]));
+  if(!options.length){status.textContent='ประกาศตัวแปรในขอบเขตนี้ก่อน';return;}
+  ask('แทรกตัวแปร',[{key:'field',label:'ตัวแปร',options}],v=>{
+    const [scope,key]=JSON.parse(v.field);
+    stage({kind:'insert-tag',at:item.ref,offset,scope,key});
+  });
+}
+installInkPicker('tag');
+installInkPicker('style');
+let liveLine:ReturnType<typeof mountWordParagraph>|undefined;
+let liveRef:Ref|undefined;
+let liveHost:HTMLElement|undefined;
+const formatPicker=q<HTMLSelectElement>('format-field-picker');
+formatPicker.onchange=()=>{
+  const option=formatPicker.selectedOptions[0];
+  formatPicker.value='';
+  if(option?.value===':new'&&liveLine&&liveRef&&!isSaving&&!hasConflict&&!draft.readOnly){
+    const ref=liveRef,range=liveLine.view.state.selection;
+    const item=outlines.get(refKey(ref));
+    if(!item)return;
+    const scopes=variableScopes(item).filter(s=>['global','section','local','header','footer'].includes(s.scope));
+    ask('สร้างตัวแปรแล้วแทรกตรงเคอร์เซอร์',[{key:'key',label:'ชื่อตัวแปร'},{key:'scope',label:'ขอบเขต',options:scopes.map(s=>[s.scope,s.label])},
+      {key:'type',label:'ชนิด',options:[['string','ข้อความ'],['number','ตัวเลข']]}],v=>{
+      const def=addVariable(draft.definition,ref,v.scope as Parameters<typeof addVariable>[2],{...v,required:'no'});
+      stageDefinition(def,ref,'variable');
+      const current=outlines.get(refKey(ref)),block=current&&paperNodes.get(current)?.closest<HTMLElement>('.definition-text');
+      if(current&&block){
+        activateParagraph(current,block);
+        const line=liveLine!;
+        line.view.dispatch(line.view.state.tr.setSelection(TextSelection.create(line.view.state.doc,range.from,range.to)));
+        line.insertField(v.key,v.scope);
+        queueMicrotask(()=>line.view.focus());
+      }
+    });
+    return;
+  }
+  if(option?.dataset.scope&&liveLine&&creationMode()&&!isSaving&&!hasConflict&&!draft.readOnly){
+    liveLine.insertField(option.value,option.dataset.scope);
+  }
+};
+let editingTransaction=false;
+let restoreTools:(()=>void)|undefined;
+let liveParagraphCopies:Outline[]|undefined;
+const liveTextControls=new Map<Outline,HTMLElement[]>();
+const typedAriaLabels=new Map<HTMLElement,string>(),typedTitles=new Map<HTMLElement,string>();
+let typedLabelTimer:number|undefined;
+function flushTypedLabels(){
+  clearTimeout(typedLabelTimer);
+  for(const [el,label] of typedAriaLabels)if(el.isConnected&&el.getAttribute('aria-label')!==label)el.setAttribute('aria-label',label);
+  for(const [el,title] of typedTitles)if(el.isConnected&&el.title!==title)el.title=title;
+  typedAriaLabels.clear();typedTitles.clear();
+}
+function clearParagraphCopies(){flushTypedLabels();liveParagraphCopies=undefined;liveTextControls.clear();}
+function closePaperParagraph(){
+  clearParagraphCopies();
+  const block=liveHost?.parentElement;
+  liveLine?.view.destroy();liveHost?.remove();
+  liveLine=undefined;liveRef=undefined;liveHost=undefined;
+  if(block){
+    for(const child of block.children)(child as HTMLElement).hidden=false;
+    for(const control of block.querySelectorAll<HTMLElement>('[data-paper-ref]')){
+      const target=outlines.get(control.dataset.paperRef!);if(target)paperNodes.set(target,control);
+    }
+  }
+  restoreTools?.();restoreTools=undefined;
+}
+function mapLiveParagraph(item:Outline){
+  if(!liveLine)return;
+  paperNodes.set(item,liveLine.view.dom);
+  for(const part of item.children){
+    if(part.type!=='field-ref')continue;
+    const chip=liveLine.view.dom.querySelector<HTMLElement>('[data-field-id="'+CSS.escape(part.inline!.id!)+'"]');
+    if(chip){
+      chip.dataset.paperRef=refKey(part.ref);
+      paperNodes.set(part,chip);
+    }
+  }
+}
+type FamilyStyle={font?:{releaseId?:string}};
+function familyKey(styleId?:string){
+  const styles=draft.definition.styles;
+  const release=(styles[styleId??''] as FamilyStyle|undefined)?.font?.releaseId;
+  return release?Object.keys(styles).find(key=>(styles[key] as FamilyStyle).font?.releaseId===release):undefined;
+}
+const fontNames=new Map<string,string>();
+function paragraphFamilies(){
+  const choices=new Map<string,string>();
+  for(const [key,style] of Object.entries(draft.definition.styles)){
+    const release=(style as FamilyStyle).font?.releaseId;
+    if(release&&familyKey(key)===key)choices.set(key,fontNames.get(release)??key);
+  }
+  return choices;
+}
+// Read access can disappear while typing. Recover from local input events only;
+// inferring additions from a reordered or edited document can expose saved text.
+type LocalTextChunk={ref:Ref;text:string;next:number};
+const localParagraphInput=new Map<string,LocalTextChunk[]>();
+function trackParagraphInput(host:HTMLElement,ref:Ref,literal?:{chunks:LocalTextChunk[];signal:AbortSignal}){
+  if(!company)return;
+  const key=refKey(ref);
+  function remember(value:string|null,join:boolean){
+    if(!value)return;
+    const chunks=literal?.chunks??localParagraphInput.get(key)??[];
+    const cursor=literal?window.getSelection():null;
+    let pos=liveLine?.view.state.selection.from??-1;
+    if(cursor?.focusNode&&host.contains(cursor.focusNode)){
+      if(cursor.focusNode===host.firstChild)pos=cursor.focusOffset;
+      else{
+        const range=document.createRange();range.selectNodeContents(host);range.setEnd(cursor.focusNode,cursor.focusOffset);
+        pos=range.toString().length;
+      }
+    }
+    join=join&&pos>=0;
+    const previous=chunks[chunks.length-1];
+    if(join&&previous?.next===pos){previous.text+=value;previous.next=pos+value.length;}
+    else chunks.push({ref,text:value,next:join?pos+value.length:-1});
+    if(!literal)localParagraphInput.set(key,chunks);
+  }
+  const options={capture:true,signal:literal?.signal};
+  host.addEventListener('beforeinput',event=>{
+    if(event.isTrusted&&!event.isComposing&&['insertText','insertReplacementText'].includes(event.inputType))remember(event.data,true);
+  },options);
+  host.addEventListener('paste',event=>{
+    if(!event.isTrusted)return;
+    const value=event.clipboardData?.getData('text/plain')??null;
+    remember(literal&&value?value.replace(/\r?\n/g,' '):value,false);
+  },options);
+  host.addEventListener('compositionend',event=>{if(event.isTrusted)remember(event.data,false);},options);
+}
+function activateParagraph(item:Outline,block:HTMLElement){
+  if(isSaving||hasConflict||draft.readOnly||sampleView)return;
+  if(liveHost&&block.contains(liveHost))return;
+  closePaperParagraph();
+  select(item,false);
+  const host=element('div');host.className='word-input tree-paper-line';
+  for(const child of block.children)(child as HTMLElement).hidden=true;
+  block.append(host);liveHost=host;liveRef=item.ref;trackParagraphInput(host,item.ref);
+  const bold=q<HTMLButtonElement>('tag-bold');
+  const old=[bold.onclick,bold.onmousedown,tagSize.onchange,tagSize.onkeydown] as const;
+  const color=q<HTMLInputElement>('tag-color'),underline=q<HTMLButtonElement>('tag-underline');
+  const family=q<HTMLSelectElement>('tag-family');
+  const families=paragraphFamilies();
+  family.replaceChildren(new Option('ตามสไตล์ของกล่อง',''));
+  const mixed=new Option('ผสม','~mixed');mixed.disabled=mixed.hidden=true;family.add(mixed);
+  for(const [id,name] of families)family.add(new Option(name,id));
+  q('tag-family-label').hidden=families.size<2;
+  const faces=new Map<string,FontOption['faces']>();
+  if(families.size)void listFonts().then(fonts=>{
+    for(const font of fonts){
+      faces.set(font.releaseId,font.faces);
+      fontNames.set(font.releaseId,font.familyName);
+      document.documentElement.style.setProperty('--release-'+CSS.escape(font.releaseId),'"'+CSS.escape(font.familyName)+'"');
+    }
+    for(const opt of family.options){
+      const release=(draft.definition.styles[opt.value] as FamilyStyle|undefined)?.font?.releaseId;
+      if(release&&fontNames.has(release))opt.text=fontNames.get(release)!;
+    }
+    if(liveHost===host)liveLine?.sync();
+  });
+  q('tag-ink').hidden=underline.hidden=false;
+  restoreTools=()=>{bold.hidden=false;family.onchange=null;q('tag-family-label').hidden=true;q('tag-palette').hidePopover();q('tag-ink').hidden=underline.hidden=true;color.onchange=underline.onclick=underline.onmousedown=null;[bold.onclick,bold.onmousedown,tagSize.onchange,tagSize.onkeydown]=old;};
+  const style=draft.definition.styles[item.node!.props?.textStyleId??''] as {fontSize?:Length;font?:{weight:number};fontWeight?:string;color?:string;underline?:boolean}|undefined;
+  const fields=variableScopes(item).flatMap(s=>Object.entries(s.schema.fields).filter(([,f])=>['number','string'].includes(f.type)).map(([key])=>({key,scope:s.scope})));
+  if(creationMode()){
+    formatPicker.replaceChildren(new Option('แทรกตัวแปร…',''));
+    for(const scope of variableScopes(item)){
+      const group=element('optgroup');group.label=scope.label;
+      for(const [key,field] of Object.entries(scope.schema.fields)){
+        if(!['number','string'].includes(field.type))continue;
+        const option=new Option(field.label?field.label+' · '+key:key,key);
+        option.dataset.scope=scope.scope;group.append(option);
+      }
+      if(group.childElementCount)formatPicker.append(group);
+    }
+    formatPicker.add(new Option('+ สร้างตัวแปรแล้วแทรก',':new'));
+  }
+  function syncFieldSelection(fieldId:string|undefined){
+    if(liveHost!==host||!liveRef)return;
+    const paragraph=outlines.get(refKey(liveRef));
+    if(!paragraph)return;
+    const target=(fieldId&&paragraph.children.find(part=>part.type==='field-ref'&&part.inline?.id===fieldId))||paragraph;
+    if(target.type==='field-ref'&&q('styles-view').getAttribute('aria-pressed')==='true')q('item-view').click();
+    if(target===selection)return;
+    mapLiveParagraph(paragraph);
+    select(target,false);
+  }
+  function stageParagraph(){
+    const view=line.view;
+    if(liveHost!==host||view.composing||view.state.doc.eq(stagedDoc))return;
+    stagedDoc=view.state.doc;
+    const parts=line.parts();
+    if(stageTypedRuns(item.ref,parts))return;
+    const result=applyStructureChange(draft.definition,{kind:'paragraph-parts',at:item.ref,parts});
+    const selectionBeforeRender=view.state.selection;
+    editingTransaction=true;
+    try{stageDefinition(result.definition,item.ref,'paragraph-parts');}finally{editingTransaction=false;}
+    if(view.hasFocus() && selectionBeforeRender instanceof TextSelection){
+      const anchor=view.domAtPos(selectionBeforeRender.anchor),head=view.domAtPos(selectionBeforeRender.head);
+      window.getSelection()?.setBaseAndExtent(anchor.node,anchor.offset,head.node,head.offset);
+    }
+  }
+  const line=mountWordParagraph(host,bold,tagSize,item.node!.children!,fields,(style?.font?.weight??0)>=700||style?.fontWeight==='bold',style?.fontSize?lengthInPoints(style.fontSize):16,stageParagraph,{color,underline,family,supportsFace:(key,inline)=>{
+    if(!key)return true;
+    const release=(draft.definition.styles[key] as FamilyStyle|undefined)?.font?.releaseId;
+    const available=release&&faces.get(release);
+    if(!available)return false;
+    const base=style as {font?:{weight?:number;style?:string}}|undefined;
+    const weight=inline.bold===undefined?(base?.font?.weight??400):inline.bold?700:400;
+    const slant=inline.italic===undefined?(base?.font?.style??'normal'):inline.italic?'italic':'normal';
+    return available.some(face=>face.weight===weight&&face.style===slant);
+  },baseFamily:familyKey(item.node!.props?.textStyleId),baseColor:style?.color,baseUnderline:style?.underline},syncFieldSelection);
+  liveLine=line;
+  let stagedDoc=line.view.state.doc;
+  // Keep the native composition range attached until the editor has received the committed word.
+  host.addEventListener('compositionend',()=>queueMicrotask(stageParagraph));
+  host.addEventListener('mousedown',event=>{
+    if(event.button!==0||event.shiftKey||event.altKey||event.ctrlKey||event.metaKey||
+      !liveLine||!liveLine.view.editable||liveLine.view.composing)return;
+    const fieldId=(event.target as Element).closest<HTMLElement>('[data-field-id]')?.dataset.fieldId;
+    if(!fieldId||!liveLine.selectField(fieldId))return;
+    event.preventDefault();event.stopPropagation();
+    syncFieldSelection(fieldId);
+  },true);
+  mapLiveParagraph(item);updateTagTools(item);
+}
+function editableParagraph(item?:Outline){
+  const parent=item?.inline?item.parent:item;
+  if(parent?.type!=='text-block'||!parent.node?.children)return;
+  const {children,props}=parent.node;
+  if(props?.heightMode==='fixed'&&(!paperAuthoring||!children.some(p=>p.type==='text')))return;
+  if(children.every(p=>['text','line-break','field-ref'].includes(p.type)&&!p.textStyleId))return parent;
+}
+function runStylesLocked(item:Outline){
+  return !!item.ref.band||(item.inline?item.parent:item)?.node?.props?.heightMode==='fixed';
+}
+function paragraphPartPosition(paragraph:Outline,index:number,offset:number){
+  let position=1;
+  for(const child of paragraph.children.slice(0,index)){
+    position+=child.inline?.type==='text'?(child.inline.text?.length??0):1;
+  }
+  return position+Math.min(offset,paragraph.children[index]?.inline?.text?.length??0);
+}
+function printedCaretAt(x:number,y:number){
+  const doc=document as Document & {
+    caretRangeFromPoint?:(x:number,y:number)=>Range|null;
+    caretPositionFromPoint?:(x:number,y:number)=>{offsetNode:Node;offset:number}|null;
+  };
+  const direct=doc.caretRangeFromPoint?.(x,y);
+  if(direct)return direct;
+  const point=doc.caretPositionFromPoint?.(x,y);
+  if(!point)return;
+  const range=doc.createRange();
+  range.setStart(point.offsetNode,point.offset);
+  range.collapse(true);
+  return range;
+}
+function caretInPrintedText(control:Element,range:Range|null|undefined){
+  if(!range||!control.contains(range.startContainer))return;
+  const prefix=document.createRange();
+  prefix.selectNodeContents(control);
+  prefix.setEnd(range.startContainer,range.startOffset);
+  return prefix.toString().length;
+}
+async function openWordParagraph(item:Outline){
+  if(!creationMode()||draft.readOnly||isSaving||hasConflict)return;
+  const parent=editableParagraph(item);
+  if(!parent||runStylesLocked(parent))return;
+  const {editParagraph}=await import('./editor-word-paragraph');
+  const fields=variableScopes(parent).flatMap(s=>Object.entries(s.schema.fields).filter(([,f])=>['string','number'].includes(f.type)).map(([key])=>({key,scope:s.scope})));
+  const style=draft.definition.styles[parent.node!.props?.textStyleId??''] as {fontSize?:Length;fontWeight?:string;font?:{weight:number}}|undefined;
+  editParagraph(parent.node!.children!,fields,(style?.font?.weight??0)>=700||style?.fontWeight==='bold',style?.fontSize?lengthInPoints(style.fontSize):16,children=>stage({kind:'paragraph-parts',at:parent.ref,parts:children}));
+}
+q('word-open').onclick=()=>{if(selection)void openWordParagraph(selection);};
+const textTools=q('tag-tools');
+function textToolsAnchor(){
+  if(!selection)return;
+  const control=paperNodes.get(selection);
+  if(selection.inline?.type==='field-ref')return control;
+  return liveLine?.view.dom??control?.closest<HTMLElement>('.definition-text')??control;
+}
+const floatingTextTools=paperAuthoring?mountPaperTextToolbar(textTools,paper.parentElement!,textToolsAnchor):undefined;
+let textToolsTarget='';
+function setTextToolsOpen(open:boolean){
+  textTools.toggleAttribute('data-expanded',open);
+  tagToolsToggle.setAttribute('aria-expanded',String(open));
+  if(floatingTextTools)positionNodeTools();
+  floatingTextTools?.refresh();
+}
+const tagToolsToggle=button('เครื่องมือข้อความ',()=>{
+  const menu=tagToolsToggle.closest('details');
+  if(menu)menu.open=false;
+  setTextToolsOpen(!textTools.hasAttribute('data-expanded'));
+});
+tagToolsToggle.hidden=true;
+tagToolsToggle.setAttribute('aria-controls','tag-tools');
+tagToolsToggle.setAttribute('aria-expanded','false');
+if(paperAuthoring){
+  q('show-handles').before(tagToolsToggle);
+  q('tag-tools-close').hidden=false;
+}
+function closeTextTools(){
+  const returnFocus=textTools.contains(document.activeElement);
+  setTextToolsOpen(false);
+  if(returnFocus)textToolsAnchor()?.focus({preventScroll:true});
+}
+q('tag-tools-close').onclick=closeTextTools;
+q('tag-change-binding').onclick=()=>{
+  if(selection?.inline?.type==='field-ref'&&canUsePaperCommands())askBinding(selection);
+};
+q('tag-inspect-binding').onclick=()=>{
+  q('item-view').click();
+  setBuildPanel('properties');
+  setTextToolsOpen(false);
+  (selection?.inline?.type==='field-ref'?q('binding-name'):layerChoice).focus({preventScroll:true});
+};
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||event.isComposing||event.defaultPrevented||!paperAuthoring||editor.hidden||
+    !textTools.hasAttribute('data-expanded')||document.querySelector('dialog[open],:popover-open'))return;
+  if(textTools.contains(event.target as Node)||paper.contains(event.target as Node)){
+    closeTextTools();event.preventDefault();
+  }
+});
+function updateTagTools(item:Outline){
+  formatPicker.hidden=!creationMode();
+  formatPicker.disabled=!liveLine||!liveRef||isSaving||hasConflict||!!draft.readOnly||sampleView||formatPicker.options.length<2;
+  q('insert-at').hidden=!!liveLine;
+  q('tag-tools').hidden=(!creationMode()&&!(paperAuthoring&&liveLine))||!!draft.readOnly;
+  const editable=!isSaving&&!hasConflict&&!draft.readOnly;
+  q<HTMLButtonElement>('word-open').disabled=!editable||!editableParagraph(item)||runStylesLocked(item);
+  const field=item.inline;
+  const styled=editable&&field?.type==='field-ref'&&!field.textStyleId&&!item.ref.band&&item.parent?.node?.props?.heightMode!=='fixed'&&item.parent?.node?.children?.every(c=>['text','field-ref','line-break'].includes(c.type));
+  if(paperAuthoring){
+    const fieldSelected=field?.type==='field-ref';
+    const fieldTools=fieldSelected&&canUsePaperCommands();
+    const kind=fieldSelected?'field':liveLine?'paragraph':'text';
+    tagToolsToggle.hidden=!(fieldTools||(!textTools.hidden&&(editableParagraph(item)||liveLine||caret?.item===item)));
+    textTools.hidden=tagToolsToggle.hidden;
+    textTools.dataset.textContext=kind;
+    textTools.toggleAttribute('data-plain-paragraph',!!liveLine&&runStylesLocked(item));
+    q('tag-field-name').hidden=q('tag-change-binding').hidden=!fieldTools;
+    const inspect=q('tag-inspect-binding');
+    inspect.hidden=!fieldTools&&!liveLine;
+    inspect.textContent=fieldSelected?'คุณสมบัติ':'จัดกล่อง';
+    inspect.title=fieldSelected?'ดูตัวแปรในคุณสมบัติ':'จัดกล่องข้อความในคุณสมบัติ';
+    inspect.setAttribute('aria-label',inspect.title);
+    if(fieldTools){
+      const definition=variableScopes(item).find(scope=>scope.scope===field.scope)?.schema.fields[field.key!];
+      q('tag-field-name').textContent=definition?.label||field.key||item.label;
+      q('tag-field-name').title=field.key??'';
+    }
+    const showFieldStyle=creationMode()&&(!!styled||!!liveLine);
+    if(!liveLine)q('tag-bold').hidden=fieldSelected&&!showFieldStyle;
+    q('tag-size').closest('label')!.hidden=fieldSelected&&!showFieldStyle;
+    const target=kind+':'+refKey(item.ref);
+    if(tagToolsToggle.hidden||target!==textToolsTarget)setTextToolsOpen(!tagToolsToggle.hidden&&(fieldTools||!!liveLine));
+    textToolsTarget=target;
+    floatingTextTools?.refresh();
+  }
+  const base=draft.definition.styles[item.parent?.node?.props?.textStyleId??''] as {font?:{weight:number};fontWeight?:string;fontSize?:Length}|undefined;
+  const bold=q<HTMLButtonElement>('tag-bold'),size=q<HTMLInputElement>('tag-size');
+  bold.disabled=size.disabled=!styled;
+  bold.setAttribute('aria-pressed',String(!!styled&&(field?.styleOverride?.bold??((base?.font?.weight??0)>=700||base?.fontWeight==='bold'))));
+  if(liveLine&&liveRef&&refKey(item.parent?.type==='text-block'?item.parent.ref:item.ref)===refKey(liveRef)){
+    bold.disabled=size.disabled=!editable;liveLine.sync();q<HTMLButtonElement>('insert-at').disabled=true;return;
+  }
+  size.value=styled?String(field?.styleOverride?.fontSizePt??(base?.fontSize?lengthInPoints(base.fontSize):'')):'';
+  q<HTMLButtonElement>('insert-at').disabled=!editable||caret?.item!==item;
+}
+q('insert-at').onclick=()=>{if(caret)insertAt(caret.item,caret.offset);};
+q('tag-bold').onclick=()=>{
+  if(selection)stage({kind:'tag-style',at:selection.ref,style:{...selection.inline?.styleOverride,bold:q('tag-bold').getAttribute('aria-pressed')!=='true'}});
+};
+const tagSize=q<HTMLInputElement>('tag-size');
+tagSize.onchange=()=>{
+  if(!selection||!tagSize.reportValidity())return;
+  const style={...selection.inline?.styleOverride};
+  if(tagSize.value)style.fontSizePt=tagSize.valueAsNumber;else delete style.fontSizePt;
+  stage({kind:'tag-style',at:selection.ref,style});
+};
+tagSize.onkeydown=event=>{if(event.key==='Enter')tagSize.blur();};
+q('tag-view').onclick=()=>{
+  closePaperParagraph();
+  sampleView=!sampleView;paper.classList.toggle('show-tag-values',sampleView);q('tag-view').setAttribute('aria-pressed',String(sampleView));
+  q('tag-view').textContent=sampleView?'กลับไปดูชื่อแท็ก':'ค่าตัวอย่าง';
+  for(const control of paper.querySelectorAll<HTMLElement>('.definition-token[data-paper-ref]')){
+    const item=outlines.get(control.dataset.paperRef!);if(item)control.textContent=tagLabel(item);
+  }
+};
+function areaCaption(item:Outline){return 'Area '+item.label+' · '+item.children.length+' Format';}
+function openArea(item:Outline){
+  const format=item.children.find(f=>f.ref.formatId===activeFormats.get(refKey(item.ref)))??item.children[0];
+  if(format)switchFormatWorkspace(format);
+  else askFormat(item);
+}
+function switchFormatWorkspace(target:Outline){
+  closePaperParagraph();
+  formatSizeObserver?.disconnect();
+  formatWorkspace=target.type==='format'?target.ref:undefined;
+  sectionSheets.clear();paperNodes.clear();treeNodes.clear();rootRows.clear();
+  showDraft(draft,target.ref);
+  paper.parentElement!.scrollTop=0;
+  if(!formatWorkspace)paperNodes.get(target)?.scrollIntoView({block:'nearest'});
+}
+function visibleTreeRoots(){
+  const focused=formatWorkspace&&outlines.get(refKey(formatWorkspace));
+  return focused?[focused]:roots;
+}
+function canUsePaperCommands(){
+  return !paperOnly&&!showingPreview&&!draft.readOnly&&!isSaving&&!hasConflict&&!accessLost;
+}
+function pickPaperItem(item:Outline,control:HTMLElement,point?:MouseEvent){
+  if(literalEdit?.control===control)return;
+  if(literalEdit){
+    const target=refKey(item.ref);
+    if(!finishPaperLiteral(true))return;
+    item=outlines.get(target)??item;
+    control=paperNodes.get(item)??control;
+  }
+  if(item.ref.band)paperNodes.set(item,control);
+  if(!paperAuthoring){select(item,false);return;}
+  if(compactWorkbench.matches&&editor.dataset.panel!=='paper')showBuildPaper();
+  if(item.inline?.type==='text'&&canUsePaperCommands()){
+    openInlineEditor(item,control,point);return;
+  }
+  select(item,false);
+  if(canUsePaperCommands()&&!['line-break','system-page-field'].includes(item.type))
+    openPaperContext(item,paperNodes.get(item)??control);
+}
+function connectPaperLiteral(item:Outline,control:HTMLElement){
+  control.dataset.kind=item.type;
+  control.dataset.authorInline='text';
+  control.tabIndex=0;
+  control.setAttribute('role','button');
+  control.setAttribute('aria-label','แก้ข้อความ '+(item.inline?.text??item.label));
+  control.addEventListener('click',event=>{
+    event.stopPropagation();pickPaperItem(item,control,event);
+  });
+  control.addEventListener('keydown',event=>{
+    if(literalEdit?.control===control||event.key!=='Enter'&&event.key!==' ')return;
+    event.preventDefault();pickPaperItem(item,control);
+  });
+}
+function drawSectionPaper(root: Outline, preferred?: Format) {
+  const sheet=element('div');sheet.className='definition-sheet';sheet.dataset.sectionId=root.id;
+  setSheetBackground(sheet,root.section.id);
+  const switcher=element('div');switcher.className='definition-section-tools structure-tools';
+  const layout=draft.definition.pageLayouts?.[root.section.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
+  const [short,long]=paperSizes[layout?.size??'A4']??paperSizes.A4;
+  const [width,height]=layout?.orientation==='landscape'?[long,short]:[short,long];
+  const points=(value?:Length)=>value?(value.unit==='mm'?value.value*72/25.4:value.value):0;
+  const unit=(n:number)=>'calc('+n+' * var(--sheet-pt))';
+  const length=(value?:Length)=>value?unit(points(value)):'';
+  const hex=(value?:string)=>value&&/^[0-9a-f]{6}$/i.test(value)?'#'+value:'';
+  let registerControl=true;
+  const choose=(item:Outline,label=item.label,className='definition-control')=>{
+    const inPlace=paperAuthoring&&item.inline?.type==='text'&&!draft.readOnly;
+    const control=inPlace?element('span',label):button(label,()=>pickPaperItem(item,control));
+    control.className=className;
+    control.dataset.paperRef=refKey(item.ref);
+    control.dataset.kind=item.type;
+    if(inPlace)connectPaperLiteral(item,control);
+    if(item.inline?.type==='text'||item.inline?.type==='field-ref')control.dataset.authorInline=item.inline.type;
+    if(!paperAuthoring&&item.inline?.type==='text')control.addEventListener('dblclick',()=>{if(creationMode()&&editableParagraph(item))void openWordParagraph(item);else openInlineEditor(item);});
+    if(registerControl)paperNodes.set(item,control);
+    return control;
+  };
+  function contents(item: Outline): HTMLElement {
+    const block=element('div');block.className='definition-block';block.dataset.kind=item.type;
+    const props=item.node?.props;
+    if(item.type==='area'){
+      block.classList.add('definition-area');
+      const areaControl=choose(item,'Area '+item.label,'definition-area-control');
+      if(!draft.readOnly&&!paperOnly){
+        areaControl.classList.add('area-picker');areaControl.textContent=areaCaption(item)+(props?.verticalAlign==='bottom'?' · ชิดล่าง':'');
+        areaControl.title='เลือก Format ใน Area '+item.label;
+        if(!paperAuthoring)areaControl.addEventListener('click',()=>openArea(item));
+        block.append(areaControl);return block;
+      }
+      areaControl.title='เลือกพื้นที่ '+item.label;
+      const tools=element('div');tools.className='definition-area-tools';
+      tools.append(areaControl);
+      block.append(tools);
+      const areaKey=refKey(item.ref);
+      const active=item.children.find(child=>child.format===preferred)
+        ??item.children.find(child=>child.ref.formatId===activeFormats.get(areaKey))??item.children[0];
+      if(active?.ref.formatId)activeFormats.set(areaKey,active.ref.formatId);
+      if(active&&item.children.length===1){
+        const current=button('Format '+active.label,()=>select(active,false));
+        current.className='definition-current-format';
+        tools.append(current);
+      }else if(active){
+        const group=element('details');group.className='format-picker';
+        const options=element('div');options.className='format-choices';
+        for(const format of item.children){
+          if(format===active)continue;
+          options.append(choose(format,format.label,'definition-format-choice'));
+        }
+        group.append(element('summary','Format '+active.label),options);
+        tools.append(group);
+      }
+      if(active)block.append(contents(active));
+    }else if(item.type==='format'){
+      block.classList.add('definition-format');
+      if(!draft.readOnly&&!paperOnly){
+        const label=choose(item,'Format '+item.label,'definition-current-format');
+        const add=button('+ เพิ่มชิ้นงาน',()=>chooseNode(item,nodeOptions(item)));
+        add.setAttribute('aria-label','เพิ่มชิ้นงานท้าย Format '+item.label);
+        add.title='เพิ่มต่อท้าย Format '+item.label;
+        block.append(label,...item.children.map(contents),add);
+        block.classList.add('authoring-format');
+      }else block.append(choose(item),...item.children.map(contents));
+    }else if(item.type==='table'){
+      const table=element('table'), body=element('tbody'), columns=element('colgroup');
+      const widths=(item.node?.columns??[]).map(column=>points(column.width));
+      const total=widths.reduce((sum,width)=>sum+width,0);
+      for(const width of widths){
+        const col=element('col');if(total)col.style.width=(width/total*100)+'%';columns.append(col);
+      }
+      if(total)table.style.width='min(100%, '+unit(total)+')';
+      const tableHandle=choose(item,'ตาราง','definition-control definition-table-handle');
+      const tableNumber=(item.parent?.children.filter(child=>child.type==='table').indexOf(item)??0)+1;
+      tableHandle.setAttribute('aria-label','เลือกตาราง '+tableNumber);
+      block.classList.add('definition-table');
+      if(draft.tableMeasurement){
+        const size=element('span');
+        size.className='structure-table-height';size.dataset.tableHeightRef=refKey(item.ref);
+        block.append(size);
+      }
+      block.append(tableHandle,table);table.append(columns,body);
+      block.addEventListener('click',event=>{if(event.target===block||event.target===table) tableHandle.click();});
+      const metadata=item.children.filter(child=>child.type!=='table-row');
+      if(metadata.length){const controls=element('div');controls.className='definition-meta';
+        controls.append(...metadata.map(item=>choose(item,item.label,'definition-marker')));block.append(controls);}
+      for(const [index,row] of item.children.filter(child=>child.type==='table-row').entries()){
+        const tr=element('tr');tr.dataset.authoredRow=String(index+1);
+        const rowButton=choose(row,row.label,'definition-marker definition-row');
+        tr.dataset.rowRef=refKey(row.ref);
+        rowButton.setAttribute('aria-label','เลือกแถว '+(index+1));
+        // Merged rows can have no authored cells of their own.
+        if(!row.children.length)block.append(rowButton);
+        for(const [cellIndex,cell] of row.children.entries()){
+          const td=element('td'),cellProps=cell.node?.props;
+          td.dataset.authoredColumn=String((cellProps?.columnIndex??cellIndex)+1);
+          td.colSpan=cellProps?.colSpan??1;td.rowSpan=cellProps?.rowSpan??1;
+          td.style.backgroundColor=hex(cellProps?.fillColor??(index<(props?.headerRowCount??0)?props?.headerFillColor:undefined));
+          td.style.borderColor=hex(props?.borderColor);
+          if(props?.borderWidth)td.style.borderWidth=length(props.borderWidth);
+          for(const side of ['top','right','bottom','left'] as const){
+            if(props?.borders||props?.borderStyle){
+              const start=cellProps?.columnIndex??cellIndex, endRow=index+td.rowSpan;
+              const edge:TableEdge=side==='left'?(start===0?'left':'insideVertical'):
+                side==='right'?(start+td.colSpan===widths.length?'right':'insideVertical'):
+                side==='top'?(index===0?'top':index===props.headerRowCount?'headerBottom':'insideHorizontal'):
+                endRow===item.node?.rowIds?.length?'bottom':endRow===props.headerRowCount?'headerBottom':'insideHorizontal';
+              const stroke=props.borders?.[edge]??(edge==='headerBottom'?props.borders?.insideHorizontal:undefined);
+              const style=stroke?.style??props.borderStyle??'single';
+              td.style.setProperty('border-'+side+'-style',({single:'solid',dashSmallGap:'dashed',thickThinWideGap:'double'} as Partial<Record<StrokeStyle,string>>)[style]??style);
+              td.style.setProperty('border-'+side+'-width',length(stroke?.width??props.borderWidth??{unit:'pt',value:.5}));
+              td.style.setProperty('border-'+side+'-color',hex(stroke?.color??props.borderColor??'000000'));
+            }
+            const padding=cellProps?.padding?.[side];
+            td.style.setProperty('padding-'+side,padding?length(padding):unit(defaultCellPadding));
+          }
+          const cellControl=choose(cell,cell.label,'definition-cell-control');
+          cellControl.addEventListener('click',()=>{
+            if(!paperOnly&&q('styles-view').getAttribute('aria-pressed')==='true')q('item-view').click();
+          });
+          td.addEventListener('click',event=>{
+            const hit=event.target as Element;
+            if(hit.closest('td')===td&&!hit.closest('button'))cellControl.click();
+          });
+          if(cellIndex===0)td.append(rowButton);
+          td.append(cellControl,...cell.children.map(contents));tr.append(td);
+        }
+        body.append(tr);
+      }
+    }else if(item.type==='text-block'){
+      block.classList.add('definition-text');
+      const direct=(paperAuthoring||creationMode())&&!draft.readOnly&&editableParagraph(item);
+      if(direct){
+        block.addEventListener('mousedown',event=>{
+          if(event.button!==0||isSaving||hasConflict||sampleView||liveHost?.contains(event.target as Node))return;
+          if(paperAuthoring&&(!canUsePaperCommands()||(event.target as Element).closest('button,[data-author-inline="field-ref"]')))return;
+          const guard=new AbortController();
+          document.addEventListener('click',e=>{e.stopImmediatePropagation();guard.abort();},{capture:true,once:true,signal:guard.signal});
+          document.addEventListener('pointerdown',()=>guard.abort(),{capture:true,once:true,signal:guard.signal});
+          const chip=(event.target as Element).closest<HTMLElement>('[data-field-id]')?.dataset.fieldId;
+          const range=printedCaretAt(event.clientX,event.clientY);
+          const displayed=block.querySelector('.paper-paragraph-display p');
+          let clickedPos:number|undefined;
+          if(displayed&&range){
+            const index=Array.from(displayed.children).findIndex(span=>span.contains(range.startContainer));
+            if(index>=0&&item.children[index]?.inline?.type==='text'){
+              const offset=caretInPrintedText(displayed.children[index],range);
+              if(offset!==undefined)clickedPos=paragraphPartPosition(item,index,offset);
+            }
+          }
+          activateParagraph(item,block);
+          if(!liveLine)return;
+          event.preventDefault();event.stopPropagation();
+          liveLine.view.focus();
+          if(chip&&liveLine.selectField(chip))return;
+          const at=liveLine.view.posAtCoords({left:event.clientX,top:event.clientY});
+          if(at)liveLine.view.dispatch(liveLine.view.state.tr.setSelection(TextSelection.near(liveLine.view.state.doc.resolve(at.pos))));
+          const hit=document.elementFromPoint(event.clientX,event.clientY);
+          const target=hit&&liveLine.view.dom.contains(hit)?hit:liveLine.view.dom;
+          target.dispatchEvent(new MouseEvent('mousedown',event));
+          if(clickedPos!==undefined){
+            const view=liveLine.view,position=clickedPos;
+            const setCaret=()=>view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,position)));
+            setCaret();
+            document.addEventListener('mouseup',up=>{
+              if(liveLine?.view===view&&Math.hypot(up.clientX-event.clientX,up.clientY-event.clientY)<3)setCaret();
+            },{once:true});
+          }
+        });
+        block.addEventListener('click',event=>{if(liveHost&&block.contains(liveHost))event.stopPropagation();});
+      }
+      const spacer=props?.heightMode==='fixed'&&props.height&&!item.children.length;
+      const blockControl=choose(item,spacer?item.label:'ข้อความ','definition-marker'+(spacer?' fixed-spacer':''));
+      if(paperAuthoring && !draft.readOnly && props?.outline && legacyFrameInfo(draft.definition,item.ref)){
+        block.classList.add('definition-outlined-frame');
+        blockControl.classList.add('definition-frame-hit');
+        blockControl.title='คลิกเพื่อเลือกกรอบ · ดับเบิลคลิกขอบกรอบเพื่อปรับขนาด';
+        blockControl.setAttribute('aria-label',blockControl.title);
+      }
+      block.append(blockControl);
+      block.addEventListener('click',event=>{
+        if(event.target===block){event.stopPropagation();blockControl.click();}
+      });
+      const style=draft.definition.styles[props?.textStyleId??''] as {fontSize?:Length;lineHeightPt?:number;fontWeight?:string;font?:{weight?:number}}|undefined;
+      const release=(style as FamilyStyle|undefined)?.font?.releaseId;
+      if(release)block.style.fontFamily='var(--release-'+CSS.escape(release)+', inherit)';
+      for(const [key,s] of Object.entries(draft.definition.styles)){
+        const id=(s as FamilyStyle).font?.releaseId;
+        if(id)block.style.setProperty('--inline-family-'+CSS.escape(key),'var(--release-'+CSS.escape(id)+', inherit)');
+      }
+      if(style?.fontSize)block.style.fontSize=length(style.fontSize);
+      if(style?.lineHeightPt)block.style.lineHeight=unit(style.lineHeightPt);
+      if(style?.font?.weight)block.style.fontWeight=String(style.font.weight);
+      else if(style?.fontWeight)block.style.fontWeight=style.fontWeight;
+      if(props?.heightMode==='fixed'&&props.height){
+        block.style.minHeight=length(props.height);
+        if(item.children.length){
+          block.style.alignContent=props.verticalAlign==='bottom'?'end':props.verticalAlign==='center'?'center':'start';
+        }
+      }
+      const decoration=style as {color?:string;underline?:boolean}|undefined;
+      if(decoration?.color)block.style.color='#'+decoration.color;
+      if(decoration?.underline)block.style.setProperty('--paragraph-decoration','underline');
+      const face=style as {fontStyle?:string;font?:{style?:string}}|undefined;
+      if(face?.fontStyle==='italic'||face?.font?.style==='italic')block.style.fontStyle='italic';
+      if(props?.outline)block.style.outline='1px solid currentColor';
+      if(props?.textAlign)block.style.textAlign=props.textAlign;
+      if(direct){
+        const host=element('div');host.className='word-input tree-paper-line';
+        const display=element('div');display.className='paper-paragraph-display';
+        const paragraph=element('p');display.append(paragraph);host.append(display);block.append(host);
+        for(const part of item.children){
+          const span=displayParagraphPart(part.inline!);
+          const control=span.querySelector<HTMLElement>('[data-field-id]')??span;
+          control.dataset.paperRef=refKey(part.ref);
+          if(paperAuthoring&&part.inline?.type==='text')connectPaperLiteral(part,control);
+          if(paperAuthoring&&part.inline?.type==='field-ref'){
+            control.dataset.kind=part.type;
+            control.dataset.authorInline=part.inline.type;
+            control.tabIndex=0;
+            if(!control.matches('button'))control.setAttribute('role','button');
+            control.addEventListener('click',event=>{
+              event.stopPropagation();pickPaperItem(part,control);
+            });
+            if(!control.matches('button'))control.addEventListener('keydown',event=>{
+              if(event.key!=='Enter'&&event.key!==' ')return;
+              event.preventDefault();pickPaperItem(part,control);
+            });
+          }
+          if(part.type==='field-ref'){
+            control.classList.add('definition-token');
+            control.textContent=tagLabel(part);
+          }
+          if(registerControl)paperNodes.set(part,control);
+          paragraph.append(span);
+        }
+        if(!paragraph.lastChild||paragraph.lastChild.nodeName==='BR')paragraph.append(element('br'));
+      }else for(const [index,part] of item.children.entries()){
+        const previous=item.children[index-1];
+        if(previous&&creationMode()&&!draft.readOnly&&previous.type!=='line-break'&&part.type!=='line-break'){
+          const slot=button('+',()=>insertAt(previous,previous.inline?.text?.length??0));
+          slot.className=previous.type==='text'&&part.type==='text'?'tag-slot between-text':'tag-slot';slot.title='แทรกตัวแปรตรงนี้';slot.setAttribute('aria-label',slot.title);
+          block.append(slot);
+        }
+        if(part.type==='line-break')block.append(choose(part,'↵','definition-inline'),element('br'));
+        else {
+          const tag=part.type==='field-ref';
+          const sample=tag?tagLabel(part):undefined;
+          const control=choose(part,sample??part.label,'definition-inline'+(tag?' definition-token':''));
+          if(tag)control.title=part.label;
+          if(!paperAuthoring&&part.type==='text')control.addEventListener('click',event=>{
+            const doc=document as Document & {caretRangeFromPoint?:(x:number,y:number)=>Range|null};
+            const range=doc.caretRangeFromPoint?.(event.clientX,event.clientY);
+            const text=part.inline?.text??'';
+            const hit=range&&control.contains(range.startContainer)&&range.startContainer.nodeType===Node.TEXT_NODE?range.startOffset:text.length;
+            const ends=[0,...Array.from(new Intl.Segmenter('th',{granularity:'grapheme'}).segment(text),g=>g.index+g.segment.length)];
+            caret={item:part,offset:ends.reduce((a,b)=>Math.abs(a-hit)<=Math.abs(b-hit)?a:b)};
+            updateTagTools(part);
+          });
+          const style=part.inline?.styleOverride;
+          if(style?.bold!==undefined)control.style.fontWeight=style.bold?'bold':'normal';
+          if(style?.italic!==undefined)control.style.fontStyle=style.italic?'italic':'normal';
+          if(style?.underline!==undefined)control.style.textDecoration=style.underline?'underline':'none';
+          if(style?.fontSizePt)control.style.fontSize=unit(style.fontSizePt);
+          if(style?.color)control.style.color='#'+style.color;
+          block.append(control);
+        }
+      }
+    }else if(item.type==='image'){
+      const image=choose(item,props?.source?'ภาพ · {{'+props.source.key+'}}':'ภาพ','definition-image');
+      if(props?.width)image.style.width=length(props.width);
+      if(props?.height)image.style.height=length(props.height);
+      image.title=image.textContent??'';image.setAttribute('aria-label',image.title);
+      image.textContent='';
+      const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');
+      icon.innerHTML='<path d="M3 4h18v16H3z M4 18l6-7 3 3 3-4 4 6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="16" cy="8" r="1.5" fill="currentColor"/>';
+      image.append(icon);
+      const align=(props as {align?:string}|undefined)?.align;
+      if(align==='center')image.style.marginInline='auto';
+      if(align==='right')image.style.marginLeft='auto';
+      block.append(image);
+    }else if(item.type==='line'){
+      const rule=choose(item,'เส้น','definition-rule');
+      if(props?.width)rule.style.width=length(props.width);
+      rule.style.height=length(props?.thickness)||'1px';
+      rule.style.backgroundColor=hex(props?.color)||'#31463e';
+      block.classList.add('definition-line');
+      for(const [side,value] of [['before',props?.spaceBefore],['after',props?.spaceAfter]] as const){
+        if(!value||value.value<=0)continue;
+        block.style.setProperty(side==='before'?'padding-top':'padding-bottom',length(value));
+        if(points(value)<12)continue;
+        const note=(side==='before'?'เว้นก่อนเส้น ':'เว้นหลังเส้น ')+displayLength(value);
+        const guide=button(note,()=>{select(item,false,side);editLineSpacing(item,side);});
+        guide.className='spacing-guide spacing-'+side;
+        guide.style.height=length(value);
+        guide.setAttribute('aria-label',note);
+        block.append(guide);
+      }
+      if(props?.align==='center')rule.style.marginInline='auto';
+      if(props?.align==='right')rule.style.marginLeft='auto';
+      block.append(rule);
+    }else if(item.type==='frame'){
+      block.classList.add('definition-frame');
+      block.style.width=length(props?.width)||'100%';
+      block.style.height=length(props?.height);
+      block.style.minHeight=length(props?.minHeight);
+      block.style.borderWidth=length(props?.border?.width)||unit(.5);
+      block.style.borderColor=hex(props?.border?.color)||'#000000';
+      for(const side of paddingSides)block.style.setProperty('padding-'+side,length(props?.padding?.[side]));
+      const hit=choose(item,'','definition-frame-hit');
+      hit.setAttribute('aria-label',props?.height?'เลือกกรอบขนาดคงที่':'เลือกกรอบข้อความ');
+      if(paperAuthoring && editableBandFrame(item))hit.title='คลิกเพื่อเลือกกรอบ · ดับเบิลคลิกขอบกรอบเพื่อปรับขนาด';
+      block.addEventListener('click',event=>{if(event.target===block)hit.click();});
+      block.append(hit,...item.children.map(contents));
+    }else if(item.type==='columns'){
+      const columns=element('div');columns.className='definition-columns';
+      columns.style.gap=length(props?.gap)||'0';
+      for(const [i,column] of item.children.entries()){
+        const view=contents(column);view.style.flex=String(item.node?.columns?.[i]?.weight??1);
+        columns.append(view);
+      }
+      block.append(choose(item),columns);
+    }else{
+      const control=choose(item);
+      block.append(control,...item.children.map(contents));
+      if(item.type==='column')block.addEventListener('click',event=>{
+        if(event.target!==block)return;
+        event.stopPropagation();
+        control.click();
+      });
+    }
+    return block;
+  }
+  sheet.dataset.widthPt=String(width);sheet.dataset.heightPt=String(height);
+  sheet.dataset.sectionLabel=root.section.label||root.section.sectionKey;
+  sheet.dataset.documentSection=root.section.id;
+  sheet.style.width='calc('+width+' * var(--sheet-pt))';
+  sheet.style.minHeight=unit(height);
+  if(paperCover)sheet.style.height=unit(height);
+  sheet.dataset.pageSize=layout?.size??'A4';
+  const body=element('div');body.className='definition-body';
+  if(root.section.source.kind==='blank'){
+    const empty=element('div');empty.className='empty-authoring-paper';
+    empty.append(element('strong','กระดาษเปล่า'),element('p','เลือกองค์ประกอบแรกของ Section นี้'),
+      button('+ เพิ่มตาราง',()=>tryStage({kind:'node',at:root.ref,type:'table'})),button('+ เพิ่มพื้นที่ (Area)',()=>askArea(root.ref)),button('+ เพิ่มข้อความ',()=>tryStage({kind:'node',at:root.ref,type:'text-block'})));
+    if(draft.readOnly)empty.replaceChildren(element('strong','กระดาษเปล่า'));
+    body.append(empty);
+  }
+  const margin=layout?.margin??{};
+  let top=margin.top,bottom=margin.bottom;
+  const bands:Outline[]=[];
+  function bandSlot(item:Outline){
+    const band=item.band!,placement=band.placement,header=item.ref.band==='header';
+    const edge=header?'top':'bottom';
+    const offset=placement?.offset??margin[edge];
+    const view=element('div');view.className='definition-band';view.dataset.band=item.ref.band;
+    view.style.marginInlineStart=length(placement?.left??margin.left);
+    view.style.marginInlineEnd=length(placement?.right??margin.right);
+    const style=draft.definition.styles[band.baseTextStyleId??''] as {lineHeightPt?:number}|undefined;
+    const lineHeight=style?.lineHeightPt;
+    const height=band.sizing?.height?points(band.sizing.height):Math.max(lineHeight??12,points(band.sizing?.minHeight));
+    view.style.minHeight=unit(height);
+    const handle=choose(item,'','definition-band-hit');
+    handle.setAttribute('aria-label','เลือก'+item.label);
+    handle.title='เลือกพื้นที่'+item.label;
+    if(header){
+      view.style.setProperty('--header-inset',length(placement?.left??margin.left) || '0px');
+      handle.classList.add('header-edge');
+    }else handle.append(element('span',item.label));
+    const content=element('div');content.className='definition-band-content';
+    content.append(...item.children.map(contents));
+    view.append(handle,content);
+    const slot=element('div');slot.className='definition-band-slot definition-band-'+item.ref.band;
+    slot.style.minHeight=length(margin[edge]);
+    slot.style.paddingTop=length(header?offset:band.gap);
+    slot.style.paddingBottom=length(header?band.gap:offset);
+    if(points(offset)>=20)view.dataset.roomForLabel='true';
+    slot.append(view);
+    return slot;
+  }
+  const focused=formatWorkspace&&outlines.get(refKey(formatWorkspace));
+  for(const item of focused?[focused]:root.children){
+    if(item.ref.band&&item.band){
+      bands.push(item);
+      if(item.ref.band==='header')top=undefined;else bottom=undefined;
+    }else body.append(contents(item));
+  }
+  body.style.padding=[top,margin.right,bottom,margin.left].map(value=>unit(points(value))).join(' ');
+  sheet.prepend(body);
+  const control=choose(root,root.label+' · '+sheet.dataset.pageSize,'definition-section-control');
+  if(focused?.parent){
+    const area=focused.parent;
+    switcher.classList.add('format-workspace-nav');
+    switcher.append(button('← กลับโครงเอกสาร',()=>switchFormatWorkspace(area)),element('strong','Area '+area.label));
+    for(const sibling of area.children){
+      const tab=button(sibling.label,()=>switchFormatWorkspace(sibling));
+      tab.setAttribute('aria-pressed',String(sibling===focused));switcher.append(tab);
+    }
+    switcher.append(button('+ เพิ่ม Format',()=>askFormat(area)));
+    const bottom=area.node?.props?.verticalAlign==='bottom';
+    const align=button(bottom?'ตำแหน่ง: ชิดล่าง':'ตำแหน่ง: ต่อจากเนื้อหา',()=>{
+      const change=applyStructureChange(draft.definition,{kind:'area-bottom',at:area.ref,bottom:!bottom});
+      stageDefinition(change.definition,focused.ref,'area-bottom');
+    });
+    align.disabled=!bottom&&!bottomAreaAvailable(draft.definition,area.ref);
+    align.title=align.disabled?'ใช้กับ Area สุดท้ายระดับ Section ที่รองรับ':bottom?'เปลี่ยนเป็นต่อจากเนื้อหา':'วางชิดล่างของหน้าสุดท้าย';
+    switcher.append(align);
+    if(area.children.length===1&&area.parent?.type==='section'&&!focused.format?.repeats?.length)switcher.append(button('ย้ายไปหัวหรือท้ายกระดาษ',()=>moveToBand(area.ref)));
+    const innerWidth=width-points(margin.left)-points(margin.right);
+    const measure=element('small');
+    switcher.append(measure);
+    const blocks=Array.from(body.querySelectorAll<HTMLElement>(':scope > .definition-format > .definition-block'));
+    formatSizeObserver?.disconnect();
+    formatSizeObserver=new ResizeObserver(()=>{
+      const bounds=sheet.getBoundingClientRect();
+      if(!bounds.width)return;
+      const rects=blocks.map(node=>node.getBoundingClientRect());
+      const span=rects.length?Math.max(...rects.map(r=>r.bottom))-Math.min(...rects.map(r=>r.top)):0;
+      const mm=(pt:number)=>(pt*25.4/72).toFixed(1);
+      measure.textContent=(layout?.size??'A4')+' · พื้นที่กว้าง '+mm(innerWidth)+' มม. · โครงที่เห็นสูง '+mm(span*width/bounds.width)+' มม.';
+    });
+    formatSizeObserver.observe(sheet);
+    blocks.forEach(node=>formatSizeObserver!.observe(node));
+  }else switcher.prepend(control);
+  const unitPanel=element('section');unitPanel.className='definition-section';unitPanel.append(switcher);
+  // Authored page breaks create a new sheet. Keep the original controls so the Tree
+  // and canvas continue to select the same definition IDs.
+  function split(block:HTMLElement):HTMLElement[][]{
+    if(block.dataset.kind==='page-break')return [[block],[]];
+    if(!block.classList.contains('definition-area')&&!block.classList.contains('definition-format'))return [[block]];
+    const fragments=partition([...block.children] as HTMLElement[]);
+    if(fragments.length===1)return [[block]];
+    return fragments.map(children=>{
+      if(!children.length)return [];
+      const wrapper=block.cloneNode(false) as HTMLElement;
+      wrapper.append(...children);return [wrapper];
+    });
+  }
+  function partition(blocks:HTMLElement[]){
+    const pages:HTMLElement[][]=[[]];
+    for(const block of blocks){
+      const fragments=split(block);
+      pages.at(-1)!.push(...fragments[0]);
+      pages.push(...fragments.slice(1));
+    }
+    return pages;
+  }
+  const authored=partition([...body.children] as HTMLElement[]);
+  for(const [index,blocks] of (paperCover?authored.slice(0,1):authored).entries()){
+    const page=index===0?sheet:sheet.cloneNode(false) as HTMLElement;
+    const content=index===0?body:body.cloneNode(false) as HTMLElement;
+    content.replaceChildren(...blocks);
+    if(root.section.bodySideBorders&&!focused){
+      const frame=element('div');frame.className='definition-body-frame';frame.setAttribute('aria-hidden','true');
+      frame.style.insetInlineStart=length(margin.left);frame.style.insetInlineEnd=length(margin.right);
+      frame.style.top=length(top)||'0';frame.style.bottom=length(bottom)||'0';content.append(frame);
+    }
+    if(index>0)page.append(content);
+    registerControl=index===0;
+    page.append(...bands.map(bandSlot));
+    page.dataset.authoringPage=String(index+1);
+    page.setAttribute('aria-label',root.label+' · หน้า '+(index+1));
+    page.addEventListener('click',event=>{if(event.target===page||event.target===content)select(root,false);});
+    unitPanel.append(page);
+  }
+  return unitPanel;
+}
+
+
+function scrollWithin(viewport:HTMLElement,target:HTMLElement){
+  const box=viewport.getBoundingClientRect(), selected=target.getBoundingClientRect();
+  if(selected.left<box.left)viewport.scrollLeft+=selected.left-box.left-8;
+  else if(selected.right>box.right)viewport.scrollLeft+=selected.right-box.right+8;
+  if(selected.top<box.top)viewport.scrollTop+=selected.top-box.top-8;
+  else if(selected.bottom>box.bottom)viewport.scrollTop+=selected.bottom-box.bottom+8;
+}
+function variableScopes(item:Outline){
+  const scopes: {scope:string;label:string;schema:Schema}[]=[
+    {scope:'global',label:'ทั้งเอกสาร',schema:draft.definition.globalSchema},
+    {scope:'section',label:'ส่วนเอกสาร',schema:item.section.inputSchema}
+  ];
+  if(item.band)scopes.push({scope:item.ref.band!,label:item.ref.band==='header'?'หัวกระดาษ':'ท้ายกระดาษ',schema:item.band.inputSchema});
+  if(item.format)scopes.push({scope:'local',label:'รูปแบบ · '+item.format.key,schema:item.format.inputSchema});
+  const host=item.format??item.band??item.section.source;
+  const lineage=new Set<string>();
+  for(let p:Outline|undefined=item;p;p=p.parent)if(p.node)lineage.add(p.node.id);
+  const scopeField=(source?:{scope:string;key:string})=>source?scopes.find(x=>x.scope===source.scope)?.schema.fields[source.key]:undefined;
+  const group=host.rowGroups?.find(group=>group.rowTemplateIds.some(row=>lineage.has(row)));
+  const groupSchema=scopeField(group?.source)?.items;
+  if(group&&groupSchema){
+    scopes.push({scope:'group',label:'กลุ่ม · '+group.source.key+'[]',schema:groupSchema});
+    const member=group.memberRepeat;
+    const schema=groupSchema.fields[member.source.key]?.items;
+    if(schema&&lineage.has(member.rowTemplateId))
+      scopes.push({scope:'item',label:'รายการในกลุ่ม · '+member.source.key+'[]',schema});
+  }
+  const repeat=host.repeats?.find(repeat=>lineage.has(repeat.rowTemplateId));
+  const cellRepeat=host.cellRepeats?.find(repeat=>repeat.childTemplateIds.some(node=>lineage.has(node)));
+  const activeRepeat=cellRepeat??repeat;
+  const itemSchema=scopeField(activeRepeat?.source)?.items;
+  if(activeRepeat?.source&&itemSchema){
+    const old=scopes.findIndex(x=>x.scope==='item');
+    if(old>=0)scopes.splice(old,1);
+    scopes.push({scope:'item',label:'รายการที่วนซ้ำ · '+activeRepeat.source.key+'[]',schema:itemSchema});
+  }
+  return scopes;
+}
+const variableGroups=new Map<Schema,HTMLElement>();
+let contextVariables:HTMLElement;
+function variableGroup(schema:Schema,scope:string,label:string,at?:Ref){
+  const container=element('details');container.className='scope';container.open=true;
+  container.dataset.scope=scope;
+  if(at)container.dataset.owner=refKey(at);
+  container.append(element('summary',label));
+  const value=q('variable-detail');
+  function fields(current:Schema,base=''):HTMLUListElement{
+    const list=element('ul');
+    for(const [key,definition] of Object.entries(current.fields)){
+      const path=base+key,li=element('li');
+      const field=button(key+' · '+(definition.formula?'ผลรวม':definition.type),()=>{
+        variables.querySelector('[aria-current=true]')?.removeAttribute('aria-current');
+        field.setAttribute('aria-current','true');
+        value.textContent=label+' › '+path+' · '+definition.type;
+        showBindingTargets(current,key,label+' › '+path);
+        if(at&&scope==='section'&&!base&&definition.type==='number'&&creationMode()&&!draft.readOnly){
+          value.append(' ',button(definition.formula?'แก้สูตรผลรวม':'ตั้งสูตรผลรวม',()=>editSum(at,key)));
+        }
+      });
+      field.className='variable-field';
+      field.dataset.variableScope=scope;field.dataset.variablePath=path;
+      li.append(field);
+      if(definition.items)li.append(fields(definition.items,path+'[].'));
+      list.append(li);
+    }
+    return list;
+  }
+  container.append(Object.keys(schema.fields).length?fields(schema):element('p','ยังไม่มีตัวแปร'));
+  if(at&&creationMode()&&!draft.readOnly){
+    const add=button('+ ประกาศตัวแปร',()=>askVariable(at,scope as 'global'|'section'|'local'|'header'|'footer',label));
+    const part:Part=scope==='global'?'globalSchema':scope==='section'?'section-schema':scope==='local'?'format-schema':'band-schema';
+    const edit=button('แก้ไข / ลบตัวแปร',()=>editPart(at,part,'ตัวแปร · '+label));
+    for(const control of [add,edit]){control.dataset.schemaAction='';container.append(control);}
+  }
+  variableGroups.set(schema,container);
+  return container;
+}
+function drawDefinitionVariables(){
+  variableGroups.clear();
+  const groups:HTMLElement[]=[variableGroup(draft.definition.globalSchema,'global','ทั้งเอกสาร',roots[0].ref)];
+  for(const [index,root] of roots.entries()){
+    const section=element('section');section.className='variable-section';section.dataset.sectionId=root.id;
+    section.append(element('h3','Section '+(index+1)+' · '+root.label),
+      variableGroup(root.section.inputSchema,'section','ตัวแปรของ Section',root.ref));
+    for(const band of ['header','footer'] as const){
+      const definition=root.section[band];
+      if(definition)section.append(variableGroup(definition.inputSchema,band,band==='header'?'หัวกระดาษ':'ท้ายกระดาษ',{...root.ref,band}));
+    }
+    function formats(item:Outline){
+      if(item.type==='area'){
+        const area=element('section');area.className='variable-area';area.append(element('h4','Area · '+item.label));
+        for(const child of item.children)if(child.format)
+          area.append(variableGroup(child.format.inputSchema,'local','Format · '+child.label,child.ref));
+        section.append(area);
+      }else item.children.forEach(formats);
+    }
+    root.children.forEach(formats);
+    groups.push(section);
+  }
+  contextVariables=element('div');
+  variables.replaceChildren(...groups,contextVariables);
+}
+function boundSource(item:Outline){
+  const inline=item.inline;
+  return inline?.type==='field-ref'&&inline.scope&&inline.key?{scope:inline.scope,key:inline.key}:
+    item.node?.type==='image'?item.node.props?.source:undefined;
+}
+function focusPaper(item:Outline){
+  showBuildPaper();
+  select(item,true);
+  if(paperAuthoring&&item.inline?.type==='field-ref'&&!textTools.hidden)setTextToolsOpen(true);
+  const target=paperNodes.get(item);
+  if(!target)return;
+  if(liveLine&&item.type==='field-ref'&&liveRef&&item.parent&&refKey(item.parent.ref)===refKey(liveRef)&&liveLine.selectField(item.inline!.id!)){target.scrollIntoView({block:'nearest'});return;}
+  target.focus({preventScroll:true});
+  scrollWithin(paper.parentElement!,target);
+  const bounds=target.getBoundingClientRect();
+  const toolbar=document.querySelector('.editor-title')?.getBoundingClientRect();
+  if(bounds.top<Math.max(0,toolbar?.bottom??0)+8||bounds.bottom>window.innerHeight-8)
+    target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+}
+const lastBinding=new WeakMap<Schema,Map<string,string>>();
+function showBindingTargets(schema:Schema,key:string,label:string){
+  const candidates=[...outlines.values()].filter(item=>{
+    const source=boundSource(item);
+    return source?.key===key&&variableScopes(item).some(s=>s.scope===source.scope&&s.schema===schema);
+  });
+  const current=candidates.find(item=>item===selection)??candidates.find(item=>refKey(item.ref)===lastBinding.get(schema)?.get(key));
+  if(current||candidates.length===1){focusPaper(current??candidates[0]);return;}
+  q('binding-inspector').hidden=false;
+  q('binding-name').textContent=label;
+  q<HTMLButtonElement>('binding-name').disabled=true;
+  q('binding-return').hidden=true;
+  q('binding-targets').replaceChildren(...(candidates.length?candidates.map(item=>button(outlinePath(item),()=>focusPaper(item))):
+    [element('p','ยังไม่มีจุดที่ผูกบนกระดาษ')]));
+}
+q('binding-name').addEventListener('click',()=>{if(selection&&boundSource(selection))focusPaper(selection);});
+q('binding-return').addEventListener('click',()=>{if(selection)focusPaper(selection);});
+function drawVariables(item:Outline){
+  const selected=item.inline?.type==='field-ref'&&item.inline.scope&&item.inline.key
+    ?{scope:item.inline.scope,key:item.inline.key}:item.node?.type==='image'?item.node.props?.source:undefined;
+  q('binding-inspector').hidden=!selected;
+  q('binding-return').hidden=!selected;
+  q('binding-targets').replaceChildren();
+  q<HTMLButtonElement>('binding-name').disabled=!selected;
+  q('binding-name').textContent=selected?selected.scope+' · '+selected.key:'';
+  variables.querySelector('[aria-current=true]')?.removeAttribute('aria-current');
+  q('variable-detail').textContent='';
+  for(const stale of contextVariables.children){
+    for(const [schema,group] of variableGroups)if(group===stale)variableGroups.delete(schema);
+  }
+  const scopes=variableScopes(item);
+  contextVariables.replaceChildren(...scopes.filter(scope=>scope.scope==='group'||scope.scope==='item')
+    .map(({schema,scope,label})=>variableGroup(schema,scope,label)));
+  if(selected){
+    const scope=scopes.find(scope=>scope.scope===selected.scope);
+    if(scope){
+      const seen=lastBinding.get(scope.schema)??new Map<string,string>();
+      seen.set(selected.key,refKey(item.ref));lastBinding.set(scope.schema,seen);
+    }
+    const group=scope&&variableGroups.get(scope.schema);
+    const field=group&&[...group.querySelectorAll<HTMLButtonElement>('[data-variable-path]')]
+      .find(control=>control.dataset.variablePath===selected.key);
+    if(field&&scope){field.setAttribute('aria-current','true');q('variable-detail').textContent=scope.label+' › '+field.textContent;}
+  }
+}
+
+let lastRowAdjustment:{definition:Definition;key:string;before:number}|undefined;
+function structureMillimeters(node:Element,sheet:HTMLElement){
+  return node.getBoundingClientRect().height*Number(sheet.dataset.widthPt)/sheet.getBoundingClientRect().width*25.4/72;
+}
+let stopStructureRuler:(()=>void)|undefined;
+function measureSelectedStructure(item:Outline){
+  stopStructureRuler?.();stopStructureRuler=undefined;
+  const tools=q('row-measure-tools');
+  tools.hidden=true;
+  if(paperOnly||draft.readOnly||!['table','table-row'].includes(item.type))return;
+  const wrapper=paperNodes.get(item)?.closest<HTMLElement>('.definition-table');
+  const table=wrapper?.querySelector<HTMLTableElement>(':scope > table');
+  const sheet=wrapper?.closest<HTMLElement>('.definition-sheet');
+  if(!table||!sheet||!wrapper)return;
+  const selected=item.type==='table'?table:Array.from(table.rows).find(row=>row.dataset.rowRef===refKey(item.ref));
+  if(!selected)return;
+  const ruler=element('div');ruler.className='structure-ruler';
+  const label=element('span');ruler.append(label);wrapper.append(ruler);
+  selected.classList.add('ruler-target');
+  function update(){
+    const bounds=selected!.getBoundingClientRect(),base=wrapper!.getBoundingClientRect(),page=sheet!.getBoundingClientRect();
+    if(!page.width)return;
+    ruler.style.top=(bounds.top-base.top-wrapper!.clientTop)+'px';
+    ruler.style.left=(bounds.left-base.left-wrapper!.clientLeft-5)+'px';
+    ruler.style.height=bounds.height+'px';
+    const mm=structureMillimeters(selected!,sheet!);
+    label.textContent=(item.type==='table'?'ตาราง':'แถว '+(selected as HTMLTableRowElement).dataset.authoredRow)+' · '+mm.toFixed(1)+' มม.';
+    {
+      const rowSelected=item.type==='table-row';
+      const owner=rowSelected?item.parent:item;
+      const append=q<HTMLButtonElement>('row-append');
+      append.hidden=!owner||!canAddPlainRows(draft.definition,owner.ref);
+      append.onclick=()=>{if(owner)tryStage({kind:'node',at:owner.ref,type:'table-row'});};
+      const adjust=q<HTMLButtonElement>('row-measure-edit');
+      adjust.hidden=!rowSelected||!item.node?.cellIds?.length;
+      append.disabled=adjust.disabled=isSaving||hasConflict;
+      tools.hidden=false;
+      const column=q<HTMLButtonElement>('table-append-column');
+      column.hidden=!owner||!canAppendColumn(draft.definition,owner.ref);
+      column.onclick=()=>{if(owner)tryStage({kind:'table-column',at:owner.ref});};
+      const repeat=q<HTMLButtonElement>('set-row-repeat');
+      const host=item.format??item.section.source;
+      const rule=host.repeats?.find(r=>r.rowTemplateId===item.id);
+      repeat.hidden=!!item.ref.band||!rowSelected||!!rule||!owner||Number((selected as HTMLTableRowElement).dataset.authoredRow)<=Number(owner.node?.props?.headerRowCount??0)||!!host.rowGroups?.some(g=>g.rowTemplateIds.includes(item.id));
+      repeat.onclick=()=>askRowRepeat(item);
+      const prior=lastRowAdjustment;
+      const comparison=prior?.definition===draft.definition&&prior.key===refKey(item.ref);
+      q('row-measure-result').textContent=(rowSelected?'แถว '+(selected as HTMLTableRowElement).dataset.authoredRow:'ตาราง')+
+        (comparison?' · ก่อนปรับ '+prior.before.toFixed(1)+' มม. → หลังปรับ ':' · สูง ')+mm.toFixed(1)+' มม.'+(rule?' · วนตาม '+rule.source?.key+'[]':'');
+    }
+  }
+  const observer=new ResizeObserver(update);
+  for(const node of [sheet,wrapper,table,...table.rows])observer.observe(node);
+  update();
+  stopStructureRuler=()=>{observer.disconnect();selected.classList.remove('ruler-target');ruler.remove();};
+}
+function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
+  if(literalEdit&&literalEdit.item!==item){
+    const target=refKey(item.ref);
+    if(!finishPaperLiteral(true))return;
+    item=outlines.get(target)??item;
+  }
+  closePaperContext();
+  if(!formatWorkspace&&item.ref.formatId&&!paperOnly&&!draft.readOnly){
+    let owner:Outline|undefined=item;
+    while(owner&&owner.type!=='format')owner=owner.parent;
+    if(owner?.parent?.type==='area'){
+      switchFormatWorkspace(owner);
+      if(owner!==item)select(item,measure,spacing);
+      return;
+    }
+  }
+  const started=performance.now();
+  if(paper.classList.contains('has-column-highlight')){
+    for(const cell of paper.querySelectorAll('.column-highlight'))cell.classList.remove('column-highlight');
+    paper.classList.remove('has-column-highlight');
+  }
+  if(selection) {
+    treeNodes.get(treeItem(selection))?.removeAttribute('aria-current');
+    if(selection.ref.band){
+      const key=CSS.escape(refKey(selection.ref));
+      for(const control of paper.querySelectorAll('[data-paper-ref="'+key+'"]'))control.removeAttribute('aria-current');
+    }else paperNodes.get(selection)?.removeAttribute('aria-current');
+  }
+  if(inlineTarget&&inlineTarget!==item)closeInlineEditor();
+  if(liveRef&&refKey(item.parent?.type==='text-block'?item.parent.ref:item.ref)!==refKey(liveRef))closePaperParagraph();
+  selection=item;
+  const currentControl=treeNodes.get(treeItem(item));
+  if(!currentControl||currentControl.closest("[hidden]")){
+    reveal(treeItem(item));
+    const scroll=tree.scrollTop;
+    treeNodes.clear();rootRows.clear();tree.replaceChildren(drawBranch(visibleTreeRoots()));tree.scrollTop=scroll;
+  }
+  let root=item;
+  const path=[root.label];
+  while(root.parent){root=root.parent;path.unshift(root.label);}
+  const preferred=item.format;
+  if(preferred){
+    let area=item.parent;while(area&&area.type!=='area')area=area.parent;
+    if(area&&item.ref.formatId)activeFormats.set(refKey(area.ref),item.ref.formatId);
+  }
+  const currentSheet=sectionSheets.get(root);
+  const control=paperNodes.get(item);
+  if(preferred&&(!currentSheet?.contains(control??null)||control?.classList.contains('definition-format-choice'))){
+    for(const [candidate] of paperNodes)if(candidate.section===root.section)paperNodes.delete(candidate);
+    const nextSheet=drawSectionPaper(root,preferred);
+    currentSheet?.replaceWith(nextSheet);sectionSheets.set(root,nextSheet);measuredPaper.refreshLabels();
+    if(!measure){const target=paperNodes.get(item);if(target)scrollWithin(paper.parentElement!,target);}
+  }
+  const treeTarget=treeNodes.get(treeItem(item));
+  treeTarget?.setAttribute('aria-current','true');
+  if(!measure&&treeTarget)scrollWithin(tree,treeTarget);
+  if(item.ref.band){
+    const key=CSS.escape(refKey(item.ref));
+    for(const control of paper.querySelectorAll('[data-paper-ref="'+key+'"]'))control.setAttribute('aria-current','true');
+  }else paperNodes.get(item)?.setAttribute('aria-current','true');
+  q('selection').textContent=item.label;
+  q('selection-detail').textContent=item.detail??(item.inline?.type==='text'?'แก้ข้อความนี้ได้บนกระดาษ':kinds[item.type]??item.type);
+  const target=paperNodes.get(item);
+  q<HTMLButtonElement>('zoom-selection').disabled=!target||item.type==='section';
+  if(measure&&target&&paper.contains(target)){
+    scrollWithin(paper.parentElement!,target);
+  }
+  q('path').textContent=path.join(' › ');
+  form.hidden=item.type!=='section'||!!draft.readOnly;
+  if(item.type==='section'&&!hasConflict) input.value=item.label;
+  if(!hasConflict)status.textContent='';
+  drawVariables(item);
+  fitPaper();
+  showLayoutFacts(item,spacing);
+  measureSelectedStructure(item);
+  showActions(item);
+  updatePaperTools(item);
+  refreshStylePanel();
+  if(measure)afterPaint('flowdoc:tree-selection',started,{type:item.type});
+}
+function reveal(item:Outline){
+  for(let parent=item.parent;parent;parent=parent.parent)expanded.set(refKey(parent.ref),true);
+}
+const isDirty=()=>Boolean(draft&&draft.definition!==savedDefinition);
+function confirmNavigation(event:BeforeUnloadEvent){event.preventDefault();event.returnValue='';}
+type CatalogEntry={templateId:string;relatedDrafts?:{id:string;source:number}[];issuerVersion?:number|null;libraryVersions?:{pinned:number|null;versions:number[]}};
+let draftContext:{parent:string;source?:number;active?:number}|undefined;
+const compareSaved=q<HTMLButtonElement>('compare-saved');
+compareSaved.onclick=()=>{
+  if(!draftContext||!templateId||isDirty()||pendingSave||isSaving||hasConflict)return;
+  const query=new URLSearchParams({phase1:'1',compareDraft:templateId});
+  location.assign('/library.html?'+query+'#'+draftContext.parent);
+};
+async function readDraftContext(){
+  if(!templateId||paperOnly||sharedPreview||company)return;
+  try{
+    const response=await fetch('/api/editor-phase1/catalog');
+    if(!response.ok)return;
+    const entries=(await response.json()).items as CatalogEntry[];
+    const parent=entries.find(row=>row.relatedDrafts?.some(copy=>copy.id===templateId))??entries.find(row=>row.templateId===templateId);
+    if(!parent)return;
+    const source=parent.relatedDrafts?.find(copy=>copy.id===templateId)?.source;
+    draftContext={parent:parent.templateId,source,active:parent.issuerVersion??parent.libraryVersions?.pinned??parent.libraryVersions?.versions[0]};
+    if(draft)updateDraftHeader();
+  }catch{/* The draft remains available if the library is offline. */}
+}
+function updateDraftHeader(){
+  if(!draft||paperOnly||sharedPreview)return;
+  const dirty=isDirty()||!!pendingSave;
+  q('structure-pending').hidden=directPreview||!!draft.readOnly||(showingPreview&&!dirty);
+  const origin=draftContext?.source?'ร่างจากรุ่น '+draftContext.source:'ฉบับร่างปัจจุบัน';
+  const state=accessLost?'ไม่มีสิทธิ์บันทึก':hasConflict?'มีฉบับใหม่กว่า':isSaving?'กำลังบันทึก':pendingSave?'รอยืนยันผลบันทึก':isDirty()?'มีการแก้ไขที่ยังไม่บันทึก':draft.revision?'บันทึกครั้งที่ '+draft.revision:'ยังไม่บันทึก';
+  q('revision').textContent=[origin,state,draftContext?.active?'ระบบรับงานใช้รุ่น '+draftContext.active:''].filter(Boolean).join(' · ');
+  editorBadge.hidden=!draft.readOnly;
+  editorBadge.textContent=draft.readOnly?'อ่านอย่างเดียว':'';
+  const canReview=Boolean(company&&draft.canReview);
+  defineTab.textContent=draft.readOnly?'ดูโครง':'แก้โครง';
+  previewTab.textContent=draft.readOnly&&canReview?'ตรวจร่าง':'Preview';
+  saveDraft.hidden=directPreview||!!draft.readOnly||(showingPreview&&!dirty&&!isSaving);
+  saveDraft.classList.toggle('primary',!showingPreview);
+  saveDraft.disabled=!dirty||isSaving||hasConflict||!!draft.readOnly||!!invalidInspector;
+  saveDraft.title=invalidInspector?'แก้ค่ารูปแบบที่ไม่ถูกต้องก่อนบันทึกร่าง':'';
+  saveDraft.textContent=isSaving?'กำลังบันทึก…':pendingSave?'ลองบันทึกอีกครั้ง':'บันทึกร่าง';
+  reviewButton.hidden=!canReview||!showingPreview;
+  reviewButton.disabled=!canReview||!!draft.reviewBlocked||dirty||isSaving||hasConflict||reviewButton.dataset.locked==='true';
+  reviewButton.classList.toggle('primary',showingPreview&&!reviewButton.disabled);
+  reviewButton.title=dirty?'บันทึกการแก้ไขก่อนยืนยันตรวจร่าง':'';
+  compareSaved.hidden=directPreview||!draftContext?.active||!!draft.readOnly;
+  compareSaved.disabled=dirty||isSaving||hasConflict||!draft.revision;
+  compareSaved.title=compareSaved.disabled?'บันทึกร่างก่อนทาบ':'เทียบโครงที่บันทึกกับรุ่นที่ระบบรับงานใช้อยู่';
+  workbar.hidden=false;
+}
+function updatePreviewAvailability(dirty=isDirty()||!!pendingSave){
+  previewTab.disabled=personalPreviewUnavailable||previewInputsPending||((dirty||!templateId)&&!workingPreview())||isSaving||hasConflict||!!invalidInspector;
+  previewTab.title=personalPreviewUnavailable?'Preview ยังไม่พร้อมใช้งานในพื้นที่ส่วนตัว':
+    previewInputsPending?'กำลังเตรียมพื้นหลังและข้อมูลตัวอย่าง':
+    invalidInspector?'แก้ค่ารูปแบบที่ไม่ถูกต้องก่อนลองข้อมูล':
+    previewTab.disabled?'บันทึกโครงก่อนลองข้อมูล':workingPreview()?'ดูโครงที่แก้ก่อนบันทึก':'ลองค่าตัวแปรบนกระดาษเสมือน';
+}
+function refreshDraftControls(){
+  const dirty=isDirty()||!!pendingSave;
+  updateDraftHeader();
+  if(dirty)window.addEventListener('beforeunload',confirmNavigation);
+  else window.removeEventListener('beforeunload',confirmNavigation);
+  q<HTMLButtonElement>('undo-structure').disabled=!dirty||isSaving||hasConflict||!history.length;
+  q<HTMLButtonElement>('discard-structure').disabled=!dirty||isSaving||!!pendingSave||hasConflict||!savedDefinition;
+  q<HTMLButtonElement>('add-section').disabled=isSaving||hasConflict||!!draft.readOnly;
+  updatePreviewAvailability(dirty);
+  save.disabled=dirty||isSaving||hasConflict||!templateId||!!draft.readOnly;
+  input.readOnly=dirty||isSaving||!!draft.readOnly;
+}
+function refreshButtons(){
+  refreshDraftControls();
+  if(isSaving||hasConflict||draft.readOnly||accessLost){
+    frameResize?.close();
+    if(frameParentLayer){
+      clearColumnEdges?.();clearColumnEdges=undefined;frameParentLayer=undefined;
+      backToFrame.hidden=true;layerTools.removeAttribute('data-frame-parent-tools');
+    }
+  }
+  if(liveLine)liveLine.view.setProps({editable:()=>!isSaving&&!hasConflict&&!draft.readOnly});
+  if(selection){showActions(selection);refreshStylePanel();}
+  for(const control of variables.querySelectorAll<HTMLButtonElement>('[data-schema-action]'))control.disabled=isSaving||hasConflict;
+}
+const measuredPaper=installMeasuredPaper(paper,ref=>{const item=outlines.get(refKey(ref));if(item)select(item,false);});
+let typedMeasurementTimer:number|undefined;
+function updateMeasuredDraft(data:Draft){
+  measuredPaper.update(data.definition,data.tableMeasurement && templateId && !paperVersion && !paperOnly ? endpoint+(company?'/measurements':'/measured-paper') : '',data.revision);
+}
+function showDraft(data: Draft, keep?: Ref) {
+  clearParagraphCopies();
+  clearTimeout(typedMeasurementTimer);
+  draft=data;
+  title.textContent=data.name;
+  q('revision').textContent=data.revision?'Model 20 · Revision '+data.revision:'Model 20 · ฉบับร่างใหม่';
+  q('creation-steps').hidden=Boolean(templateId)||!creationMode();
+  delete reviewButton.dataset.locked;
+  reviewNotice.textContent=!paperOnly&&company&&data.canReview&&data.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':'';
+  if(directPreview){
+    editor.hidden=true;
+    editor.inert=true;
+    document.body.dataset.revision=String(data.revision);
+    refreshButtons();
+    return;
+  }
+  editor.inert=false;
+  const prior=new Map(roots.filter(root=>!editedOutlineSections.has(root.section.id)).map(root=>[root.section,root]));
+  editedOutlineSections.clear();
+  roots=data.definition.sections.map(section=>prior.get(section)??outline(section));
+  outlines=new Map();
+  const index=(item:Outline)=>{outlines.set(refKey(item.ref),item);item.children.forEach(index);};
+  roots.forEach(index);
+  for(const key of expanded.keys())if(!outlines.has(key))expanded.delete(key);
+  if(formatWorkspace&&!outlines.has(refKey(formatWorkspace))){formatWorkspace=undefined;sectionSheets.clear();}
+  const focused=formatWorkspace&&outlines.get(refKey(formatWorkspace));
+  const requested=keep&&outlines.get(refKey(keep));
+  const selected=focused&&requested?.ref.formatId!==focused.ref.formatId?focused:requested??roots[0];
+  for(const [key,id] of activeFormats)if(!data.definition.areaFormats?.[id])activeFormats.delete(key);
+  reveal(treeItem(selected));
+  const scroll=tree.scrollTop;
+  if(selection){
+    treeNodes.get(treeItem(selection))?.removeAttribute('aria-current');
+    paperNodes.get(selection)?.removeAttribute('aria-current');
+  }
+  selection=undefined;
+  for(const item of treeNodes.keys())if(outlines.get(refKey(item.ref))!==item)treeNodes.delete(item);
+  for(const item of rootRows.keys())if(!roots.includes(item))rootRows.delete(item);
+  const treeRoots=visibleTreeRoots();
+  showSpacingColumns.hidden=!treeRoots.some(hasSpacingColumns);
+  tree.replaceChildren(drawBranch(treeRoots));
+  tree.scrollTop=scroll;
+  const viewport=paper.parentElement!,paperScroll=viewport.scrollTop,paperScrollLeft=viewport.scrollLeft;
+  for(const [root] of sectionSheets)if(!roots.includes(root))sectionSheets.delete(root);
+  for(const [item] of paperNodes)if(outlines.get(refKey(item.ref))!==item)paperNodes.delete(item);
+  {
+    if(!editingTransaction)closePaperParagraph();
+    const sheets=roots.filter(root=>!focused||root.section===focused.section).map(root=>{
+      let sheet=sectionSheets.get(root);
+      if(!sheet){sheet=drawSectionPaper(root,root.section===selected.section?selected.format:undefined);sectionSheets.set(root,sheet);}
+      return sheet;
+    });
+    if(editingTransaction&&liveHost&&liveRef){
+      const active=outlines.get(refKey(liveRef));
+      const block=active&&paperNodes.get(active)?.closest<HTMLElement>('.definition-text');
+      const oldSheets=[...paper.children];
+      const hadEditorFocus=liveHost.contains(document.activeElement);
+      // Typing replaces a section in place. Keep its old sheet connected until the caret moves across.
+      sheets.forEach((sheet,index)=>{
+        if(sheet.parentElement!==paper)paper.insertBefore(sheet,oldSheets[index]??null);
+      });
+      if(active&&block&&liveHost.parentElement!==block){
+        for(const child of block.children)(child as HTMLElement).hidden=true;
+        if('moveBefore' in Element.prototype)(block as HTMLElement & {moveBefore:(n:Node,b:Node|null)=>void}).moveBefore(liveHost,null);
+        else{
+          block.append(liveHost);
+          if(hadEditorFocus)liveLine?.view.focus();
+        }
+      }
+      for(const sheet of oldSheets)if(!sheets.includes(sheet as HTMLElement))sheet.remove();
+      viewport.scrollLeft=paperScrollLeft;
+      if(active)mapLiveParagraph(active);
+    }else paper.replaceChildren(...sheets);
+    viewport.scrollTop=paperScroll;
+  }
+  drawDefinitionVariables();
+  select(selected,false);
+  refreshButtons();
+  editor.hidden=showingPreview;
+  updateMeasuredDraft(data);
+  document.body.dataset.revision=String(data.revision);
+}
+reviewButton.onclick=async()=>{
+  if(reviewButton.hidden||reviewButton.disabled)return;
+  const reviewed=draft;
+  reviewButton.dataset.locked='true';reviewButton.disabled=true;
+  try{
+    const response=await fetch(endpoint+'/reviews',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:reviewed.revision})});
+    if(draft!==reviewed||!reviewButton.isConnected)return;
+    reviewNotice.textContent=response.ok?'บันทึกการตรวจร่าง '+reviewed.revision+' แล้ว':response.status===403?'สิทธิ์ตรวจร่างถูกถอนแล้ว':response.status===409?'ร่างเปลี่ยนรุ่นแล้ว กรุณาเปิดใหม่':'บันทึกการตรวจไม่ได้';
+    reviewButton.dataset.locked=String(response.status===403||response.status===409);
+  }catch{
+    if(draft!==reviewed||!reviewButton.isConnected)return;
+    reviewNotice.textContent='ติดต่อ Service ไม่สำเร็จ ลองอีกครั้ง';
+    delete reviewButton.dataset.locked;
+  }
+  updateDraftHeader();
+};
+const dialog=q<HTMLDialogElement>('structure-dialog'), actionForm=q<HTMLFormElement>('structure-form');
+type FormField={key:string;label:string;options?:[string,string][];value?:string;numeric?:boolean;multiline?:boolean};
+type FormControls=Map<string,HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>;
+function ask(title:string, fields:FormField[], run:(values:Record<string,string>)=>void, note?:string, setup?:(controls:FormControls)=>void){
+  const prior=selection?.ref;
+  let submitted=false;
+  const heading=element('h2',title);heading.id='structure-dialog-title';
+  dialog.setAttribute('aria-labelledby',heading.id);actionForm.replaceChildren(heading);
+  if(note)actionForm.append(element('p',note));
+  const controls:FormControls=new Map();
+  for(const field of fields){
+    const label=element('label',field.label);
+    const control=field.options?element('select'):field.multiline?element('textarea'):element('input');
+    control.required=true;control.name=field.key;
+    if(control instanceof HTMLInputElement&&field.numeric){control.type='number';control.min='0';control.step='any';}
+    if(control instanceof HTMLSelectElement)for(const [value,text] of field.options??[]){
+      const option=element('option',text);option.value=value;control.append(option);
+    }
+    if(field.value!==undefined)control.value=field.value;
+    controls.set(field.key,control);label.append(control);actionForm.append(label);
+  }
+  const error=element('p');error.id='structure-error';error.setAttribute('role','alert');
+  const submit=element('button','ยืนยัน');submit.type='submit';submit.className='primary';
+  actionForm.append(error,submit,button('ยกเลิก',()=>dialog.close()));
+  actionForm.onsubmit=event=>{
+    event.preventDefault();
+    try{run(Object.fromEntries([...controls].map(([key,el])=>[key,el.value.trim()])));submitted=true;dialog.close();}
+    catch(e){error.textContent=e instanceof Error?e.message:'แก้โครงไม่สำเร็จ';}
+  };
+  if(setup&&prior)dialog.addEventListener('close',()=>{
+    const original=outlines.get(refKey(prior));
+    if(submitted||!original||selection===original)return;
+    select(original,false);
+    q('paper-actions').querySelector<HTMLButtonElement>('.paper-quick-action button')?.focus({preventScroll:true});
+  },{once:true});
+  setup?.(controls);
+  dialog.showModal();
+}
+function stage(change:Change,recordUndo=true){
+  if(isSaving||hasConflict||draft.readOnly)return;
+  const result=applyStructureChange(draft.definition,change);
+  if(change.kind==='format'&&formatWorkspace){
+    formatWorkspace=result.selection;
+    sectionSheets.clear();paperNodes.clear();
+  }
+  stageDefinition(result.definition,result.selection,change.kind,recordUndo);
+}
+function rememberStructureEdit(){
+  history.push({definition:draft.definition,selection:selection!.ref});
+  if(history.length>20)history.shift();
+}
+function stageTypedRuns(ref:Ref,parts:Inline[]){
+  if(isSaving||hasConflict||draft.readOnly)return false;
+  const paragraph=outlines.get(refKey(ref));
+  const section=draft.definition.sections.find(candidate=>candidate.id===ref.sectionId);
+  const format=ref.formatId?draft.definition.areaFormats?.[ref.formatId]:undefined;
+  const band=ref.band?section?.[ref.band]:undefined;
+  const fragment=(format??band??section?.source)?.fragment;
+  const node=fragment&&ref.nodeId&&fragment.nodes[ref.nodeId];
+  if(!paragraph||!section||!fragment||!node||node.type!=='text-block')return false;
+  let emptyTransition:HTMLElement|null=null;
+  if(paragraph.children.length!==parts.length){
+    const singleLiteral=parts.length===0&&paragraph.children.length===1&&paragraph.children[0].type==='text'||
+      paragraph.children.length===0&&parts.length===1&&parts[0].type==='text';
+    if(!singleLiteral||selection!==paragraph||format||band||node.props?.heightMode==='fixed')return false;
+    emptyTransition=liveHost?.parentElement?.querySelector('.paper-paragraph-display p')??null;
+    if(!emptyTransition)return false;
+  }
+  const changed:number[]=[];
+  if(!emptyTransition)for(const [i,part] of parts.entries()){
+    const item=paragraph.children[i],old=item.inline;
+    if(!old||part.type!==old.type||part.id!==old.id)return false;
+    // Only literal text can take this route. New runs, bindings and formatting use the full projection.
+    if(JSON.stringify({...old,text:undefined})!==JSON.stringify({...part,text:undefined}))return false;
+    if(old.text===part.text)continue;
+    if(part.type!=='text')return false;
+    changed.push(i);
+  }
+  if(!changed.length&&!emptyTransition)return false;
+  const wasDirty=isDirty(),first=!editedOutlineSections.size;
+  rememberStructureEdit();
+  // Old definitions are undo and save snapshots. Copy the path to this node only.
+  const nextNode={...node,children:parts};
+  const nextFragment={...fragment,nodes:{...fragment.nodes,[node.id]:nextNode}};
+  if(format&&ref.formatId){
+    const areaFormats={...draft.definition.areaFormats,[ref.formatId]:{...format,fragment:nextFragment}};
+    draft={...draft,definition:{...draft.definition,areaFormats}};
+  }else{
+    const nextSection=band&&ref.band?{...section,[ref.band]:{...band,fragment:nextFragment}}:
+      {...section,source:{...section.source,fragment:nextFragment}};
+    draft={...draft,definition:{...draft.definition,sections:draft.definition.sections.map(s=>s===section?nextSection:s)}};
+  }
+  if(first||preview||trialBase||pendingPreview||authoritativePreview)cancelPreview();
+  if(emptyTransition){
+    // Literal children are represented by their paragraph in the tree. Its paper copy
+    // just needs the same single span or empty-line break as drawSectionPaper.
+    const old=paragraph.children[0];
+    if(old){outlines.delete(refKey(old.ref));paperNodes.delete(old);liveTextControls.delete(old);}
+    paragraph.children=[];
+    const part=parts[0];
+    if(part){
+      const id='inline:'+part.id;
+      const item:Outline={id,ref:{...paragraph.ref,part:id},type:part.type,label:inlineText(part),inline:part,section:paragraph.section,parent:paragraph,children:[]};
+      paragraph.children.push(item);
+      const control=displayParagraphPart(part);
+      control.dataset.paperRef=refKey(item.ref);
+      if(paperAuthoring)connectPaperLiteral(item,control);
+      outlines.set(refKey(item.ref),item);paperNodes.set(item,control);
+      emptyTransition.replaceChildren(control);
+    }else emptyTransition.replaceChildren(element('br'));
+  }
+  const label=parts.map(inlineText).join('');
+  // A format may appear in several sections. A band can appear on every authored page.
+  liveParagraphCopies??=format?[...outlines.values()].filter(p=>p.type==='text-block'&&p.ref.formatId===ref.formatId&&p.ref.nodeId===node.id):[paragraph];
+  for(const copy of liveParagraphCopies){
+    editedOutlineSections.add(copy.ref.sectionId);
+    copy.node=nextNode;copy.label=label.trim()?label:label?'เว้นวรรค':kinds['text-block'];
+    for(const index of changed){
+      const item=copy.children[index],part=parts[index];
+      item.inline=part;item.label=inlineText(part);
+      let controls=liveTextControls.get(item);
+      if(!controls){
+        const mapped=paperNodes.get(item);
+        controls=band||format?[...paper.querySelectorAll<HTMLElement>('[data-paper-ref="'+CSS.escape(refKey(item.ref))+'"]')]:mapped?[mapped]:[];
+        liveTextControls.set(item,controls);
+      }
+      for(const control of controls){
+        updatePlainText(control,part.text??'');
+        if(control.dataset.authorInline==='text')typedAriaLabels.set(control,'แก้ข้อความ '+part.text);
+      }
+      updateTextCaption(item);
+    }
+    for(let item:Outline|undefined=copy;item;item=item.parent)updateTextCaption(item);
+  }
+  if(selection&&(selection===paragraph||selection.parent===paragraph)){
+    updatePlainText(q('selection'),selection.label);
+    updatePlainText(q('path'),outlinePath(selection));
+  }
+  clearTimeout(typedLabelTimer);
+  typedLabelTimer=window.setTimeout(flushTypedLabels,180);
+  if(draft.tableMeasurement){
+    clearTimeout(typedMeasurementTimer);
+    typedMeasurementTimer=window.setTimeout(()=>updateMeasuredDraft(draft),150);
+  }
+  if(first||!wasDirty){
+    refreshDraftControls();
+    status.textContent=workingPreview()?'แก้บนกระดาษแล้ว · เปิด Preview ได้ก่อนบันทึก':'แก้บนกระดาษแล้ว · กดบันทึกร่างก่อนเปิด Preview';
+  }
+  return true;
+}
+function updateTextCaption(item:Outline){
+  const button=treeNodes.get(item),caption=button?.children[1];
+  if(!button||!caption)return;
+  const label=treeCaption(item);
+  updatePlainText(caption,label);
+  const kind=button.getAttribute('aria-description')??item.type;
+  typedTitles.set(button,label!==item.label&&!item.inline?label:item.label===kind?kind:item.label+' · '+kind);
+}
+// Replacing children while typing invalidates styles for the entire expanded tree.
+function updatePlainText(el:Element,text:string){
+  const child=el.firstChild;
+  if(child instanceof Text&&!child.nextSibling){
+    if(child.data!==text)child.data=text;
+  }else if(el.textContent!==text)el.textContent=text;
+}
+function stageDefinition(definition:Definition,keep:Ref,action:string,recordUndo=true){
+  if(isSaving||hasConflict||draft.readOnly)return;
+  const started=performance.now();
+  if(recordUndo)rememberStructureEdit();
+  cancelPreview();
+  showDraft({...draft,definition},keep);
+  status.textContent=workingPreview()?'แก้บนกระดาษแล้ว · เปิด Preview ได้ก่อนบันทึก':'แก้บนกระดาษแล้ว · กดบันทึกร่างก่อนเปิด Preview';
+  afterPaint('flowdoc:structure-edit',started,{action});
+}
+function outlinePath(item:Outline){
+  const labels=[item.label];for(let p=item.parent;p;p=p.parent)labels.unshift(p.label);
+  return labels.join(' › ');
+}
+function destinations(item:Outline){
+  if(item.parent?.type==='column'&&item.ref.band&&['text-block','image','line'].includes(item.type))
+    return (item.parent.parent?.children??[]).filter(column=>column!==item.parent&&!item.node?.props?.anchorId);
+  if(item.type==='area')return roots.filter(x=>x.section!==item.section);
+  if(item.type==='format')return [...outlines.values()].filter(x=>x.type==='area'&&x!==item.parent);
+  if(['text-block','image'].includes(item.type)&&item.parent?.type==='table-cell')
+    return (item.parent.parent?.children??[]).filter(x=>x!==item.parent&&canMoveBetweenCells(draft.definition,item.ref,x.ref));
+  return [];
+}
+function askFormat(area:Outline){
+  ask('เพิ่ม Format ใน '+area.label,[{key:'key',label:'ชื่อในนิยาม'}],v=>stage({kind:'format',at:area.ref,key:v.key}));
+}
+function askRowRepeat(row:Outline){
+  const sources=variableScopes(row).filter(s=>['local','section','global'].includes(s.scope)).flatMap(s=>Object.entries(s.schema.fields).filter(([,f])=>f.type==='array').map(([key])=>[s.scope+':'+key,s.label+' · '+key+'[]'] as [string,string]));
+  const number=(row.parent?.node?.rowIds??[]).indexOf(row.id)+1;
+  const header:FormField[]=(number===2&&!row.parent?.node?.props?.headerRowCount)?[{key:'header',label:'แถวแรก',options:[['yes','ใช้เป็นหัวตาราง'],['no','คงเป็นแถวเนื้อหา']]}]:[];
+  ask('ใช้แถว '+number+' เป็นแถวรายการ',[{key:'source',label:'ชุดข้อมูล',options:[...sources,['new','สร้างชุดรายการใหม่']]},...header],values=>{
+    if(values.source!=='new'){
+      const [scope,key]=values.source.split(':') as ['local'|'section'|'global',string];
+      stage({kind:'repeat-row',at:row.ref,scope,key,header:values.header==='yes'});return;
+    }
+    const cells=row.children.filter(c=>c.type==='table-cell');
+    const inputs:FormField[]=[{key:'key',label:'ชื่อชุดรายการ'}];
+    for(const [i] of cells.entries())inputs.push({key:'field'+i,label:'ชื่อตัวแปรคอลัมน์ '+(i+1)},{key:'type'+i,label:'ชนิดข้อมูล',options:[['string','ข้อความ'],['number','ตัวเลข']]});
+    queueMicrotask(()=>ask('สร้างชุดข้อมูลของแถว',inputs,v=>stage({kind:'repeat-row',at:row.ref,scope:row.format?'local':'section',key:v.key,header:values.header==='yes',fields:cells.map((_,i)=>({key:v['field'+i],type:v['type'+i] as 'number'|'string'}))})));
+  });
+}
+function askArea(at:Ref){
+  ask('เพิ่ม Area พร้อม Format แรก',[{key:'key',label:'ชื่อ Area'},{key:'format',label:'ชื่อ Format แรก'}],
+    v=>stage({kind:'area',at,key:v.key,format:v.format}),'Area เป็นตำแหน่งบนกระดาษ ส่วน Format กำหนดสิ่งที่จะวางในพื้นที่นี้');
+}
+function editSum(at:Ref,key:string){
+  const section=draft.definition.sections.find(section=>section.id===at.sectionId)!;
+  const datasets=Object.entries(section.inputSchema.fields).filter(([,field])=>field.type==='array').map(([key,field])=>{
+    const fields=Object.entries(field.items?.fields??{});
+    return {key,label:field.label??key,names:fields.filter(([,f])=>f.type==='string'&&!f.computed),
+      numbers:fields.filter(([,f])=>f.type==='number'&&!f.formula)};
+  }).filter(dataset=>dataset.names.length&&dataset.numbers.length);
+  const numbers=sumSources(draft.definition,section);
+  const names=datasets.length?sumSources(draft.definition,section,'string'):[];
+  const choices=[...numbers.map(option=>({...option,byName:false})),...names.map(option=>({...option,byName:true}))];
+  const formula=section.inputSchema.fields[key].formula;
+  const selected=choices.findIndex(({source,byName})=>formula&&byName===Boolean(formula.lookup)&&source.areaId===formula.source.areaId&&
+    source.formatKey===formula.source.formatKey&&source.arrayField===formula.source.arrayField&&source.valueField===formula.source.valueField);
+  ask('สูตรผลรวม · '+key,[
+    {key:'source',label:'รวมตัวเลขจาก',value:String(selected),options:[['-1','รับค่าโดยตรง'],
+      ...choices.map(({label,byName},i):[string,string]=>[String(i),(byName?'ค้นจากชื่อ · ':'')+label])]},
+    {key:'dataset',label:'ชุดข้อมูลอ้างอิง',value:formula?.lookup?.arrayField??datasets[0]?.key,options:datasets.map(d=>[d.key,d.label])},
+    {key:'match',label:'ช่องชื่อที่ใช้จับคู่',options:[]},
+    {key:'amount',label:'ช่องตัวเลขที่จะรวม',options:[]}
+  ],values=>{
+    const choice=choices[Number(values.source)];
+    const next=structuredClone(draft.definition);
+    const field=next.sections.find(s=>s.id===section.id)!.inputSchema.fields[key];
+    if(!choice)delete field.formula;
+    else{
+      field.formula={operation:'sum',source:choice.source};
+      if(choice.byName)field.formula.lookup={arrayField:values.dataset,keyField:values.match,valueField:values.amount};
+      delete field.default;delete field.required;
+    }
+    if(JSON.stringify(field.formula)!==JSON.stringify(formula))stageDefinition(next,at,'section-sum');
+  },undefined,controls=>{
+    const source=controls.get('source')!,dataset=controls.get('dataset')!;
+    const updateFields=()=>{
+      const active=datasets.find(d=>d.key===dataset.value);
+      for(const [name,fields,selectedKey] of [
+        ['match',active?.names,formula?.lookup?.keyField],['amount',active?.numbers,formula?.lookup?.valueField]
+      ] as const){
+        const picker=controls.get(name) as HTMLSelectElement;
+        picker.replaceChildren(...(fields??[]).map(([key,field])=>new Option(field.label??key,key)));
+        if(active?.key===formula?.lookup?.arrayField&&selectedKey)picker.value=selectedKey;
+      }
+    };
+    const updateMode=()=>{
+      const enabled=choices[Number(source.value)]?.byName===true;
+      for(const name of ['dataset','match','amount']){
+        const picker=controls.get(name)!;picker.disabled=!enabled;picker.closest('label')!.hidden=!enabled;
+      }
+    };
+    source.addEventListener('change',updateMode);dataset.addEventListener('change',updateFields);
+    updateFields();updateMode();
+  });
+}
+function askVariable(at:Ref,scope:'global'|'section'|'local'|'header'|'footer',label:string){
+  const types:[string,string][]=[['string','ข้อความ'],['image','ภาพ'],['link','ลิงก์']];
+  if(!['header','footer'].includes(scope))types.push(['number','ตัวเลข'],['array','รายการ']);
+  const section=draft.definition.sections.find(s=>s.id===at.sectionId);
+  const inputs:[string,string][] = Object.entries(section?.inputSchema.fields??{}).filter(([,f])=>f.type==='string'&&!f.computed).map(([key,f])=>[key,f.label??key]);
+  const canCompute=scope==='section'&&inputs.length>=2;
+  if(canCompute)types.push(['computed','คำอ่านจำนวนพร้อมหน่วย']);
+  ask('ประกาศตัวแปร · '+label,[{key:'key',label:'ชื่อตัวแปร'},{key:'type',label:'ชนิด',options:types},
+    {key:'required',label:'การส่งค่า',options:[['no','ไม่บังคับ'],['yes','บังคับ']]},
+    ...(canCompute?[{key:'quantity',label:'จำนวน',options:inputs},{key:'unit',label:'หน่วย',options:inputs,value:inputs[1][0]}]:[])],
+    v=>stageDefinition(addVariable(draft.definition,at,scope,{...v,calculation:'packageQuantityInWords'}),at,'variable'),undefined,controls=>{
+      const type=controls.get('type')!;
+      const update=()=>{for(const key of ['required','quantity','unit']){
+        const control=controls.get(key);if(!control)continue;
+        const visible=(type.value==='computed')===(key!=='required');control.disabled=!visible;control.closest('label')!.hidden=!visible;
+      }};
+      type.addEventListener('change',update);update();
+    });
+}
+function currentParagraph(){
+  return selection?.inline?selection.parent:selection?.type==='text-block'?selection:undefined;
+}
+const refreshStylePanel=installTemplateStyles({
+  definition:()=>draft.definition,
+  styleId:()=>currentParagraph()?.node?.props?.textStyleId,
+  locked:()=>!!draft.readOnly||isSaving||hasConflict||showingPreview,
+  assign:id=>{const item=currentParagraph();if(item)stage({kind:'paragraph-style',at:item.ref,styleId:id});},
+  apply:styles=>{if(selection)stageDefinition(applyPart(draft.definition,selection.ref,'styles',styles),selection.ref,'shared-style');},
+  fonts:()=>listFonts()
+});
+type FontOption={releaseId:string;familyName:string;version:number;faces:{weight:number;style:string}[]};
+let cellRulesEnabled=!!document.querySelector('meta[name="flowdoc-cell-rules"]');
+let workingPreviewEnabled=!!document.querySelector('meta[name="flowdoc-working-preview"]');
+const workingPreview=()=>workingPreviewEnabled&&isDirty()&&!sharedPreview&&!personalPreview&&!draft.readOnly;
+const previewEndpoint=()=>templateId?endpoint:editorApi+'/unsaved';
+let fontCatalog:Promise<FontOption[]>|undefined;
+function listFonts(){
+  return fontCatalog??=fetch('/api/editor-phase1/fonts').then(async response=>{
+    if(!response.ok)throw Error('เปิดคลังฟอนต์ไม่ได้');
+    if(!company){
+      workingPreviewEnabled=response.headers.get('X-FlowDoc-Working-Preview')==='1';
+      cellRulesEnabled=response.headers.get('X-FlowDoc-Cell-Rules')==='1';
+    }
+    const body=await response.json();
+    return body.value.releases as FontOption[];
+  }).catch(()=>{fontCatalog=undefined;return [];});
+}
+async function editPart(at:Ref,part:Part,label:string,focusNodeId?:string){
+  const fonts=part==='styles'?await listFonts():[];
+  if(isSaving||hasConflict)return;
+  const section=draft.definition.sections.find(s=>s.id===at.sectionId)!;
+  const variables=new Set<string>();
+  function names(schema:Schema|undefined){
+    for(const [key,field] of Object.entries(schema?.fields??{})){
+      variables.add(key);
+      if(field.items)names(field.items);
+    }
+  }
+  for(const schema of [draft.definition.globalSchema,section.inputSchema,section.header?.inputSchema,
+    section.footer?.inputSchema,draft.definition.areaFormats?.[at.formatId??'']?.inputSchema])names(schema);
+  openVisualAuthoring(q<HTMLDialogElement>('visual-definition-dialog'),part,label,partValue(draft.definition,at,part),{
+    font:fonts.map(font=>({value:font.releaseId,label:font.familyName+' · '+font.version+' · '+font.faces.map(face=>face.weight+' '+face.style).join(', ')})),
+    style:Object.keys(draft.definition.styles).map(key=>({value:key,label:key})),
+    variable:[...variables].map(key=>({value:key,label:key})),
+  },value=>stageDefinition(applyPart(draft.definition,at,part,value),focusNodeId?selection!.ref:at,'part'),focusNodeId);
+}
+function paperSettings(item:Outline){
+  const at=item.ref;
+  const layout=draft.definition.pageLayouts?.[item.section.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
+  const edges=['top','right','bottom','left'] as const;
+  const labels=['บน','ขวา','ล่าง','ซ้าย'];
+  ask('ขนาดกระดาษและระยะขอบ',[{key:'size',label:'ขนาด',value:layout?.size??'A4',options:[['A4','A4'],['Letter','Letter']]},
+    {key:'orientation',label:'แนว',value:layout?.orientation??'portrait',options:[['portrait','แนวตั้ง'],['landscape','แนวนอน']]},
+    ...edges.map((key,i)=>{const length=layout?.margin?.[key];return {key,label:'ขอบ'+labels[i]+' (pt)',numeric:true,value:String(length?length.value*(length.unit==='mm'?72/25.4:1):36)};})],
+    v=>stageDefinition(changePage(draft.definition,at,settings(v)),at,'page'));
+}
+function bandSettings(item:Outline){
+  const at=item.ref,band=item.band!;
+  const get=(length?:Length)=>String(length?length.value*(length.unit==='mm'?72/25.4:1):0);
+  const margin=draft.definition.pageLayouts?.[item.section.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page.margin;
+  const footer=at.band==='footer',edge=footer?'bottom':'top',sizing=band.sizing;
+  ask('ขนาดและระยะ · '+item.label,[{key:'left',label:'จากขอบซ้าย (pt)',numeric:true,value:get(band.placement?.left??margin?.left)},
+    {key:'right',label:'จากขอบขวา (pt)',numeric:true,value:get(band.placement?.right??margin?.right)},
+    {key:'offset',label:'จากขอบ'+(footer?'ล่าง':'บน')+' (pt)',numeric:true,value:get(band.placement?.offset??margin?.[edge])},
+    {key:'mode',label:'ความสูงของแถบ',value:sizing?.height?'fixed':'content',options:[['content','ตามเนื้อหา'],['fixed','กำหนดความสูง']]},
+    {key:'height',label:'ความสูง (pt)',numeric:true,value:sizing?.height?get(sizing.height):'40'},
+    {key:'gap',label:'ระยะถึงเนื้อหา (pt)',numeric:true,value:get(band.gap)}],
+    values=>{
+      const pt=(key:string)=>{const value=Number(values[key]);if(!Number.isFinite(value)||value<0||value>420)throw Error('ตรวจระยะ 0–420 pt');return {value,unit:'pt'};};
+      const nextSizing=values.mode==='fixed'?{mode:'fixed',height:pt('height')}:sizing?.height?{mode:'content'}:sizing;
+      stageDefinition(applyPart(draft.definition,at,'band',{...band,
+        placement:{mode:'page',left:pt('left'),right:pt('right'),offset:pt('offset')},
+        ...(nextSizing?{sizing:nextSizing}:{}),gap:pt('gap')}),at,'band-settings');
+    },undefined,controls=>{
+      const mode=controls.get('mode')!,height=controls.get('height')!;
+      const update=()=>{height.disabled=mode.value!=='fixed';height.closest('label')!.hidden=height.disabled;};
+      mode.addEventListener('change',update);update();
+    });
+}
+function nodeOptions(item:Outline):[string,string][]{
+  if(item.type==='table-cell'){
+    const options:[string,string][]=[['text-block','ข้อความ'],['image','ภาพ']];
+    if(cellRulesEnabled)options.push(['line','เส้น']);return options;
+  }
+  if(['header','footer'].includes(item.type))return [['text-block','ข้อความ'],['table','ตาราง 2 คอลัมน์'],['line','เส้น'],['image','ภาพ']];
+  if(['section','format'].includes(item.type))return [['text-block','ข้อความ'],['table','ตาราง 2 คอลัมน์'],['line','เส้น'],['page-break','ขึ้นหน้าใหม่'],['image','ภาพ'],['table-of-contents','สารบัญ']];
+  return [];
+}
+function moveToBand(at:Ref){
+  ask('ย้ายไปหัวหรือท้ายกระดาษ',[{key:'band',label:'ตำแหน่ง',options:[['header','หัวกระดาษ'],['footer','ท้ายกระดาษ']]},{key:'prefix',label:'คำนำหน้าชื่อตัวแปรใหม่',value:'page'}],values=>{
+    const result=applyStructureChange(draft.definition,{kind:'to-band',at,band:values.band as 'header'|'footer',prefix:values.prefix});
+    formatWorkspace=undefined;sectionSheets.clear();paperNodes.clear();
+    stageDefinition(result.definition,result.selection,'to-band');
+  },'สร้างตัวแปรชุดใหม่ให้หัวหรือท้าย เช่น pageLogo แทน logo แล้วเอา Area เดิมออก ข้อมูลของ Area เดิมจะต้องกรอกใหม่');
+}
+function chooseNode(item:Outline,options:[string,string][],position?:{anchor:string;side:'before'|'after'}){
+  const at=item.ref;
+  ask((position?(position.side==='before'?'แทรกก่อน':'แทรกหลัง'):'เพิ่มใน')+' · '+item.label,[{key:'type',label:'ชนิดองค์ประกอบ',options}],v=>{
+    if(v.type==='image'){
+      const scopes:[string,Schema|undefined][]=[['global',draft.definition.globalSchema],['section',item.section.inputSchema],
+        ['local',item.format?.inputSchema],...(item.ref.band?[[item.ref.band,item.band?.inputSchema] as [string,Schema|undefined]]:[])];
+      const images=scopes.flatMap(([scope,schema])=>Object.entries(schema?.fields??{}).filter(([,f])=>f.type==='image')
+        .map(([key])=>[scope+':'+key,scope+' › '+key] as [string,string]));
+      const scope=item.format?'local':item.ref.band??'section';
+      queueMicrotask(()=>ask('กรอบภาพ',[
+        {key:'source',label:'ตัวแปรภาพ',options:[...images,[':new','สร้างตัวแปรภาพใน '+scope]]},
+        {key:'key',label:'ชื่อตัวแปรใหม่'},
+        {key:'width',label:'ความกว้าง (pt)',numeric:true,value:'120'},
+        {key:'height',label:'ความสูง (pt)',numeric:true,value:'60'},
+      ],values=>{
+        const fresh=values.source===':new';
+        const [binding,key]=fresh?[scope,values.key]:values.source.split(':');
+        stage({kind:'node',at,type:'image',source:{scope:binding,key},position,
+          imageFrame:{width:Number(values.width),height:Number(values.height),declare:fresh}});
+      },undefined,controls=>{
+        const name=controls.get('key')!,source=controls.get('source')!;
+        const sync=()=>{name.disabled=source.value!==':new';name.required=!name.disabled;name.parentElement!.hidden=name.disabled;};
+        source.addEventListener('change',sync);sync();
+      }));
+    }else stage({kind:'node',at,type:v.type,position});
+  });
+}
+function askBinding(item:Outline){
+  const choices=new Map(variableScopes(item).flatMap(({scope,label,schema})=>Object.entries(schema.fields)
+    .filter(([,f])=>['string','number','link'].includes(f.type)).map(([key,field])=>{
+      const caption=field.label&&field.label!==key?field.label+' ('+key+')':key;
+      return [scope+':'+key,{field,label:label+' › '+caption}] as const;
+    })));
+  const options=[...choices].map(([key,value]):[string,string]=>[key,value.label]);
+  if(!options.length){status.textContent='ประกาศตัวแปรข้อความ ตัวเลข หรือลิงก์ในขอบเขตนี้ก่อน';return;}
+  const prior=item.inline?.type==='field-ref'?item.inline:undefined;
+  ask('ผูกตัวแปรกับข้อความ',[
+    {key:'field',label:'ตัวแปร',options,value:prior?prior.scope+':'+prior.key:options[0][0]},
+    {key:'numberDisplay',label:'แสดงตัวเลขเป็น',value:prior?.numberDisplay??'digits',options:[['digits','ตัวเลข · 123'],['words-th','คำอ่านไทย · หนึ่งร้อยยี่สิบสาม'],['words-en','คำอ่านอังกฤษ · ONE HUNDRED TWENTY THREE']]},
+  ],values=>{
+    const [scope,key]=values.field.split(':');
+    const mode=values.numberDisplay;
+    stage({kind:'binding',at:item.ref,scope,key,...(choices.get(values.field)?.field.type==='number'&&(mode==='words-th'||mode==='words-en')?{numberDisplay:mode}:{})});
+  },undefined,controls=>{
+    const field=controls.get('field')!,display=controls.get('numberDisplay')!;
+    const update=()=>{const visible=choices.get(field.value)?.field.type==='number';display.disabled=!visible;display.closest('label')!.hidden=!visible;};
+    field.addEventListener('change',update);update();
+  });
+}
+function displayLength(value:Length){return new Intl.NumberFormat('th-TH',{maximumFractionDigits:3}).format(value.value)+' '+value.unit;}
+const frameInspector=q<HTMLFormElement>('frame-inspector');
+function editableBandFrame(item:Outline){
+  return item.type==='frame'&&Boolean(item.ref.band)&&creationMode()&&!draft.readOnly;
+}
+function editableFrameSource(frame:HTMLElement){
+  const control=frame.querySelector<HTMLElement>(':scope > .definition-frame-hit');
+  const key=control?.dataset.paperRef;
+  const item=key?outlines.get(key):undefined;
+  if(!control||!item||!canUsePaperCommands()||!paper.contains(frame))return;
+  const legacy=item.node?.props?.outline && item.type==='text-block'?legacyFrameInfo(draft.definition,item.ref):undefined;
+  if(!legacy&&!editableBandFrame(item))return;
+  return {control,item,legacy};
+}
+// Keep the selected occurrence: a repeated header can have several on-paper controls for one ref.
+let frameParentLayer:{ownerKey:string;frameKey:string;sheetIndex:number;label:string}|undefined;
+function controlInFrameSheet(key:string){
+  if(!frameParentLayer)return;
+  const sheet=paper.querySelectorAll('.definition-sheet')[frameParentLayer.sheetIndex];
+  return sheet?.querySelector<HTMLElement>('[data-paper-ref="'+CSS.escape(key)+'"]');
+}
+function frameBandLimits(item:Outline,frame:HTMLElement,band:Band){
+  const sizing=band.sizing;
+  const limit=sizing?.mode==='fixed'?sizing.height:sizing?.maxHeight;
+  const sheet=frame.closest<HTMLElement>('.definition-sheet');
+  const layoutId=item.section.pageLayoutId??draft.definition.book.defaultPageLayoutId;
+  const margin=draft.definition.pageLayouts?.[layoutId]?.page.margin;
+  // The Core combined-band rule only applies on pages whose bands contain no table.
+  const hasTable=sheet?.querySelector('.definition-band-content > .definition-table');
+  const combinedBandLimitPt=sheet&&margin?.top&&margin.bottom&&!hasTable
+    ? 0.4*(Number(sheet.dataset.heightPt)-lengthInPoints(margin.top)-lengthInPoints(margin.bottom))
+    : undefined;
+  return {bandHeightLimitPt:limit?lengthInPoints(limit):undefined,combinedBandLimitPt};
+}
+function frameParentTools(item:Outline,frame:HTMLElement){
+  const owner=item.parent;
+  if(!owner)return {};
+  let label:string,canAdjust:boolean;
+  if(owner.type==='table-cell'){
+    const row=owner.parent,table=row?.parent,fragment=item.band?.fragment;
+    if(!row||!table?.node||!fragment)return {};
+    const start=owner.node?.props?.columnIndex??row.children.indexOf(owner);
+    const span=owner.node?.props?.colSpan??1;
+    label=span>1?'คอลัมน์ '+(start+1)+'–'+(start+span):'คอลัมน์ '+(start+1);
+    canAdjust=[start-1,start+span-1].some(left=>!!tableDividerLimits(table.node!,fragment,left,{definition:draft.definition,at:table.ref}));
+  }else if(owner.type==='column'){
+    const start=Number(owner.ref.part?.slice(7));
+    label=owner.label;
+    canAdjust=[start-1,start].some(left=>!!layoutDividerLimits(draft.definition,owner.ref,left));
+  }else return {};
+  const parentAction=canAdjust?{label:'ปรับเส้นแบ่งคอลัมน์',run(){
+    if(!canUsePaperCommands()||!frame.isConnected||outlines.get(refKey(owner.ref))!==owner)return;
+    const sheet=frame.closest<HTMLElement>('.definition-sheet');
+    if(!sheet)return;
+    const ownerKey=refKey(owner.ref);
+    frameParentLayer={ownerKey,frameKey:refKey(item.ref),sheetIndex:[...paper.querySelectorAll('.definition-sheet')].indexOf(sheet),label};
+    const control=controlInFrameSheet(ownerKey);
+    if(!control){frameParentLayer=undefined;return;}
+    frameResize?.close();
+    paperNodes.set(owner,control);
+    select(owner,false);
+    paperFrame(control).querySelector<HTMLElement>(':scope>.column-resize-edge[data-edge=right],:scope>.column-resize-edge[data-edge=left]')?.focus({preventScroll:true});
+  }}:undefined;
+  return {parentLabel:label,parentAction};
+}
+const frameResize=paperAuthoring?mountFrameResize(paper,{
+  select(frame){
+    const source=editableFrameSource(frame);
+    if(!source)return;
+    if(liveHost && frame.contains(liveHost))closePaperParagraph();
+    if(compactWorkbench.matches&&editor.dataset.panel!=='paper')showBuildPaper();
+    paperNodes.set(source.item,source.control);
+    if(selection!==source.item)select(source.item,false);
+    closePaperContext();
+  },
+  target(frame){
+    const source=editableFrameSource(frame);
+    if(!source)return;
+    const {control,item,legacy}=source;
+    const band=item.ref.band&&item.section[item.ref.band];
+    const props=item.node?.props;
+    if(!band||!props||!item.node)return;
+    const maxWidthPt=legacy?.maxWidthPt??frameAvailableWidth(draft.definition,item.section,band,band.fragment,item.node.id);
+    const insets=frameInsets(legacy?.geometry??props);
+    if(!Number.isFinite(maxWidthPt)||maxWidthPt<insets.horizontal+.01)return;
+    const usableWidth=legacy?.minWidthPt??(insets.horizontal+Math.max(.01,frameContentWidth(draft.definition,item.ref)));
+    // Existing narrow columns can still be selected and widened using the parent control.
+    const minWidthPt=Math.min(usableWidth,maxWidthPt);
+    const content=legacy?.content??Boolean(item.node.childIds?.length);
+    const height=content?props.minHeight:props.height;
+    return {
+      ...frameParentTools(item,frame),
+      ...frameBandLimits(item,frame,band),
+      widthPt:legacy?.widthPt??(props.width?lengthInPoints(props.width):maxWidthPt),
+      heightPt:legacy?.heightPt??(height?lengthInPoints(height):insets.vertical),
+      minWidthPt,minHeightPt:legacy?.minHeightPt??insets.vertical,maxWidthPt,content,
+      commit(size){
+        if(selection!==item||editableFrameSource(frame)?.item!==item)return;
+        const geometry={...props};
+        if(size.width!==undefined)geometry.width={unit:'pt',value:size.width};
+        if(size.height!==undefined)geometry[content?'minHeight':'height']={unit:'pt',value:size.height};
+        const key=CSS.escape(control.dataset.paperRef!);
+        const selector='.definition-frame-hit[data-paper-ref="'+key+'"]';
+        const occurrence=Array.from(paper.querySelectorAll(selector)).indexOf(control);
+        try{
+          if(legacy)stage({kind:'resize-outlined-frame',at:item.ref,size});
+          else stage({kind:'frame-geometry',at:item.ref,geometry});
+        }
+        catch(error){status.textContent=error instanceof Error?error.message:'ปรับขนาดกรอบไม่สำเร็จ';return frame;}
+        const nextKey=CSS.escape(refKey(selection.ref));
+        const next=paper.querySelectorAll('.definition-frame-hit[data-paper-ref="'+nextKey+'"]')[occurrence];
+        return next?.closest<HTMLElement>(paperFrameSelector)??undefined;
+      }
+    };
+  }
+}):undefined;
+let inspectedFrame:Outline|undefined;
+let applyingFrameInput=false;
+function setInspectorInputInvalid(inspector:'frame'|'cell',invalid:boolean){
+  const next=invalid?inspector:invalidInspector===inspector?undefined:invalidInspector;
+  if(next===invalidInspector)return;
+  invalidInspector=next;
+  updateDraftHeader();
+  updatePreviewAvailability();
+}
+function showFrameInspector(item:Outline){
+  const editable=editableBandFrame(item);
+  frameInspector.hidden=!editable;
+  if(!editable){
+    inspectedFrame=undefined;
+    frameInspector.replaceChildren();
+    frameInspector.oninput=frameInspector.onchange=null;
+    setInspectorInputInvalid('frame',false);
+    return;
+  }
+  const locked=isSaving||hasConflict;
+  const sameFrame=inspectedFrame&&refKey(inspectedFrame.ref)===refKey(item.ref);
+  if(item===inspectedFrame||(applyingFrameInput&&sameFrame)){
+    inspectedFrame=item;
+    frameInspector.querySelector('fieldset')!.disabled=locked;
+    return;
+  }
+  const showAdvanced=sameFrame&&frameInspector.querySelector('details')?.open;
+  inspectedFrame=item;
+  setInspectorInputInvalid('frame',false);
+  const props=item.node?.props,fixed=!item.node?.childIds?.length;
+  const display=(length?:Length,fallback='')=>length?String(Number(lengthInPoints(length).toFixed(8))):fallback;
+  const fields=[
+    {key:'width',label:'ความกว้าง (pt)',value:display(props?.width),placeholder:'พอดีพื้นที่'},
+    {key:'height',label:fixed?'ความสูงคงที่ (pt)':'ความสูงขั้นต่ำ (pt)',
+      value:display(fixed?props?.height:props?.minHeight),placeholder:fixed?'':'ตามข้อความ',required:fixed},
+    {key:'stroke',label:'ความหนาเส้นขอบ (pt)',value:display(props?.border?.width,'0.5'),required:true},
+    {key:'borderColor',label:'สีเส้นขอบ',value:'#'+(props?.border?.color??'000000').toLowerCase()},
+    ...paddingSides.map(side=>({key:side,label:'ขอบด้าน'+paddingNames[side]+' (pt)',value:display(props?.padding?.[side],'0')})),
+  ];
+  const heading=element('h3','รูปแบบกรอบ');heading.className='frame-inspector-heading';heading.id='frame-inspector-title';
+  const description=element('p',fixed?'กรอบขนาดคงที่':'กรอบขยายตามข้อความ');description.className='frame-inspector-description';
+  const controls=new Map<string,HTMLInputElement>();
+  function fieldGrid(group:typeof fields){
+    const grid=element('div');grid.className='frame-inspector-grid';
+    for(const field of group){
+      const label=element('label',field.label);label.className='frame-inspector-field';
+      const input=element('input');input.name=field.key;input.value=field.value;
+      if(field.key==='borderColor')input.type='color';
+      else{
+        input.type='number';input.min='0';input.step='any';
+        input.required=Boolean('required' in field&&field.required);
+        input.placeholder='placeholder' in field?field.placeholder??'':'';
+      }
+      controls.set(field.key,input);label.append(input);grid.append(label);
+    }
+    return grid;
+  }
+  const advanced=element('details');advanced.className='frame-inspector-advanced';advanced.open=Boolean(showAdvanced);
+  advanced.append(element('summary','ระยะขอบด้านใน'),fieldGrid(fields.slice(4)));
+  const feedback=element('p');feedback.id='frame-inspector-feedback';feedback.className='frame-inspector-feedback';
+  feedback.setAttribute('role','status');
+  const note=element('p','เห็นผลบนกระดาษทันที กดบันทึกร่างเมื่อแก้เสร็จ');note.className='frame-inspector-note';
+  const options=element('fieldset');options.disabled=locked;
+  options.append(fieldGrid(fields.slice(0,4)),advanced,note,feedback);
+  frameInspector.replaceChildren(heading,description,options);
+  frameInspector.onsubmit=event=>event.preventDefault();
+  let applied=Object.fromEntries(fields.map(field=>[field.key,field.value]));
+  let lastEdit:{control:HTMLInputElement;definition:Definition}|undefined;
+  let invalidControl:HTMLInputElement|undefined;
+  function showError(control?:HTMLInputElement,message=''){
+    if(invalidControl!==control){
+      invalidControl?.removeAttribute('aria-invalid');
+      invalidControl?.removeAttribute('aria-describedby');
+      control?.setAttribute('aria-invalid','true');
+      control?.setAttribute('aria-describedby',feedback.id);
+      invalidControl=control;
+    }
+    if(feedback.textContent!==message)feedback.textContent=message;
+    if(message)feedback.dataset.error='true';
+    else delete feedback.dataset.error;
+    setInspectorInputInvalid('frame',Boolean(message));
+  }
+  const update=(event:Event)=>{
+    const control=event.target;
+    const current=inspectedFrame;
+    if(!(control instanceof HTMLInputElement)||!current||selection!==current||isSaving||hasConflict||draft.readOnly)return;
+    const invalid=[...controls.values()].find(input=>!input.validity.valid);
+    if(invalid){
+      showError(invalid,invalid.validity.valueMissing?'กรุณากรอกค่าในช่องที่ระบุ':'กรุณากรอกตัวเลขตั้งแต่ 0 ขึ้นไป');
+      return;
+    }
+    const values=Object.fromEntries([...controls].map(([key,input])=>[key,
+      input.type==='number'&&input.value!==''?String(Number(input.value)):input.value]));
+    if(fields.every(field=>values[field.key]===applied[field.key])){showError();return;}
+    const currentProps=current.node?.props;
+    const length=(key:string,prior?:Length,fallback='')=>{
+      const value=values[key];
+      return !value||value===display(prior,fallback)?prior:{unit:'pt' as const,value:Number(value)};
+    };
+    const width=values.width?length('width',currentProps?.width):undefined;
+    const height=values.height?length('height',fixed?currentProps?.height:currentProps?.minHeight):undefined;
+    const stroke=length('stroke',currentProps?.border?.width,'0.5');
+    const color=values.borderColor.slice(1).toUpperCase();
+    const borderColor=color===(currentProps?.border?.color??'000000').toUpperCase()?currentProps?.border?.color:color;
+    const padding=Object.fromEntries(paddingSides.flatMap(side=>{
+      const value=length(side,currentProps?.padding?.[side],'0');
+      return value?[[side,value]]:[];
+    }));
+    const recordUndo=lastEdit?.control!==control||lastEdit.definition!==draft.definition;
+    applyingFrameInput=true;
+    try{
+      stage({kind:'frame-geometry',at:current.ref,geometry:{
+        ...(width?{width}:{}),...(height?(fixed?{height}:{minHeight:height}):{}),
+        ...(Object.keys(padding).length?{padding}:{}),
+        ...(stroke||borderColor?{border:{...(stroke?{width:stroke}:{}),...(borderColor?{color:borderColor}:{})}}:{}),
+      }},recordUndo);
+      applied=values;
+      lastEdit={control,definition:draft.definition};
+      showError();
+    }catch(error){
+      showError(control,error instanceof Error?error.message:'แก้กรอบไม่สำเร็จ');
+    }finally{applyingFrameInput=false;}
+  };
+  frameInspector.oninput=frameInspector.onchange=update;
+  options.addEventListener('focusout',event=>{if(lastEdit?.control===event.target)lastEdit=undefined;});
+}
+function focusFrameInspector(){
+  q('item-view').click();
+  if(paperAuthoring||compactWorkbench.matches)setBuildPanel('properties');
+  frameInspector.querySelector('input')?.focus();
+}
+function editLineSpacing(item:Outline,side:'before'|'after'){
+  if(isSaving||hasConflict||draft.readOnly)return;
+  const before=side==='before';
+  const prior=(before?item.node?.props?.spaceBefore:item.node?.props?.spaceAfter)??{value:0,unit:'pt'};
+  const label=before?'ระยะเว้นก่อนเส้น':'ระยะเว้นหลังเส้น';
+  ask('ปรับ'+label,[{key:'length',label:label+' ('+prior.unit+')',numeric:true,value:String(prior.value)}],values=>{
+    const value=Number(values.length);
+    if(value!==prior.value)stage({kind:'line-spacing',at:item.ref,side,length:{value,unit:prior.unit}});
+  },outlinePath(item)+' · ใส่ 0 เพื่อนำระยะเว้นนี้ออก');
+}
+const paddingNames={top:'บน',right:'ขวา',bottom:'ล่าง',left:'ซ้าย'};
+function inspectColumn(table:Outline,index:number){
+  select(table,true);
+  const width=table.node?.columns?.[index]?.width;
+  if(width){
+    const description=element('p','คอลัมน์ '+(index+1)+' · กว้าง '+displayLength(width));
+    description.className='layout-column-result';description.setAttribute('role','status');
+    q('layout-facts').prepend(description);
+  }
+  const view=paperNodes.get(table)?.closest('.definition-table');
+  paper.classList.toggle('has-column-highlight',Boolean(view));
+  for(const cell of view?.querySelectorAll<HTMLTableCellElement>(':scope > table > tbody > tr > td')??[]){
+    const start=Number(cell.dataset.authoredColumn)-1;
+    cell.classList.toggle('column-highlight',start<=index&&index<start+cell.colSpan);
+  }
+}
+function editTableRow(table:Outline,current?:Outline){
+  const rows=table.children.filter(child=>child.type==='table-row');
+  const headerCount=table.node?.props?.headerRowCount??0;
+  const available=rows.slice(headerCount);
+  const chosen=current&&available.includes(current)?current:available[0];
+  if(!chosen)return;
+  ask('แก้แถวในตาราง',[
+    {key:'row',label:'แถวต้นแบบ',value:chosen.id,options:available.map((row,index)=>[row.id,'แถว '+(index+headerCount+1)])},
+    {key:'break',label:'เมื่อแถวไม่พอดีท้ายหน้า',options:[['keep','ย้ายทั้งแถวไปหน้าถัดไป'],['split','อนุญาตให้แบ่งแถวข้ามหน้า']]},
+  ],values=>{
+    const row=available.find(item=>item.id===values.row)!;
+    const allowBreak=values.break==='split';
+    if(allowBreak!==Boolean(row.node?.props?.allowBreak))stage({kind:'row-break',at:row.ref,allowBreak});
+  },'การตั้งค่านี้ใช้กับแถวต้นแบบที่เลือก รวมถึงทุกครั้งที่แถวนี้ถูกนำมาวนซ้ำ'+
+    (headerCount?' · หัวตารางอยู่ด้วยกันเสมอ':''),controls=>{
+    const picker=controls.get('row')!,setting=controls.get('break')!;
+    const update=()=>{
+      const row=available.find(item=>item.id===picker.value)!;
+      setting.value=row.node?.props?.allowBreak?'split':'keep';
+      select(row,true);
+    };
+    picker.addEventListener('change',update);update();
+  });
+}
+function editTableColumn(table:Outline,chosen:number){
+  const columns=table.node?.columns??[];
+  if(!columns.length)return;
+  const index=chosen<columns.length?chosen:0;
+  ask('แก้ความกว้างคอลัมน์',[
+    {key:'column',label:'คอลัมน์',value:String(index),options:columns.map((_,i)=>[String(i),'คอลัมน์ '+(i+1)])},
+    {key:'width',label:'ความกว้าง (pt)',numeric:true},
+  ],values=>{
+    const column=Number(values.column),value=Number(values.width);
+    const prior=columns[column]?.width;
+    if(prior&&value===lengthInPoints(prior))return;
+    stage({kind:'column-width',at:table.ref,column,length:{value,unit:'pt'}});
+    const updated=outlines.get(refKey(table.ref));
+    if(updated)inspectColumn(updated,column);
+  },'เปลี่ยนความกว้างของคอลัมน์นี้ตลอดทั้งตาราง',controls=>{
+    const picker=controls.get('column')!,width=controls.get('width')!;
+    const update=()=>{
+      const column=Number(picker.value),prior=columns[column]?.width;
+      width.value=prior?String(lengthInPoints(prior)):'';
+      inspectColumn(table,column);
+    };
+    picker.addEventListener('change',update);update();
+  });
+}
+function editTableCell(table:Outline,current?:Outline){
+  const targets=table.children.filter(child=>child.type==='table-row').flatMap((row,index)=>
+    row.children.filter(child=>child.type==='table-cell').map((cell,position)=>({
+      cell,label:'แถว '+(index+1)+' · คอลัมน์ '+((cell.node?.props?.columnIndex??position)+1)+
+        ((cell.node?.props?.colSpan??1)>1?' (เซลล์ผสาน)':''),
+    })));
+  const chosen=targets.find(target=>target.cell===current)??targets[0];
+  if(!chosen)return;
+  const padding=(cell:Outline,side:typeof paddingSides[number])=>{
+    const prior=cell.node?.props?.padding?.[side];
+    return prior?lengthInPoints(prior):defaultCellPadding;
+  };
+  ask('แก้ระยะขอบในเซลล์',[
+    {key:'cell',label:'เซลล์',value:chosen.cell.id,options:targets.map(({cell,label})=>[cell.id,label])},
+    ...paddingSides.map(side=>({key:side,label:'ขอบ'+paddingNames[side]+' (pt)',numeric:true})),
+  ],values=>{
+    const {cell}=targets.find(target=>target.cell.id===values.cell)!;
+    const changed=paddingSides.flatMap(side=>{
+      const value=Number(values[side]);
+      return value===padding(cell,side)?[]:[[side,{value,unit:'pt' as const}]];
+    });
+    if(changed.length)stage({kind:'cell-padding',at:cell.ref,padding:Object.fromEntries(changed)});
+  },'ระยะจากขอบเซลล์ถึงเนื้อหาภายใน · ใช้กับเซลล์ที่เลือก',controls=>{
+    const picker=controls.get('cell')!;
+    const update=()=>{
+      const {cell}=targets.find(target=>target.cell.id===picker.value)!;
+      for(const side of paddingSides)controls.get(side)!.value=String(padding(cell,side));
+      select(cell,true);
+    };
+    picker.addEventListener('change',update);update();
+  });
+}
+function paintControl(item:Outline,property:'color'|'borderColor'|'fillColor',label:string,liveApply?:(value:string,control:HTMLElement)=>void){
+  const group=element('fieldset');group.className='paint-control';group.dataset.paint=property;
+  group.append(element('legend',label));
+  const current=item.node?.props?.[property]?.toUpperCase();
+  const apply=(value:string,control:HTMLElement)=>{
+    if(liveApply)liveApply(value,control);
+    else if(value!==current)tryStage({kind:'paint',at:item.ref,property,value});
+  };
+  for(const [value,name] of [['172A3A','กรมท่า'],['286695','น้ำเงิน'],['187A65','เขียว'],['B94C39','แดง'],['FFFFFF','ขาว'],['000000','ดำ']]){
+    const swatch=button('',()=>apply(value,swatch));swatch.style.backgroundColor='#'+value;
+    swatch.dataset.color=value;swatch.title=name+' #'+value;swatch.setAttribute('aria-label',swatch.title);
+    swatch.setAttribute('aria-pressed',String(value===current));group.append(swatch);
+  }
+  const custom=element('input');custom.type='color';custom.value='#'+(current??'000000');
+  custom.title='เลือกสีเอง';custom.setAttribute('aria-label',label+' · เลือกสีเอง');
+  const applyCustom=()=>apply(custom.value.substring(1).toUpperCase(),custom);
+  custom.addEventListener('change',applyCustom);
+  if(liveApply)custom.addEventListener('input',applyCustom);
+  group.append(custom);group.disabled=!liveApply&&(isSaving||hasConflict||draft.readOnly===true);
+  return group;
+}
+const cellInspector=q<HTMLFormElement>('cell-inspector');
+let inspectedCell:Outline|undefined;
+let applyingCellInput=false;
+function showCellInspector(item:Outline){
+  cellInspector.hidden=paperOnly||item.type!=='table-cell';
+  if(cellInspector.hidden){
+    inspectedCell=undefined;
+    cellInspector.replaceChildren();
+    setInspectorInputInvalid('cell',false);
+    return;
+  }
+  const locked=isSaving||hasConflict||!!draft.readOnly;
+  const sameCell=inspectedCell&&refKey(inspectedCell.ref)===refKey(item.ref);
+  if(item===inspectedCell||(applyingCellInput&&sameCell)){
+    inspectedCell=item;
+    cellInspector.querySelector('fieldset')!.disabled=locked;
+    return;
+  }
+  inspectedCell=item;
+  setInspectorInputInvalid('cell',false);
+  const row=item.parent!,table=row.parent!;
+  const rowNumber=(table.node?.rowIds?.indexOf(row.id)??-1)+1;
+  const props=item.node?.props;
+  const column=(props?.columnIndex??row.children.indexOf(item))+1;
+  const across=props?.colSpan??1,down=props?.rowSpan??1;
+  const merged=[across>1&&across+' คอลัมน์',down>1&&down+' แถว'].filter(Boolean).join(' × ');
+  const position='แถว '+rowNumber+' · คอลัมน์ '+column+(merged?' · เซลล์ผสาน '+merged:'');
+  const heading=element('h3','รูปแบบเซลล์');heading.id='cell-inspector-title';heading.className='cell-inspector-heading';
+  const description=element('p',position);description.className='cell-inspector-description';
+  const paddingValue=(cell:Outline,side:typeof paddingSides[number])=>{
+    const length=cell.node?.props?.padding?.[side];
+    return length?Number(lengthInPoints(length).toFixed(8)):defaultCellPadding;
+  };
+  const grid=element('div');grid.className='cell-inspector-grid';
+  const controls=paddingSides.map(side=>{
+    const label=element('label','ขอบ'+paddingNames[side]+' (pt)');label.className='cell-inspector-field';
+    const input=element('input');input.type='number';input.min='0';input.step='any';input.required=true;
+    input.value=String(paddingValue(item,side));
+    label.append(input);grid.append(label);
+    return {side,input};
+  });
+  const feedback=element('p');feedback.id='cell-inspector-feedback';feedback.className='cell-inspector-feedback';
+  feedback.setAttribute('role','status');
+  const note=element('p','ปรับเฉพาะเซลล์ที่เลือก · กดบันทึกร่างเมื่อแก้เสร็จ');note.className='cell-inspector-note';
+  let lastEdit:{control:HTMLElement;definition:Definition}|undefined;
+  let invalid:HTMLInputElement|undefined;
+  function reportError(control?:HTMLInputElement,message=''){
+    if(invalid!==control){
+      invalid?.removeAttribute('aria-invalid');
+      invalid?.removeAttribute('aria-describedby');
+      control?.setAttribute('aria-invalid','true');
+      control?.setAttribute('aria-describedby',feedback.id);
+      invalid=control;
+    }
+    if(feedback.textContent!==message)feedback.textContent=message;
+    feedback.toggleAttribute('data-error',Boolean(message));
+    setInspectorInputInvalid('cell',Boolean(message));
+  }
+  function stageCell(change:Change,control:HTMLElement){
+    const recordUndo=lastEdit?.control!==control||lastEdit.definition!==draft.definition;
+    applyingCellInput=true;
+    try{
+      stage(change,recordUndo);
+      lastEdit={control,definition:draft.definition};
+    }finally{applyingCellInput=false;}
+  }
+  function currentCell(){
+    return inspectedCell&&selection===inspectedCell&&!isSaving&&!hasConflict&&!draft.readOnly?inspectedCell:undefined;
+  }
+  const updatePadding=(event:Event)=>{
+    const current=currentCell(),control=event.target;
+    if(!current||!(control instanceof HTMLInputElement))return;
+    const bad=controls.find(({input})=>!input.validity.valid);
+    if(bad){
+      reportError(bad.input,'ระบุระยะขอบเป็นตัวเลขตั้งแต่ 0 pt');
+      return;
+    }
+    const padding=Object.fromEntries(controls.flatMap(({side,input})=>
+      input.valueAsNumber===paddingValue(current,side)?[]:[[side,{value:input.valueAsNumber,unit:'pt' as const}]]));
+    try{
+      if(Object.keys(padding).length)stageCell({kind:'cell-padding',at:current.ref,padding},control);
+      reportError();
+    }catch(error){
+      reportError(control,error instanceof Error?error.message:'ปรับระยะขอบเซลล์ไม่สำเร็จ');
+    }
+  };
+  grid.oninput=grid.onchange=updatePadding;
+  const paint=paintControl(item,'fillColor','สีพื้นเซลล์',(value,control)=>{
+    const current=currentCell();
+    if(!current||current.node?.props?.fillColor?.toUpperCase()===value)return;
+    try{stageCell({kind:'paint',at:current.ref,property:'fillColor',value},control);}
+    catch(error){status.textContent=error instanceof Error?error.message:'ปรับสีพื้นเซลล์ไม่สำเร็จ';return;}
+    for(const swatch of paint.querySelectorAll<HTMLButtonElement>('button[data-color]')){
+      swatch.setAttribute('aria-pressed',String(swatch.dataset.color===value));
+    }
+    const custom=paint.querySelector('input')!;
+    if(custom.value.slice(1).toUpperCase()!==value)custom.value='#'+value;
+  });
+  const options=element('fieldset');options.disabled=locked;
+  options.addEventListener('focusout',event=>{if(lastEdit?.control===event.target)lastEdit=undefined;});
+  options.append(grid,paint,note,feedback);
+  cellInspector.replaceChildren(heading,description,options);
+  cellInspector.onsubmit=event=>event.preventDefault();
+}
+function isBandRoot(item:Outline){
+  return Boolean(item.node&&!item.ref.part&&item.band?.fragment.rootIds.includes(item.id));
+}
+function bandItemPages(item:Outline){
+  return item.band?.firstPageOnly?.includes(item.id)?'first':'all';
+}
+function editBandItemPages(item:Outline){
+  const current=bandItemPages(item);
+  const band=item.ref.band==='header'?'หัวกระดาษ':'ท้ายกระดาษ';
+  const mode=item.ref.band==='header'?item.section.headerMode:item.section.footerMode;
+  const note=mode&&mode!=='all'?(mode==='none'?'Section นี้ซ่อน'+band+'อยู่':mode==='first'?'Section นี้แสดง'+band+'เฉพาะหน้าแรก':
+    'Section นี้แสดง'+band+'เฉพาะหน้าถัดไป ถ้าเลือกหน้าแรก ชิ้นงานนี้จะไม่แสดง'):undefined;
+  ask('แสดงบนหน้า · '+item.label,[{key:'mode',label:'แสดงบนหน้า',value:current,options:[['all','ทุกหน้าที่แสดง'+band],['first','หน้าแรกของ Section']]}],values=>{
+    const mode=values.mode==='first'?'first':'all';
+    if(mode!==current)stage({kind:'band-item-pages',at:item.ref,mode});
+  },note);
+}
+function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
+  const panel=q('layout-facts'),summary=q('paper-layout-summary'),actions=q('paper-layout-actions');
+  actions.replaceChildren();
+  panel.replaceChildren();summary.textContent='';summary.hidden=true;
+  const note=(label:string,value:string)=>{
+    const block=element('div');block.className='layout-fact';
+    block.append(element('strong',label),element('p',value));panel.append(block);
+    if(summary.hidden){summary.textContent=label+' · '+value;summary.hidden=false;}
+  };
+  const navigate=(label:string,target:Outline)=>panel.append(button(label,()=>select(target,true)));
+  const edit=(label:string,run:()=>void)=>{
+    const control=button(label,run);control.disabled=isSaving||hasConflict||draft.readOnly===true;
+    if(!draft.readOnly)actions.append(control);
+    return control;
+  };
+  const paint=q('paper-paint');paint.replaceChildren();
+  if(item.type==='line')paint.append(paintControl(item,'color','สีเส้น'));
+  if(item.type==='table')paint.append(paintControl(item,'borderColor','สีขอบตาราง'));
+  const lineage:Outline[]=[];
+  for(let current:Outline|undefined=item;current;current=current.parent)lineage.push(current);
+  const table=lineage.find(current=>current.type==='table');
+  measuredPaper.inspect(table?.ref);
+  measuredPaper.refreshLabels();
+  const row=lineage.find(current=>current.type==='table-row');
+  const cell=lineage.find(current=>current.type==='table-cell');
+  const band=lineage.find(current=>current.type==='header'||current.type==='footer');
+  const props=item.node?.props;
+  if(table){
+    const rows=table.node?.rowIds?.length??0,columns=table.node?.columns?.length??0;
+    const rowNumber=row&&table.node?.rowIds?table.node.rowIds.indexOf(row.id)+1:0;
+    const cellIndex=cell&&row?.node?.cellIds?row.node.cellIds.indexOf(cell.id):-1;
+    const column=cell?(cell.node?.props?.columnIndex??cellIndex)+1:0;
+    const position=[rowNumber?'แถว '+rowNumber+(rowNumber<=(table.node?.props?.headerRowCount??0)?' (หัวตาราง)':''):'',
+      column?'คอลัมน์ '+column+(cell?.node?.props?.colSpan&&cell.node.props.colSpan>1?' ครอบ '+cell.node.props.colSpan+' คอลัมน์':''):''].filter(Boolean);
+    note(position.length?'อยู่ในตาราง · '+position.join(' · '):'ตาราง',rows+' แถวต้นแบบ × '+columns+' คอลัมน์');
+    if(item!==cell){
+      actions.append(element('strong','แก้ตาราง'));
+      {
+        const available=table.children.filter(child=>child.type==='table-row'&&child.children.some(cell=>cell.type==='table-cell'));
+        if(available.length){const adjust=edit('ปรับระยะใต้ข้อความทั้งแถว',()=>ask('ระยะใต้ข้อความในทุกเซลล์ของแถว',[
+          {key:'row',label:'แถวในแม่แบบ',value:(row??available[0]).id,options:available.map((entry,index)=>[entry.id,String(index+1)])},
+          {key:'padding',label:'ระยะใต้ข้อความ (มม.)',numeric:true}
+        ],values=>{
+          const amount=Number(values.padding);if(!Number.isFinite(amount)||amount<0)throw Error('ระยะต้องเป็นศูนย์หรือมากกว่า');
+          const target=available.find(entry=>entry.id===values.row)!;
+          const {definition}=applyStructureChange(draft.definition,{kind:'row-bottom-padding',at:target.ref,bottom:{value:amount,unit:'mm'}});
+          const wrapper=paperNodes.get(target)?.closest('.definition-table');
+          const rendered=wrapper?.querySelector('tr[data-row-ref="'+CSS.escape(refKey(target.ref))+'"]');
+          const sheet=wrapper?.closest<HTMLElement>('.definition-sheet');
+          if(!rendered||!sheet)throw Error('เลือกแถวที่ต้องการวัดบนกระดาษอีกครั้ง');
+          lastRowAdjustment={definition,key:refKey(target.ref),before:structureMillimeters(rendered,sheet)};
+          stageDefinition(definition,target.ref,'row-padding');
+        },'ความสูงแถวปรับตามเนื้อหาและระยะในเซลล์',controls=>{
+          const setCurrent=()=>{
+            const target=available.find(entry=>entry.id===controls.get('row')!.value)!;
+            const values=target.children.filter(child=>child.type==='table-cell').map(child=>{
+              const bottom=child.node?.props?.padding?.bottom;
+              return Math.round((bottom?lengthInPoints(bottom):defaultCellPadding)*25.4/72*100)/100;
+            });
+            const input=controls.get('padding') as HTMLInputElement;
+            const mixed=values.some(value=>value!==values[0]);
+            input.value=mixed?'':String(values[0]);
+            input.placeholder=mixed?'หลายค่า · ใส่ค่าใหม่สำหรับทุกเซลล์':'';
+            input.step='any';input.min='0';
+          };
+          if(row)controls.get('row')!.disabled=true;
+          controls.get('row')!.addEventListener('change',setCurrent);setCurrent();
+        }));
+        q<HTMLButtonElement>('row-measure-edit').onclick=()=>adjust.click();
+        }
+      }
+      const editRow=edit('การแบ่งหน้าแถว',()=>editTableRow(table,row));
+      if(rows<=(table.node?.props?.headerRowCount??0)){
+        editRow.disabled=true;editRow.title='ตารางนี้มีเฉพาะหัวตาราง';
+      }
+      edit('ความกว้างคอลัมน์',()=>editTableColumn(table,Math.max(0,column-1)));
+      edit('ระยะขอบในเซลล์',()=>editTableCell(table,cell));
+    }
+    if(row)note('การแบ่งหน้า',
+      rowNumber<=(table.node?.props?.headerRowCount??0)?'หัวตารางอยู่ด้วยกัน':
+      row.node?.props?.allowBreak?'อนุญาตให้แบ่งแถวข้ามหน้า':'ย้ายทั้งแถวไปหน้าถัดไปเมื่อพื้นที่ไม่พอ');
+    if(table.node?.props?.borderColor?.toUpperCase()==='FFFFFF')
+      note('เส้นขอบสีขาว','ตารางนี้กำหนดเส้นขอบสีขาวไว้ กรอบสีเขียวอ่อนบนกระดาษช่วยให้เห็นโครงของตาราง');
+    const rules=table.children.filter(child=>child.type==='row-group'||child.type==='repeat');
+    if(rules.length)note('ตารางนี้มีแถววนซ้ำ',rules.map(rule=>rule.label).join(' · '));
+    const padding=cell?.node?.props?.padding;
+    if(cell){
+      const values=paddingSides.map(side=>paddingNames[side]+' '+(padding?.[side]?displayLength(padding[side]):defaultCellPadding+' pt'));
+      note('ระยะขอบในเซลล์',values.join(' · '));
+    }
+    if(cell&&cell!==item)navigate('เลือกเซลล์',cell);
+    if(table!==item)navigate('เลือกตาราง',table);
+  }
+  if(isBandRoot(item))note('แสดงบนหน้า',bandItemPages(item)==='first'?'หน้าแรกของ Section':'ตามการตั้งค่าของ'+(item.ref.band==='header'?'หัวกระดาษ':'ท้ายกระดาษ'));
+  if(item.type==='text-block'&&!item.node?.children?.length&&props?.heightMode==='fixed'&&props.height){
+    const prior=props.height;
+    note('ความสูงบล็อกเว้นระยะ',displayLength(prior));
+    edit('ปรับความสูง',()=>ask('ปรับความสูงบล็อกเว้นระยะ',[
+      {key:'height',label:'ความสูง ('+prior.unit+')',numeric:true,value:String(prior.value)},
+    ],values=>{
+      const value=Number(values.height);
+      if(value!==prior.value)stage({kind:'spacer-height',at:item.ref,length:{unit:prior.unit,value}});
+    }));
+  }
+  if(item.type==='line'){
+    edit('ความยาวและความหนาเส้น',()=>ask('ความยาวและความหนาเส้น',[
+      {key:'width',label:'ความยาว (pt)',numeric:true,value:props?.width?String(lengthInPoints(props.width)):''},
+      {key:'thickness',label:'ความหนา (pt)',numeric:true,value:props?.thickness?String(lengthInPoints(props.thickness)):'0.5'},
+      {key:'align',label:'จัดแนว',value:props?.align??'left',options:[['left','ชิดซ้าย'],['center','กึ่งกลาง'],['right','ชิดขวา']]}
+    ],v=>stage({kind:'rule-geometry',at:item.ref,width:{unit:'pt',value:Number(v.width)},thickness:{unit:'pt',value:Number(v.thickness)},align:v.align as 'left'|'center'|'right'})));
+    edit('ปรับระยะก่อนเส้น',()=>editLineSpacing(item,'before'));
+    edit('ปรับระยะหลังเส้น',()=>editLineSpacing(item,'after'));
+    const lengths=[props?.spaceBefore&&'ก่อนเส้น '+displayLength(props.spaceBefore),
+      props?.spaceAfter&&'หลังเส้น '+displayLength(props.spaceAfter)].filter(Boolean);
+    const chosen=spacing==='before'?props?.spaceBefore:spacing==='after'?props?.spaceAfter:undefined;
+    if(chosen)note(spacing==='before'?'ช่องว่างก่อนเส้น':'ช่องว่างหลังเส้น','เส้นนี้กำหนดให้เว้น '+displayLength(chosen));
+    if(lengths.length)note('ระยะที่ตั้งไว้กับเส้น',lengths.join(' · '));
+    if(props?.color?.toUpperCase()==='FFFFFF')note('เส้นสีขาว','เส้นกลืนกับกระดาษ แต่ระยะเว้นก่อนหรือหลังเส้นยังมีผล');
+  }
+  const peers=item.parent?.children??[];
+  const index=peers.indexOf(item);
+  if(index>=0&&item.type!=='line'){
+    for(const [neighbor,key,direction] of [[peers[index-1],'spaceAfter','ด้านบน'],[peers[index+1],'spaceBefore','ด้านล่าง']] as const){
+      const length=neighbor?.type==='line'?neighbor.node?.props?.[key]:undefined;
+      if(!length||length.value<=0)continue;
+      note('ช่องว่าง'+direction,'เส้นที่อยู่ติดกันตั้งระยะเว้น '+displayLength(length));
+      navigate('ไปยังเส้น'+direction,neighbor);
+    }
+  }
+  const binding=item.inline?.type==='field-ref'&&item.inline.scope&&item.inline.key
+    ?{scope:item.inline.scope,key:item.inline.key}:item.node?.type==='image'?item.node.props?.source:undefined;
+  if(binding){
+    const source=variableScopes(item).find(scope=>scope.scope===binding.scope);
+    if(source)note('ผูกกับตัวแปร '+binding.key,source.label+' · ใส่ค่าตอนสร้างเอกสาร');
+  }
+  const text=lineage.find(current=>current.type==='text-block');
+  const styleId=text?.node?.props?.textStyleId??(text?band?.band?.baseTextStyleId:undefined);
+  const style=styleId?draft.definition.styles[styleId] as {lineHeightPt?:number}|undefined:undefined;
+  if(style?.lineHeightPt)note('ระยะบรรทัดของข้อความ',style.lineHeightPt+' pt ตามสไตล์ข้อความ');
+  if(item.type==='frame'){
+    note('ความกว้างกรอบ',props?.width?displayLength(props.width):'ตามพื้นที่ที่วาง');
+    if(props?.height)note('ความสูงคงที่',displayLength(props.height));
+    else note('ความสูงกรอบ',props?.minHeight?'ตามข้อความ · ขั้นต่ำ '+displayLength(props.minHeight):'ตามข้อความ');
+  }
+  if(item.type==='columns'&&props?.gap)note('ช่องว่างระหว่างคอลัมน์',displayLength(props.gap));
+  if(item===band&&band.band){
+    const definition=band.band;
+    const values=[definition.placement?.offset&&'จากขอบกระดาษ '+displayLength(definition.placement.offset),
+      definition.sizing?.height&&'ความสูง '+displayLength(definition.sizing.height),
+      definition.gap&&'เว้นถึงเนื้อหา '+displayLength(definition.gap)].filter(Boolean);
+    if(values.length)note('ตำแหน่ง'+itemType(band),values.join(' · '));
+  }
+  if(item.type==='table-of-contents')note('สารบัญอัตโนมัติ','Engine ดึงข้อความและเลขหน้าจากหัวข้อที่กำหนดระดับสารบัญไว้');
+  if(item.type==='section'){
+    const margins=draft.definition.pageLayouts?.[item.section.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page.margin;
+    if(margins){
+      const values=(['top','right','bottom','left'] as const).flatMap((side,i)=>margins[side]?[[ 'บน','ขวา','ล่าง','ซ้าย'][i]+' '+displayLength(margins[side])]:[]);
+      if(values.length)note('ระยะขอบกระดาษ',values.join(' · '));
+    }
+    note('เริ่มจากกระดาษ','คลิกกรอบตารางหรือแถบระยะเว้นเพื่อดูว่าเป็นของส่วนไหน');
+  }
+  if(!panel.childElementCount)note(itemType(item),'ดูตำแหน่งจากชื่อส่วนเหนือกระดาษ และคลิกรายการใกล้กันเพื่อดูระยะของส่วนนั้น');
+}
+const editorTitle=document.querySelector<HTMLElement>('.editor-title')!;
+const titleSize=new ResizeObserver(()=>document.documentElement.style.setProperty('--editor-title-height',editorTitle.offsetHeight+'px'));
+titleSize.observe(editorTitle);
+function itemType(item:Outline){return item.type==='text-block'?'กล่องข้อความ':kinds[item.type]??item.type;}
+function showPaperLocation(item:Outline){
+  const path=q('paper-path'),order=q('paper-order');
+  path.replaceChildren();order.replaceChildren();
+  const ancestors:Outline[]=[];
+  for(let parent=item.parent;parent;parent=parent.parent)ancestors.unshift(parent);
+  for(const ancestor of ancestors){
+    const type=itemType(ancestor);
+    const jump=button(ancestor.label.startsWith(type)?ancestor.label:type+' '+ancestor.label,()=>select(ancestor,true));
+    jump.title=outlinePath(ancestor);
+    path.append(jump,element('span','›'));
+  }
+  if(!ancestors.length)path.append(element('span','ระดับเอกสาร'));
+  path.scrollLeft=path.scrollWidth;
+  const selected=q('paper-selection');
+  const type=itemType(item);
+  const hasType=item.label===type||item.label.startsWith(type+' ');
+  selected.replaceChildren(element('span',hasType?item.label:type));
+  if(!hasType)selected.append(document.createTextNode(item.label));
+  selected.title=outlinePath(item);
+  if(draft.readOnly){
+    order.append(element('p','ดูโครงต้นฉบับ · เปิดฉบับแก้ไขเพื่อเปลี่ยนโครง'));
+    return;
+  }
+
+  if(item.inline&&item.parent){
+    const parent=item.parent;
+    order.append(button('เลือก'+itemType(parent),()=>select(parent,true)),
+      element('span','เลือกทั้งกล่องเพื่อย้ายหรือลบ'));
+    return;
+  }
+  const ordered=item;
+  const state=structureOrder(draft.definition,ordered.ref);
+  if(state?.ids.length===1&&state.up==='ถึงขอบเขตที่ย้ายได้แล้ว')return;
+  if(item.type==='table-cell'&&item.parent){
+    const row=item.parent;
+    order.append(button('เลือก'+itemType(row),()=>select(row,true)),element('span','เซลล์อยู่กับแถว'));
+    return;
+  }
+  if(!state){
+    if(item.type==='format')order.append(element('p','จัดลำดับได้จากองค์ประกอบภายใน Format'));
+    return;
+  }
+  const peers=ordered.parent?.children??roots;
+  const label=(index:number)=>{
+    const peer=peers.find(candidate=>candidate.id===state.ids[index]);
+    return peer?(index+1)+'. '+peer.label:undefined;
+  };
+  const previous=label(state.index-1),next=label(state.index+1);
+  order.append(element('strong','ลำดับ '+(state.index+1)+' จาก '+state.ids.length));
+  const neighbors=[previous&&'ก่อนหน้า '+previous,next&&'ถัดไป '+next].filter(Boolean).join(' · ');
+  if(neighbors){
+    const detail=element('span',neighbors);detail.title=neighbors;order.append(detail);
+  }
+  const controls=element('div');
+  for(const [delta,name,reason] of [[-1,'เลื่อนขึ้น',state.up],[1,'เลื่อนลง',state.down]] as const){
+    const control=button(name,()=>{
+      const keyboard=document.activeElement===control;
+      tryStage({kind:'reorder',at:ordered.ref,delta});
+      if(keyboard){
+        const buttons=order.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
+        const next=Array.from(buttons).find(candidate=>candidate.dataset.delta===String(delta))??buttons[0];
+        next?.focus({preventScroll:true});
+      }
+    });
+    control.dataset.delta=String(delta);
+    control.title=reason||'สลับกับ '+(delta===-1?previous:next);
+    control.disabled=Boolean(reason)||isSaving||hasConflict;
+    controls.append(control);
+  }
+  if(state.up&&state.down){
+    order.append(element('span',state.up));
+    return;
+  }
+  order.append(controls);
+}
+function showActions(item:Outline){
+  if(caret?.item!==item)caret=undefined;
+  updateTagTools(item);
+  const actions=q('actions'),paperActions=q('paper-actions');
+  actions.replaceChildren();paperActions.replaceChildren();
+  showPaperLocation(item);
+  showFrameInspector(item);
+  showCellInspector(item);
+  if(draft.readOnly)return;
+  const quick=element('div');
+  quick.className='paper-quick-action';
+  paperActions.append(quick);
+  const directLabels=new Map([
+    ['แก้ข้อความ','แก้ข้อความ'],['เปลี่ยนตัวแปรที่ผูก','เปลี่ยนตัวแปร'],
+    ['แก้รูปแบบรายการนี้','แก้รูปแบบ'],['ขนาดกระดาษและระยะขอบ','ตั้งกระดาษ'],
+    ['จัดเนื้อหา ตัวแปร และการวนแถว','แก้ Format'],
+    ['ขนาดและระยะของแถบ','ขนาดและระยะ'],
+    ['จัดเนื้อหาและรูปแบบหัว–ท้าย','แก้รูปแบบ'],['+ เพิ่ม Format','+ เพิ่ม Format'],
+  ]);
+  const groups={
+    add:element('details'),edit:element('details'),more:element('details'),
+  };
+  const labels={add:'+ เพิ่ม',edit:'แก้ไข',more:'เพิ่มเติม'};
+  for(const key of ['add','edit','more'] as const){
+    const menu=groups[key];
+    const label=element('summary',labels[key]);
+    const commands=element('div');commands.className='paper-command-list';
+    menu.append(label,commands);paperActions.append(menu);
+    menu.addEventListener('toggle',()=>{
+      if(menu.open)for(const other of Object.values(groups))if(other!==menu)other.open=false;
+    });
+  }
+  if(creationMode()){
+    const part:Part=item.ref.formatId?'format-schema':item.ref.band?'band-schema':'section-schema';
+    const owner=item.format?.label??item.format?.key??(item.ref.band?(item.ref.band==='header'?'หัวกระดาษ':'ท้ายกระดาษ'):item.section.label);
+    const control=button('นิยามตัวแปร',()=>{groups.more.open=false;void editPart(item.ref,part,'ตัวแปร · '+owner);});
+    control.disabled=isSaving||hasConflict;groups.more.lastElementChild!.append(control);
+  }
+  const add=(name:string,run:()=>void,kind:keyof typeof groups='edit',sidebar=true)=>{
+    const invoke=()=>{groups[kind].open=false;run();};
+    for(const target of [groups[kind].lastElementChild!,...(sidebar?[actions]:[])]){
+      const label=target===actions?name:name.replace('เพิ่ม node','เพิ่มองค์ประกอบ');
+      const control=button(label,invoke);
+      control.disabled=isSaving||hasConflict;target.append(control);
+    }
+    const direct=directLabels.get(name);
+    const tableStructure=['table','table-row','table-cell'].includes(item.type);
+    if(direct&&!quick.childElementCount&&!(tableStructure&&name==='แก้รูปแบบรายการนี้')){
+      const control=button(direct,invoke);
+      control.title=name;
+      control.disabled=isSaving||hasConflict;quick.append(control);
+    }
+  };
+  function finish(){
+    const layoutControls=Array.from(q('paper-layout-actions').querySelectorAll<HTMLButtonElement>('button'));
+    const primary=layoutControls.filter(control=>
+      (item.type==='line'&&['ปรับระยะก่อนเส้น','ปรับระยะหลังเส้น'].includes(control.textContent??''))||
+      (item.type==='table'&&draft.tableMeasurement&&['ปรับระยะใต้ข้อความทั้งแถว','ความกว้างคอลัมน์'].includes(control.textContent??''))||
+      control.textContent==='ปรับความสูง');
+    if(primary.length)quick.replaceChildren(...primary.map(control=>{
+      const shortcut=button(control.textContent??'',()=>control.click());
+      shortcut.disabled=control.disabled;
+      return shortcut;
+    }));
+    if(!quick.childElementCount){
+      const wanted=item.type==='table'?'ความกว้างคอลัมน์':undefined;
+      const layoutAction=layoutControls.find(control=>!control.disabled&&(!wanted||control.textContent===wanted));
+      if(layoutAction){
+        const control=button(layoutAction.textContent??'',()=>layoutAction.click());
+        control.title=layoutAction.textContent??'';
+        quick.append(control);
+      }
+    }
+    for(const layout of layoutControls){
+      const control=button(layout.textContent??'',()=>{groups.edit.open=false;layout.click();});
+      control.disabled=layout.disabled||isSaving||hasConflict;
+      control.title=layout.title;
+      groups.edit.lastElementChild!.append(control);
+    }
+    const empty={add:'เพิ่มรายการใหม่ในส่วนที่ครอบรายการนี้',edit:'เลือกรายการที่มีรายละเอียดให้แก้',more:''};
+    for(const key of ['add','edit','more'] as const){
+      const menu=groups[key],commands=menu.lastElementChild!;
+      if(!commands.childElementCount){
+        if(key==='more'){menu.hidden=true;continue;}
+        commands.append(element('p',empty[key]));
+        if(key==='add'){
+          let parent=item.parent;
+          while(parent&&!['section','area','format','header','footer','table','table-cell'].includes(parent.type))parent=parent.parent;
+          if(parent){
+            const destination=parent;
+            commands.append(button('ไปที่ '+itemType(destination)+' เพื่อเพิ่ม',()=>select(destination,true)));
+          }
+        }
+      }
+    }
+  }
+  function addInlineContentEditor(){
+    if(!creationMode()||!item.parent||(!item.ref.formatId&&!item.ref.band))return;
+    const parent=item.parent;
+    const {sectionId,formatId,band}=item.ref;
+    add('เพิ่มหรือลบส่วนของข้อความ',()=>editPart({sectionId,formatId,band},
+      band?'band':'format','แก้เนื้อหา · '+parent.label,parent.id),'edit',false);
+  }
+  if(item.inline?.type==='text'){
+    add('แก้ข้อความ',()=>openInlineEditor(item));
+    addInlineContentEditor();
+    finish();return;
+  }
+  if(item.inline?.type==='field-ref'&&(paperAuthoring||creationMode())){
+    add('เปลี่ยนตัวแปรที่ผูก',()=>askBinding(item));
+    add('ลบแท็กนี้',()=>stage({kind:'remove-tag',at:item.ref}),'more');
+    addInlineContentEditor();
+    finish();return;
+  }
+  if(item.ref.part){finish();return;}
+  const at=item.ref;
+  if(item.type==='section')add('+ เพิ่ม Section',addSection,'add',false);
+  if(item.type==='section'||(item.type==='table-cell'&&!at.formatId&&!at.band)){
+    add('+ เพิ่ม Area',()=>askArea(at),'add');
+  }
+  if(item.type==='section'){
+    add(item.section.bodySideBorders?'เอากรอบข้างเนื้อหาออก':'ตีกรอบข้างเนื้อหาทุกหน้า',()=>stage({kind:'side-frame',at,enabled:!item.section.bodySideBorders}));
+    add('ขนาดกระดาษและระยะขอบ',()=>paperSettings(item));
+    for(const band of ['header','footer'] as const)if(!item.section[band])add(band==='header'?'+ เพิ่มหัวกระดาษ':'+ เพิ่มท้ายกระดาษ',()=>stageDefinition(addBand(draft.definition,at,band),{sectionId:at.sectionId,band},'band'),'add');
+  }
+  if(!at.band&&!at.formatId&&item.node&&['area','text-block','line','image'].includes(item.type)&&item.section.source.fragment?.rootIds.includes(item.node.id)){
+    add('ย้ายไปหัวหรือท้ายกระดาษ',()=>moveToBand(at));
+  }
+  if(item.parent?.node?.props?.rowSpan===2&&(item.parent.node.props.colSpan??1)===1&&item.parent.node.childIds?.[0]!==item.id)
+    add('แบ่งเซลล์ก่อนชิ้นงานนี้',()=>stage({kind:'split-cell-at-content',at}));
+  if(item.type==='text-block'&&at.band&&item.parent?.type==='table-cell')
+    add(item.node?.props?.outline?'เอากรอบข้อความออก':'ตีกรอบข้อความ',()=>stage({kind:'cell-outline',at,enabled:!item.node?.props?.outline}));
+  if(item.type==='area')add('+ เพิ่ม Format',()=>askFormat(item),'add');
+  const options=nodeOptions(item);
+  if(options.length)add('+ เพิ่ม node',()=>chooseNode(item,options),'add');
+  if(creationMode()&&item.type==='text-block')add('ผูกตัวแปร',()=>askBinding(item));
+  if(creationMode()&&item.node&&item.parent){
+    const parent=item.parent, choices=nodeOptions(parent);
+    if(choices.length){
+      add('+ แทรกก่อน',()=>chooseNode(parent,choices,{anchor:item.id,side:'before'}),'add');
+      add('+ แทรกหลัง',()=>chooseNode(parent,choices,{anchor:item.id,side:'after'}),'add');
+    }
+  }
+  if(isBandRoot(item))add('แสดงบนหน้า',()=>editBandItemPages(item));
+  if(item.type==='header'||item.type==='footer'){
+    add('ขนาดและระยะของแถบ',()=>bandSettings(item));
+    add('+ เพิ่มเลขหน้า',()=>ask('เพิ่มเลขหน้า',[{key:'field',label:'ชนิด',options:[['current','เลขหน้าปัจจุบัน'],['total','จำนวนหน้าทั้งหมด'],['sectionTotal','จำนวนหน้าของ Section']]}],
+      v=>stage({kind:'node',at,type:'page-field',pageField:v.field as 'current'|'total'|'sectionTotal'})),'add');
+  }
+  if(item.type==='text-block'){
+    const editable=item.children.filter(child=>child.inline?.type==='text');
+    if(editable.length===1)add('แก้ข้อความ',()=>openInlineEditor(editable[0]),'edit',false);
+  }
+  const plainRows=item.type==='table'&&canAddPlainRows(draft.definition,at);
+  if(item.type==='table'&&!plainRows&&creationMode()&&at.formatId){
+    add('จัดแถวและกฎการวนใน Format',()=>editPart({sectionId:at.sectionId,formatId:at.formatId},'format','จัดแถว · '+item.label,item.id),'add',false);
+  }
+  if(plainRows){
+    add('+ เพิ่มแถว',()=>tryStage({kind:'node',at,type:'table-row'}),'add');
+    add('+ เพิ่ม Row Group',()=>{
+      const sources=groupSources(draft.definition,at);
+      if(!sources.length){status.textContent='ตารางนี้ต้องมีตัวแปรรายการกลุ่มและรายการสมาชิกที่ประกาศไว้ก่อน';return;}
+      ask('สร้าง Row Group',[{key:'source',label:'ตัวแปรกลุ่ม → รายการสมาชิก',
+        options:sources.map((x,i)=>[String(i),x.scope+': '+x.key+'[] › '+x.member+'[]'])}],
+        v=>stage({kind:'group',at,...sources[Number(v.source)]}),
+        'เพิ่มแถวเริ่มกลุ่ม แถวสมาชิก และแถวกรณีไม่มีสมาชิกเป็นชุดเดียวกัน');
+    });
+  }
+  if(['text-block','image','line'].includes(item.type)){
+    add('จัดแนวนอน',()=>ask('จัดแนวนอน',[{key:'align',label:'ตำแหน่งในพื้นที่',options:[['left','ชิดซ้าย'],['center','กึ่งกลาง'],['right','ชิดขวา']],value:item.node?.props?.textAlign??item.node?.props?.align??'left'}],
+      v=>stage({kind:'horizontal-align',at,align:v.align as 'left'|'center'|'right'})));
+  }
+  if(item.type==='text-block'&&item.node?.props?.textStyleId){
+    const style=draft.definition.styles[item.node.props.textStyleId] as {fontSize:Length;lineHeightPt:number;font?:{weight:number}};
+    add('ขนาดข้อความและระยะบรรทัด',()=>ask('ขนาดข้อความและระยะบรรทัด',[
+      {key:'size',label:'ขนาดอักษร (pt)',numeric:true,value:String(lengthInPoints(style.fontSize))},
+      {key:'leading',label:'ระยะบรรทัด (pt)',numeric:true,value:String(style.lineHeightPt)},
+      {key:'bold',label:'น้ำหนัก',options:[['normal','ปกติ'],['bold','หนา']],value:(style.font?.weight??400)>=700?'bold':'normal'}
+    ],v=>stage({kind:'block-metrics',at,size:Number(v.size),leading:Number(v.leading),bold:v.bold==='bold'}),'ใช้กับกล่องนี้'));
+    const parts=item.node.children??[];
+    if(at.band&&parts.every(c=>['text','line-break'].includes(c.type)&&!c.styleOverride&&!c.textStyleId)){
+      add('แก้ข้อความหลายบรรทัด',()=>ask('แก้ข้อความหลายบรรทัด',[{key:'text',label:'ข้อความ',multiline:true,value:parts.map(c=>c.type==='line-break'?'\n':c.text).join('')}],v=>{
+        const next:Inline[]=[];
+        for(const [i,line] of v.text.split(/\r?\n/).entries()){
+          if(i)next.push({id:crypto.randomUUID(),type:'line-break'});if(line)next.push({id:crypto.randomUUID(),type:'text',text:line});
+        }
+        stage({kind:'paragraph-parts',at,parts:next});
+      }));
+    }
+  }
+  if(item.type==='text-block'&&item.node?.children?.some((c,i,all)=>c.type==='field-ref'&&i>0&&all[i-1].type!=='line-break')){
+    add('ขึ้นบรรทัดใหม่ก่อนตัวแปร',()=>{
+      const parts=[...item.node!.children!],index=parts.findIndex((c,i)=>c.type==='field-ref'&&i>0&&parts[i-1].type!=='line-break');
+      parts.splice(index,0,{id:crypto.randomUUID(),type:'line-break'});
+      stage({kind:'paragraph-parts',at,parts});
+    });
+  }
+  if(item.type==='text-block'&&['format','section','header','footer'].includes(item.parent?.type??'')&&item.node?.children?.some(c=>c.type==='field-ref')){
+    add('แยกป้ายกับค่าลงตาราง',()=>ask('แยกป้ายกับค่าลงตาราง',[
+      {key:'labelWidth',label:'ความกว้างช่องป้าย (pt)',numeric:true},{key:'tableWidth',label:'ความกว้างทั้งตาราง (pt)',numeric:true}
+    ],v=>stage({kind:'label-value-table',at,labelWidth:Number(v.labelWidth),tableWidth:Number(v.tableWidth)})));
+  }
+  if(item.type==='table'&&!at.band&&item.node?.props?.headerRowCount===1){
+    const enabled=item.node.props.repeatHeaderRows===true;
+    add(enabled?'แสดงหัวตารางเฉพาะหน้าแรก':'แสดงหัวตารางซ้ำเมื่อขึ้นหน้าใหม่',()=>stage({kind:'repeat-heading',at,enabled:!enabled}));
+  }
+  if(item.type==='table'){
+    add('เส้นขอบตาราง',()=>{
+      const captions:Record<TableEdge,string>={top:'ขอบบน',right:'ขอบขวา',bottom:'ขอบล่าง',left:'ขอบซ้าย',insideHorizontal:'เส้นแบ่งแถว',insideVertical:'เส้นแบ่งคอลัมน์',headerBottom:'เส้นใต้หัวตาราง'};
+      const options:[string,string][]=[['','ตามค่าของตาราง'],['single','เส้นทึบ'],['none','ไม่มีเส้น'],['dashed','เส้นประ'],['dotted','เส้นจุด'],['double','เส้นคู่'],['dashSmallGap','เส้นประถี่'],['thickThinWideGap','เส้นหนาคู่เส้นบาง']];
+      ask('เส้นขอบตาราง',tableEdges.map(key=>({key,label:captions[key],options:options.map(([v,t])=>[v||'inherit',t]),value:item.node?.props?.borders?.[key]?.style??'inherit'})),values=>{
+        const styles:Partial<Record<TableEdge,StrokeStyle|'inherit'>>={};
+        for(const side of tableEdges)styles[side]=values[side] as StrokeStyle|'inherit';
+        stage({kind:'table-edges',at,styles});
+      });
+    });
+  }
+  if(item.type==='table-cell'){
+    add('ผสานกับเซลล์ขวา',()=>tryStage({kind:'merge',at}));
+    add('ผสานกับเซลล์ล่าง',()=>tryStage({kind:'merge-down',at}));
+    add('แยกเซลล์',()=>tryStage({kind:'split',at}));
+  }
+  if(item.type==='section'||(item.node&&item.type!=='table-cell')){
+    for(const control of q('paper-order').querySelectorAll('button')){
+      const copy=button(control.textContent??'',()=>control.click());
+      copy.disabled=control.disabled;copy.title=control.title;actions.append(copy);
+    }
+  }
+  const targets=destinations(item);
+  if(targets.length){
+    add('ย้ายไป…',()=>{
+      ask('ย้าย '+item.label,[{key:'target',label:'ตำแหน่งใหม่',options:targets.map(x=>[refKey(x.ref),outlinePath(x)])}],
+        v=>stage({kind:'move',at,to:outlines.get(v.target)!.ref}));
+    },'more');
+  }
+  if(item.type==='section'&&sectionPublicationEnabled)add('เผยแพร่เวอร์ชันใหม่',()=>{
+    ask('เผยแพร่เวอร์ชันใหม่',[],()=>{void publishSectionBackground();});
+  });
+  if(item.type==='section'&&sectionBackgroundEnabled)add('พื้นหลังกระดาษ',()=>void editSectionBackground(item));
+  if(creationMode()){
+    const part=(key:Part,label:string)=>add(label,()=>editPart(at,key,label));
+    if(item.type==='section'){part('globalSchema','ตัวแปรทั้งเอกสาร');part('section-schema','ตัวแปรของ Section');part('styles','สไตล์เอกสาร');part('section-settings','กฎของ Section');}
+    if(!at.formatId&&!at.band&&canEditSectionContent(item.section)){
+      if(item.type==='section')part('section-content','จัดเนื้อหาและสไตล์ของ Section');
+      if(item.node)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId},'section-content','แก้รูปแบบ · '+item.label,item.id),'edit',false);
+    }
+    if(item.type==='format')part('format','จัดเนื้อหา ตัวแปร และการวนแถว');
+    if(item.type==='header'||item.type==='footer')part('band','จัดเนื้อหาและรูปแบบหัว–ท้าย');
+    if(item.node&&at.formatId)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId,formatId:at.formatId},'format','แก้รูปแบบ · '+item.label,item.id),'edit',false);
+    if(item.type==='frame'&&at.band)add('แก้รูปแบบรายการนี้',focusFrameInspector,'edit',false);
+    else if(item.node&&at.band)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId,band:at.band},'band','แก้รูปแบบ · '+item.label,item.id),'edit',false);
+  }
+  if(item.type!=='table-cell'){
+    const label='ลบ '+itemType(item);
+    const remove=()=>ask(label+' · '+item.label,[],()=>stage({kind:'delete',at}),
+      outlinePath(item)+(item.children.length?' · รายการย่อยจะถูกลบด้วย':'')+' · ย้อนกลับได้ก่อนบันทึก');
+    const locked=item.type==='section'&&roots.length===1;
+    if(!locked){
+      const direct=button('ลบ',remove);
+      direct.className='paper-remove';
+      direct.setAttribute('aria-label',label);
+      direct.title=label;
+      direct.disabled=isSaving||hasConflict;
+      paperActions.append(direct);
+    }
+    for(const target of [groups.more.lastElementChild!,actions]){
+      const control=button(target===actions?'ลบรายการนี้':label,()=>{groups.more.open=false;remove();});
+      control.className='paper-remove';
+      control.disabled=locked||isSaving||hasConflict;
+      if(locked)control.title='เอกสารต้องมีอย่างน้อยหนึ่ง Section';
+      target.append(control);
+    }
+  }
+finish();
+}
+const inlineEditor=q<HTMLFormElement>('inline-editor'), inlineInput=q<HTMLInputElement>('inline-value');
+const paperContext=element('section');
+paperContext.className='paper-pick-context';
+paperContext.dataset.paperContext='';
+paperContext.setAttribute('aria-label','คำสั่งตรงตำแหน่งที่เลือก');
+paperContext.hidden=true;
+q('editor-paper-panel').append(paperContext);
+let paperContextAnchor:HTMLElement|undefined;
+function closePaperContext(restoreFocus=false){
+  if(paperContext.hidden)return;
+  paperContext.hidden=true;
+  if(restoreFocus)paperContextAnchor?.focus({preventScroll:true});
+  paperContextAnchor=undefined;
+}
+function positionPaperContext(){
+  if(paperContext.hidden||!paperContextAnchor?.isConnected)return;
+  const marker=paperContextAnchor.getBoundingClientRect(),page=paper.parentElement!.getBoundingClientRect();
+  if(marker.bottom<page.top||marker.top>page.bottom||marker.right<page.left||marker.left>page.right){
+    closePaperContext();return;
+  }
+  const width=paperContext.offsetWidth,height=paperContext.offsetHeight;
+  const left=Math.max(page.left+6,Math.min(marker.left,page.right-width-6));
+  const below=marker.bottom+6;
+  const top=below+height<=page.bottom?below:Math.max(page.top+6,marker.top-height-6);
+  paperContext.style.left=left+'px';paperContext.style.top=top+'px';
+}
+function openPaperContext(item:Outline,control:HTMLElement){
+  if(!canUsePaperCommands()||!control.isConnected)return;
+  if(paperAuthoring&&item.inline?.type==='field-ref'&&!textTools.hidden){
+    setTextToolsOpen(true);
+    return;
+  }
+  const caption=element('div');
+  caption.className='paper-context-caption';
+  const wording=element('div',item.inline?.type==='field-ref'?'ช่องข้อมูลที่เลือก':itemType(item));
+  if(item.inline?.type==='field-ref')wording.append(element('code',item.inline.key??''));
+  const close=button('×',()=>closePaperContext(true));
+  close.setAttribute('aria-label','ปิดคำสั่งบนกระดาษ');
+  caption.append(wording,close);
+  const list=element('div');list.className='paper-context-options';
+  const labels=new Set<string>();
+  const commands=(selector:string)=>Array.from(document.querySelectorAll<HTMLButtonElement>(selector));
+  function appendControls(controls:HTMLButtonElement[]){
+    for(const source of controls){
+      const label=source.textContent?.trim();
+      if(!label||source.disabled||source.hidden||labels.has(label))continue;
+      labels.add(label);
+      const action=button(label,()=>{closePaperContext();source.click();});
+      action.dataset.contextAction='';action.title=source.title;
+      list.append(action);
+    }
+  }
+  if(item.type==='area'){
+    for(const format of item.children.filter(child=>child.format?.ownerAreaId===item.node?.props?.areaId)){
+      const enter=button(format.label,()=>{closePaperContext();switchFormatWorkspace(format);});
+      enter.dataset.contextAction='';enter.dataset.contextFormat=format.ref.formatId;
+      list.append(enter);
+    }
+    appendControls(commands('#paper-actions details:first-of-type .paper-command-list button'));
+  }else if(item.inline?.type==='field-ref'){
+    appendControls(commands('#paper-actions .paper-quick-action button'));
+    const details=button('ดูตัวแปรในคุณสมบัติ',()=>{
+      closePaperContext();
+      q('item-view').click();
+      setBuildPanel('properties');
+      q('binding-name').focus({preventScroll:true});
+    });
+    details.dataset.contextAction='';list.append(details);
+  }else{
+    appendControls(commands('#paper-actions .paper-quick-action button'));
+    appendControls(commands('#paper-order button'));
+    appendControls(commands('#paper-actions details:first-of-type .paper-command-list button'));
+    if(item.type==='column'&&!columnEdit.hidden)appendControls([columnEdit]);
+    if(!list.childElementCount)appendControls(commands('#paper-actions details:nth-of-type(2) .paper-command-list button'));
+    if(item.type==='frame'&&!list.childElementCount&&!frameInspector.hidden){
+      const frame=button('แก้รูปแบบกรอบ',()=>{closePaperContext();focusFrameInspector();});
+      frame.dataset.contextAction='';list.append(frame);
+    }
+    const frame=item.type==='frame'||(item.type==='text-block'&&item.node?.props?.outline)
+      ?control.closest<HTMLElement>(paperFrameSelector):null;
+    if(frameResize&&frame&&editableFrameSource(frame)){
+      const resize=button('ปรับขนาดบนกระดาษ',()=>{closePaperContext();frameResize.open(frame);});
+      resize.dataset.contextAction='';list.prepend(resize);
+    }
+  }
+  if(!list.childElementCount)return;
+  paperContext.replaceChildren(caption,list);
+  paperContextAnchor=control;
+  paperContext.hidden=false;
+  positionPaperContext();
+  if(!paperContext.hidden)list.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true});
+}
+document.addEventListener('pointerdown',event=>{
+  if(!paperContext.hidden&&event.target instanceof Node&&!paperContext.contains(event.target))closePaperContext();
+});
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&!paperContext.hidden){event.preventDefault();closePaperContext(true);}
+});
+paper.parentElement!.addEventListener('scroll',positionPaperContext,{passive:true});
+window.addEventListener('resize',positionPaperContext);
+type PaperLiteralEdit={
+  item:Outline;control:HTMLElement;original:Node[];label:string|null;
+  listeners:AbortController;composing:boolean;pointerOutside:boolean;typed:LocalTextChunk[];
+};
+let literalEdit:PaperLiteralEdit|undefined;
+const literalActions=element('div');
+literalActions.className='paper-literal-actions';
+literalActions.setAttribute('role','group');
+literalActions.setAttribute('aria-label','แก้ข้อความบนกระดาษ');
+literalActions.hidden=true;
+const applyLiteral=button('ใช้ข้อความ',()=>finishPaperLiteral(true,true));
+applyLiteral.dataset.literalApply='';
+const cancelLiteral=button('ยกเลิก',()=>finishPaperLiteral(false,true));
+cancelLiteral.dataset.literalCancel='';
+literalActions.append(applyLiteral,cancelLiteral);
+literalActions.addEventListener('pointerdown',event=>event.preventDefault());
+q('editor-paper-panel').append(literalActions);
+function positionLiteralActions(){
+  if(!literalEdit?.control.isConnected)return;
+  const ink=literalEdit.control.getBoundingClientRect(),workspace=paper.parentElement!.getBoundingClientRect();
+  const width=literalActions.offsetWidth,height=literalActions.offsetHeight;
+  const below=ink.bottom+5;
+  literalActions.style.left=Math.min(workspace.right-width-5,Math.max(workspace.left+5,ink.left))+'px';
+  literalActions.style.top=(below+height<=workspace.bottom?below:Math.max(workspace.top+4,ink.top-height-5))+'px';
+}
+paper.parentElement!.addEventListener('scroll',positionLiteralActions,{passive:true});
+window.addEventListener('resize',positionLiteralActions);
+function pendingLiteralText(){
+  if(!literalEdit)return;
+  const text=literalEdit.control.textContent??'';
+  return text===literalEdit.item.inline?.text?undefined:text;
+}
+function confirmLiteralNavigation(event:BeforeUnloadEvent){
+  if(pendingLiteralText()!==undefined){
+    event.preventDefault();event.returnValue='';
+  }
+}
+function finishPaperLiteral(apply:boolean,focus=false){
+  const current=literalEdit;
+  if(!current)return true;
+  const {item,control,original,label,listeners}=current;
+  let change:ReturnType<typeof applyStructureChange>|undefined;
+  const text=control.textContent??'';
+  if(apply&&text!==item.inline?.text){
+    if(current.composing||!canUsePaperCommands())return false;
+    try{change=applyStructureChange(draft.definition,{kind:'inline-text',at:item.ref,text});}
+    catch(error){
+      status.textContent=error instanceof Error?error.message:'แก้ข้อความไม่สำเร็จ';
+      if(focus)control.focus({preventScroll:true});
+      return false;
+    }
+  }
+  literalEdit=undefined;
+  listeners.abort();
+  window.removeEventListener('beforeunload',confirmLiteralNavigation);
+  literalActions.hidden=true;
+  control.removeAttribute('contenteditable');
+  control.removeAttribute('data-paper-literal-edit');
+  control.setAttribute('role','button');
+  if(label)control.setAttribute('aria-label',label);
+  else control.removeAttribute('aria-label');
+  control.replaceChildren(...original);
+  if(change){
+    if(current.typed.length){
+      const key=refKey(item.ref);
+      localParagraphInput.set(key,[...(localParagraphInput.get(key)??[]),...current.typed]);
+    }
+    stageDefinition(change.definition,change.selection,'inline-text');
+  }
+  if(focus){
+    const selected=outlines.get(refKey(item.ref));
+    (selected&&paperNodes.get(selected)||control).focus({preventScroll:true});
+  }
+  return true;
+}
+function beginPaperLiteral(item:Outline,control:HTMLElement,point?:MouseEvent){
+  if(control.matches('button')||control.dataset.authorInline!=='text'||!control.isConnected)return false;
+  if(literalEdit?.control===control)return true;
+  const rangeAtPoint=(document as Document & {caretRangeFromPoint?:(x:number,y:number)=>Range|null}).caretRangeFromPoint;
+  const clicked=point&&point.detail>0?rangeAtPoint?.call(document,point.clientX,point.clientY):null;
+  const cursor=clicked&&control.contains(clicked.startContainer)?clicked:null;
+  const edit:PaperLiteralEdit={
+    item,control,original:Array.from(control.childNodes,node=>node.cloneNode(true)),
+    label:control.getAttribute('aria-label'),listeners:new AbortController(),composing:false,pointerOutside:false,typed:[],
+  };
+  literalEdit=edit;
+  const {signal}=edit.listeners;
+  trackParagraphInput(control,item.ref,{chunks:edit.typed,signal});
+  control.dataset.paperLiteralEdit='';
+  control.setAttribute('contenteditable','plaintext-only');
+  control.setAttribute('role','textbox');
+  control.setAttribute('aria-label','ข้อความบนกระดาษ');
+  literalActions.hidden=false;
+  control.focus({preventScroll:true});
+  const activeRange=cursor??document.createRange();
+  if(!cursor){activeRange.selectNodeContents(control);activeRange.collapse(false);}
+  const wordSelection=window.getSelection();
+  wordSelection?.removeAllRanges();wordSelection?.addRange(activeRange);
+  positionLiteralActions();
+  window.addEventListener('beforeunload',confirmLiteralNavigation);
+  control.addEventListener('input',positionLiteralActions,{signal});
+  control.addEventListener('compositionstart',()=>{edit.composing=true;},{signal});
+  control.addEventListener('compositionend',()=>{edit.composing=false;positionLiteralActions();},{signal});
+  control.addEventListener('keydown',event=>{
+    if(event.isComposing||edit.composing||event.keyCode===229)return;
+    if(event.key==='Enter'||event.key==='Escape'){
+      event.preventDefault();event.stopPropagation();finishPaperLiteral(event.key==='Enter',true);
+    }
+  },{signal});
+  control.addEventListener('beforeinput',event=>{
+    if(!edit.composing&&(event.inputType==='insertParagraph'||event.inputType==='insertLineBreak'))event.preventDefault();
+  },{signal});
+  control.addEventListener('paste',event=>{
+    event.preventDefault();
+    const selection=window.getSelection(),range=selection?.rangeCount?selection.getRangeAt(0):undefined;
+    if(!range||!control.contains(range.commonAncestorContainer))return;
+    const text=event.clipboardData?.getData('text/plain').replace(/\r?\n/g,' ')??'';
+    if(!text)return;
+    const node=document.createTextNode(text);
+    range.deleteContents();range.insertNode(node);range.setStartAfter(node);range.collapse(true);
+    selection?.removeAllRanges();selection?.addRange(range);positionLiteralActions();
+  },{signal});
+  document.addEventListener('pointerdown',event=>{
+    edit.pointerOutside=event.target instanceof Node&&!control.contains(event.target)&&!literalActions.contains(event.target);
+  },{signal,capture:true});
+  control.addEventListener('blur',()=>{
+    const complete=()=>setTimeout(()=>{
+      if(literalEdit!==edit||edit.composing||control.contains(document.activeElement)||literalActions.contains(document.activeElement))return;
+      finishPaperLiteral(true);
+    },0);
+    if(edit.pointerOutside)document.addEventListener('pointerup',complete,{signal,once:true,capture:true});
+    else complete();
+  },{signal});
+  return true;
+}
+let inlineTarget:Outline|undefined;
+function closeInlineEditor(){
+  inlineTarget=undefined;inlineEditor.hidden=true;q('inline-error').textContent='';
+}
+function openInlineEditor(item:Outline,source?:HTMLElement,point?:MouseEvent){
+  if(item.inline?.type!=='text'||isSaving||hasConflict||draft.readOnly)return;
+  const parent=editableParagraph(item);
+  const printed=source??paperNodes.get(item);
+  const block=printed?.closest<HTMLElement>('.definition-text');
+  if(paperAuthoring&&canUsePaperCommands()&&!sampleView&&parent&&printed&&block?.querySelector('.paper-paragraph-display')){
+    const index=parent.children.indexOf(item);
+    if(index<0)return;
+    const offset=point?.detail?caretInPrintedText(printed,printedCaretAt(point.clientX,point.clientY)):0;
+    activateParagraph(parent,block);
+    if(!liveLine)return;
+    const view=liveLine.view;
+    const pos=paragraphPartPosition(parent,index,offset??0);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,pos)));
+    view.focus();
+    setTextToolsOpen(true);
+    return;
+  }
+  select(item,!source);
+  const anchor=source&&paper.contains(source)?source:paperNodes.get(item);
+  if(!anchor||!paper.contains(anchor))return;
+  if(paperAuthoring&&canUsePaperCommands()&&beginPaperLiteral(item,anchor,point))return;
+  inlineTarget=item;
+  const at=anchor.getBoundingClientRect();
+  const width=Math.min(320,window.innerWidth-24);
+  inlineEditor.style.left=Math.max(12,Math.min(at.left,window.innerWidth-width-12))+'px';
+  inlineEditor.style.top=Math.max(12,Math.min(at.bottom+6,window.innerHeight-160))+'px';
+  inlineEditor.style.width=width+'px';
+  inlineInput.value=item.inline.text??'';inlineEditor.hidden=false;
+  inlineInput.focus({preventScroll:true});inlineInput.select();
+}
+inlineEditor.addEventListener('submit',event=>{
+  event.preventDefault();
+  const item=inlineTarget;
+  if(!item)return;
+  const text=inlineInput.value;
+  if(text===item.inline?.text){closeInlineEditor();return;}
+  try{
+    stage({kind:'inline-text',at:item.ref,text});closeInlineEditor();
+    const current=outlines.get(refKey(item.ref));
+    if(current)paperNodes.get(current)?.focus({preventScroll:true});
+  }
+  catch(e){q('inline-error').textContent=e instanceof Error?e.message:'แก้ข้อความไม่สำเร็จ';}
+});
+inlineEditor.addEventListener('keydown',event=>{
+  if(event.key==='Escape'){event.preventDefault();const target=inlineTarget;closeInlineEditor();if(target)paperNodes.get(target)?.focus();}
+});
+q('inline-cancel').addEventListener('click',closeInlineEditor);
+let paperZoom=75;
+let fitMode:'page'|'width'|'manual'=unifiedPaper?'width':'manual';
+const paperViewport=paper.parentElement!;
+let pendingPaperAnchor:ReturnType<typeof paperAnchor>;
+const buildSheets=()=>Array.from(paper.querySelectorAll<HTMLElement>('.definition-sheet'));
+const previewSheets=()=>Array.from(previewPaper.querySelectorAll<HTMLElement>('.preview-page-sheet'));
+function setPaperZoom(value:number){
+  measuredPaper.zoom(String(4/3*value/100)+'px');
+  paperZoom=value;
+  paper.style.setProperty('--sheet-pt',String(4/3*value/100)+'px');
+  if(unifiedPaper){
+    previewPanel.style.setProperty('--preview-point',String(4/3*value/100)+'px');
+    q('preview-zoom-level').textContent=Math.round(value)+'%';
+    q<HTMLButtonElement>('preview-zoom-out').disabled=value<=20;
+    q<HTMLButtonElement>('preview-zoom-in').disabled=value>=250;
+    q('preview-zoom-fit').setAttribute('aria-pressed',String(fitMode==='width'));
+  }
+  q('paper-zoom').textContent=Math.round(value)+'%';
+  q('zoom-fit').setAttribute('aria-pressed',String(fitMode==='page'));
+  q('zoom-width').setAttribute('aria-pressed',String(fitMode==='width'));
+  q<HTMLButtonElement>('zoom-out').disabled=value<=20;
+  q<HTMLButtonElement>('zoom-in').disabled=value>=250;
+}
+function fitPaper(){
+  const previewActive=unifiedPaper&&showingPreview;
+  const viewport=previewActive?previewPaper:paperViewport;
+  if(fitMode==='manual'||!viewport.clientWidth)return;
+  const sheet=previewActive?(previewSheets()[pageIndex]??previewSheets()[0]):
+    (selection&&paperNodes.get(selection)?.closest<HTMLElement>('.definition-sheet'))??
+    (selection&&sectionSheets.get(roots.find(root=>root.section===selection!.section)!)?.querySelector<HTMLElement>('.definition-sheet'))??
+    paper.querySelector<HTMLElement>('.definition-sheet');
+  if(!sheet)return;
+  const tools=sheet.parentElement?.querySelector<HTMLElement>('.definition-section-tools,.preview-page-label');
+  const width=Number(sheet.dataset.widthPt)*4/3,height=Number(sheet.dataset.heightPt)*4/3;
+  if(!Number.isFinite(width)||width<=0||!Number.isFinite(height)||height<=0)return;
+  const viewportStyle=getComputedStyle(viewport);
+  const horizontal=parseFloat(viewportStyle.paddingLeft)+parseFloat(viewportStyle.paddingRight);
+  const vertical=parseFloat(viewportStyle.paddingTop)+parseFloat(viewportStyle.paddingBottom);
+  const toolStyle=tools&&getComputedStyle(tools);
+  const toolbar=tools&&toolStyle?tools.offsetHeight+parseFloat(toolStyle.marginTop)+parseFloat(toolStyle.marginBottom):0;
+  const comfortableWidth=unifiedPaper&&window.innerWidth>=1000?Math.min(viewport.clientWidth,window.innerWidth>=1600?1216:996):viewport.clientWidth;
+  const byWidth=(comfortableWidth-horizontal-8)/width*100;
+  const byHeight=(viewport.clientHeight-vertical-toolbar-6)/height*100;
+  setPaperZoom(Math.min(250,fitMode==='width'?byWidth:Math.min(byWidth,byHeight)));
+}
+setPaperZoom(paperZoom);
+function changePaperScale(value:number,clientX?:number,clientY?:number){
+  const view=paperViewport.getBoundingClientRect();
+  const x=clientX??view.left+paperViewport.clientWidth/2;
+  const y=clientY??view.top+paperViewport.clientHeight/2;
+  const at=document.elementFromPoint(x,y);
+  const anchor=at&&paper.contains(at)?at.closest<HTMLElement>('[data-paper-ref],.definition-sheet')??paper:paper;
+  const before=anchor.getBoundingClientRect();
+  const rx=(x-before.left)/Math.max(1,before.width);
+  const ry=(y-before.top)/Math.max(1,before.height);
+  fitMode='manual';
+  setPaperZoom(Math.max(20,Math.min(250,value)));
+  const after=anchor.getBoundingClientRect();
+  paperViewport.scrollBy({left:after.left+rx*after.width-x,top:after.top+ry*after.height-y,behavior:'instant'});
+}
+function zoomPaper(delta:number){
+  const step=delta>0?Math.floor(paperZoom/25):Math.ceil(paperZoom/25);
+  changePaperScale(step*25+delta);
+}
+function isZoomInput(target:EventTarget|null){
+  return target instanceof Element&&!!target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false])');
+}
+paperViewport.addEventListener('wheel',event=>{
+  if(!event.ctrlKey||event.altKey||event.metaKey||!event.cancelable||!event.deltaY||isZoomInput(event.target))return;
+  event.preventDefault();
+  const units=event.deltaMode===WheelEvent.DOM_DELTA_LINE?16:event.deltaMode===WheelEvent.DOM_DELTA_PAGE?paperViewport.clientHeight:1;
+  const delta=Math.max(-120,Math.min(120,event.deltaY*units));
+  changePaperScale(paperZoom*Math.exp(-delta*.0025),event.clientX,event.clientY);
+},{passive:false});
+paperViewport.addEventListener('keydown',event=>{
+  if(!event.ctrlKey||event.altKey||event.metaKey||event.isComposing||isZoomInput(event.target))return;
+  if(!['+','=','-','0'].includes(event.key))return;
+  event.preventDefault();
+  if(event.key==='0')changePaperScale(100);
+  else zoomPaper(event.key==='-'?-25:25);
+});
+q('zoom-selection').addEventListener('click',()=>{
+  const target=selection&&paperNodes.get(selection);
+  if(!target)return;
+  fitMode='manual';
+  setPaperZoom(Math.max(125,paperZoom));
+  const box=target.getBoundingClientRect(),view=paperViewport.getBoundingClientRect();
+  paperViewport.scrollBy(box.left+box.width/2-view.left-paperViewport.clientWidth/2,
+    box.top+box.height/2-view.top-paperViewport.clientHeight/2);
+  target.focus({preventScroll:true});
+});
+function fitView(mode:'width'|'page'){
+  fitMode=mode;fitPaper();
+  const current=selection&&paperNodes.get(selection);
+  if(!current)return;
+  const page=current.closest<HTMLElement>('.definition-sheet')??current.closest('.definition-section')?.querySelector<HTMLElement>('.definition-sheet');
+  if(mode==='page'&&page)scrollWithin(paperViewport,page);
+  else scrollWithin(paperViewport,current);
+}
+q('zoom-fit').addEventListener('click',()=>fitView('page'));
+q('zoom-width').addEventListener('click',()=>fitView('width'));
+const workspace=paperViewport.closest<HTMLElement>('.workspace')!;
+const layerTools=element('div');
+layerTools.className='node-tools';layerTools.hidden=true;
+const layerMenu=element('div');layerMenu.className='node-layer-menu';layerMenu.hidden=true;
+const grip=button('⠿',()=>{});
+grip.setAttribute('aria-label','ย้ายกล่องข้อความ');grip.title='ลากกล่องข้อความ หรือกดเพื่อเลือกเซลล์ปลายทาง';
+const layerChoice=button('▱ ชั้น',()=>{
+  columnMenu.hidden=true;columnEdit.setAttribute('aria-expanded','false');
+  layerMenu.hidden=!layerMenu.hidden;
+  layerChoice.setAttribute('aria-expanded',String(!layerMenu.hidden));
+  if(!layerMenu.hidden)layerMenu.querySelector('button')?.focus();
+});
+layerChoice.setAttribute('aria-expanded','false');
+const movementRole=element('small');movementRole.className='node-movement-role';
+const nodeCaption=element('span');nodeCaption.className='node-caption';
+const backToFrame=button('กลับไปเลือกกรอบ',()=>{
+  if(!frameParentLayer)return;
+  const frame=controlInFrameSheet(frameParentLayer.frameKey)?.closest<HTMLElement>(paperFrameSelector);
+  if(frame)frameResize?.choose(frame);
+});
+backToFrame.dataset.frameReturn='';backToFrame.hidden=true;
+const columnMenu=element('div');columnMenu.className='node-layer-menu column-menu';columnMenu.hidden=true;
+const columnEdit=button('แก้คอลัมน์',()=>{
+  columnMenu.hidden=!columnMenu.hidden;layerMenu.hidden=true;
+  columnEdit.setAttribute('aria-expanded',String(!columnMenu.hidden));
+  layerChoice.setAttribute('aria-expanded','false');
+});
+layerTools.append(grip,nodeCaption,movementRole,backToFrame,columnEdit,layerChoice,layerMenu,columnMenu);workspace.append(layerTools);
+let hitStack:Outline[]=[];
+let dragBox:Outline|undefined;
+let anchor:HTMLElement|undefined;
+let pointHits:Outline[]=[];
+let pointerStart:{x:number;y:number}|undefined;
+let dragged=false;
+type PaperDrop={target:Outline;change:Change;label:string;blocked?:string;fields?:MoveBinding[];edge?:'before'|'after'};
+const dropCells=new Map<HTMLElement,PaperDrop>();
+const dropReason=element('p');dropReason.className='node-drop-reason';dropReason.hidden=true;
+dropReason.setAttribute('role','status');workspace.append(dropReason);
+function explainDrop(target?:PaperDrop){
+  dropReason.textContent=target?.blocked?target.label+' · '+target.target.label+' — '+target.blocked:'';
+  dropReason.hidden=!target?.blocked;
+}
+function paperDrops(item:Outline):PaperDrop[]{
+  const drops:PaperDrop[]=[];
+  const order=reorderTargets(draft.definition,item.ref);
+  for(const peer of item.parent?.children??roots){
+    const delta=order.get(peer.id);
+    if(delta)drops.push({target:peer,change:{kind:'reorder',at:item.ref,delta,targetId:peer.id},
+      edge:delta<0?'before':'after',label:delta<0?'แทรกก่อน':'แทรกหลัง'});
+  }
+  for(const target of destinations(item)){
+    if(item.type==='format'&&(target.ref.formatId||item.parent===target))continue;
+    const change:Change={kind:'move',at:item.ref,to:target.ref};
+    if(item.type==='area'||item.type==='format'){
+      try{applyStructureChange(draft.definition,change);}catch(error){
+        const fields=error instanceof FormatBindingRequired?error.fields:undefined;
+        const canRebind=fields?.every(({key})=>Object.values(target.section.inputSchema.fields)
+          .some(f=>f.type===item.section.inputSchema.fields[key]?.type&&['string','link'].includes(f.type)));
+        drops.push({target,change,label:canRebind?'ผูกตัวแปรเพื่อวาง':'วางไม่ได้',fields,
+          blocked:error instanceof Error?error.message:'ปลายทางนี้รับรายการไม่ได้'});
+        continue;
+      }
+    }
+    drops.push({target,change,label:target.type==='table-cell'?'วางที่นี่':'ย้ายเข้า '+itemType(target)});
+  }
+  return drops;
+}
+function dropUnder(el:Element|null){
+  for(let e=el;e&&e!==paper;e=e.parentElement)if(e instanceof HTMLElement&&dropCells.has(e))return e;
+}
+
+function paperFrame(control:HTMLElement){
+  if(control.dataset.kind==='area')return control.closest<HTMLElement>('.definition-area')??control;
+  if(control.dataset.kind==='table-cell')return control.closest<HTMLElement>('td')??control;
+  if(control.dataset.kind==='table-row')return control.closest<HTMLElement>('tr')??control;
+  if(control.dataset.kind==='frame')return control.closest<HTMLElement>('.definition-frame')??control;
+  if(control.matches('.definition-marker,.definition-control'))return control.closest<HTMLElement>('.definition-block')??control;
+  return control;
+}
+function positionNodeTools(){
+  if(!anchor?.isConnected||!workspace.offsetWidth){layerTools.hidden=true;return;}
+  // In a table, the space beside a paragraph belongs to another cell or row.
+  const compactSection=selection?.type==='section'&&!!anchor.closest('.canvas-drawer-stage')&&window.matchMedia('(max-width:800px)').matches;
+  const inspectingText=paperAuthoring&&!textTools.hidden&&
+    (textTools.hasAttribute('data-expanded')||q('editor-properties-panel').hasAttribute('data-drawer-open'));
+  const docked=inspectingText||compactSection||selection?.type==='area'||(!!anchor.closest('td')&&!!editableParagraph(selection));
+  const parent=docked?q('paper-edit-tools'):workspace;
+  if(layerTools.parentElement!==parent)parent.append(layerTools);
+  layerTools.classList.toggle('docked',docked);
+  if(docked){
+    layerTools.hidden=false;
+    layerMenu.style.maxHeight='min(45vh, 320px)';
+    return;
+  }
+  const r=anchor.getBoundingClientRect(),v=paperViewport.getBoundingClientRect(),w=workspace.getBoundingClientRect();
+  layerTools.hidden=r.bottom<=v.top||r.top>=v.bottom||r.right<=v.left||r.left>=v.right;
+  if(layerTools.hidden)return;
+  const beside=r.top-layerTools.offsetHeight-3<v.top&&r.right+layerTools.offsetWidth+4<v.right;
+  const width=layerTools.offsetWidth;
+  const clampLeft=(x:number)=>Math.max(v.left,Math.min(x,v.right-width-6));
+  let left=clampLeft(beside?r.right+4:r.left);
+  const height=layerTools.offsetHeight,above=r.top-height-3;
+  const areaTools=anchor.closest('.definition-area')?.querySelector(':scope>.definition-area-tools')?.getBoundingClientRect();
+  const below=areaTools&&areaTools.bottom>above&&areaTools.top<r.top&&r.bottom+height+4<=v.bottom;
+  let top=Math.max(v.top,Math.min(below?r.bottom+4:above,v.bottom-height));
+  const table=anchor.closest('table');
+  if(table){
+    const sheet=table.closest('.definition-sheet')??table;
+    const obstacles=[r,...Array.from(sheet.querySelectorAll('.definition-inline,.paper-paragraph-display,.tree-paper-line .ProseMirror,.definition-area-tools,.definition-image,.definition-rule'),el=>el.getBoundingClientRect())];
+    const candidates=[[left,top],[left,r.bottom+4],[clampLeft(r.right+5),r.top],[clampLeft(r.left-width-5),r.top]];
+    for(const y of [above,r.bottom+4])for(const x of [r.right-width,table.getBoundingClientRect().left,v.left+3,v.right-width-6])
+      candidates.push([clampLeft(x),y]);
+    const clear=candidates.find(([x,y])=>y>=v.top&&y+height<=v.bottom&&
+      !obstacles.some(o=>o.width&&o.height&&o.left<x+width+1&&o.right>x-1&&o.top<y+height+1&&o.bottom>y-1));
+    if(clear)[left,top]=clear;
+  }
+  layerTools.style.left=(left-w.left)+'px';
+  layerTools.style.top=(top-w.top)+'px';
+  layerMenu.style.maxHeight=Math.max(70,v.bottom-w.top-parseFloat(layerTools.style.top)-layerTools.offsetHeight-4)+'px';
+}
+paper.addEventListener('click',event=>{
+  pointHits=[];
+  for(const hit of document.elementsFromPoint(event.clientX,event.clientY)){
+    if(!paper.contains(hit))continue;
+    const control=hit.closest<HTMLElement>('[data-paper-ref]');
+    if(!control||getComputedStyle(control).opacity==='0')continue;
+    const item=outlines.get(control.dataset.paperRef??'');
+    if(item&&!pointHits.includes(item))pointHits.push(item);
+  }
+  queueMicrotask(()=>{pointHits=[];});
+},true);
+function stopPaperMove(){
+  explainDrop();
+  for(const el of dropCells.keys()){el.classList.remove('node-drop','node-drop-over');el.removeAttribute('data-drop-label');el.removeAttribute('data-drop-edge');el.removeAttribute('data-drop-blocked');if(!(el instanceof HTMLButtonElement))el.removeAttribute('tabindex');}
+  dropCells.clear();workspace.querySelector('.node-drag-source')?.classList.remove('node-drag-source');
+  layerTools.classList.remove('moving');grip.textContent='⠿ '+nodeCaption.textContent;layerChoice.disabled=false;
+}
+function editColumn(item:Outline){
+  columnMenu.hidden=true;columnMenu.replaceChildren();columnEdit.setAttribute('aria-expanded','false');
+  columnEdit.hidden=item.type!=='column'||!item.ref.band||!!draft.readOnly||hasConflict||isSaving;
+  if(columnEdit.hidden)return;
+  const at=item.ref,columns=item.parent!.node!.columns!,index=Number(at.part!.slice(7));
+  const weight=columns[index].weight??1;
+  const addContent=(target:Ref,type:'text-block'|'line')=>{
+    columnMenu.hidden=true;columnEdit.setAttribute('aria-expanded','false');
+    if(type==='line')tryStage({kind:'column-content',at:target,type});
+    else ask('ใส่ข้อความในคอลัมน์ '+(Number(target.part!.slice(7))+1),[{key:'text',label:'ข้อความ'}],
+      values=>stage({kind:'column-content',at:target,type,text:values.text}));
+  };
+  const resize=button('ปรับสัดส่วน · '+weight,()=>ask('ปรับสัดส่วน '+item.label,[{key:'weight',label:'สัดส่วนความกว้าง',numeric:true,value:String(weight)}],
+    values=>stage({kind:'layout-column',at,action:'weight',weight:Number(values.weight)}),'สัดส่วนของชุดนี้ '+columns.map(c=>c.weight??1).join(' : ')));
+  columnMenu.append(resize,button('+ คอลัมน์ซ้าย',()=>tryStage({kind:'layout-column',at,action:'add-before'})),
+    button('+ คอลัมน์ขวา',()=>tryStage({kind:'layout-column',at,action:'add-after'})));
+  for(const [type,name] of [['text-block','ข้อความ'],['line','เส้น']] as const){
+    let origin:{x:number;y:number}|undefined,dragging=false,suppressClick=false;
+    const targets=new Map<HTMLElement,Outline>();
+    const tool=button('⠿ '+name,()=>{if(!suppressClick)addContent(at,type);suppressClick=false;});
+    tool.className='column-insert';tool.title='ลากไปวาง หรือกดเพื่อใส่ใน '+item.label;
+    function clear(){
+      for(const frame of targets.keys()){
+        frame.classList.remove('node-drop','node-drop-over');delete frame.dataset.dropLabel;
+      }
+      origin=undefined;dragging=false;targets.clear();layerTools.classList.remove('column-placing');
+      document.removeEventListener('keydown',cancel);
+    }
+    function cancel(event:KeyboardEvent){if(event.key==='Escape'){suppressClick=true;clear();}}
+    tool.onpointerdown=e=>{
+      if(e.button!==0)return;
+      origin={x:e.clientX,y:e.clientY};suppressClick=false;tool.setPointerCapture(e.pointerId);
+      document.addEventListener('keydown',cancel);
+    };
+    const hit=(x:number,y:number)=>document.elementFromPoint(x,y)?.closest<HTMLElement>('.definition-columns>[data-kind=column]');
+    tool.onpointermove=e=>{
+      if(!origin)return;
+      if(!dragging&&Math.hypot(e.clientX-origin.x,e.clientY-origin.y)>5){
+        dragging=true;suppressClick=true;layerTools.classList.add('column-placing');
+        for(const column of item.parent!.children){
+          const control=paperNodes.get(column);if(!control)continue;
+          const frame=paperFrame(control);targets.set(frame,column);
+          frame.classList.add('node-drop');frame.dataset.dropLabel='วาง'+name;
+        }
+      }
+      if(dragging){const over=hit(e.clientX,e.clientY);for(const frame of targets.keys())frame.classList.toggle('node-drop-over',over===frame);}
+    };
+    tool.onpointerup=e=>{
+      const frame=dragging&&hit(e.clientX,e.clientY),target=frame&&targets.get(frame);
+      clear();if(target)addContent(target.ref,type);
+    };
+    tool.onpointercancel=()=>{suppressClick=true;clear();};
+    columnMenu.append(tool);
+  }
+  const del=button('ลบ '+item.label,()=>ask('ลบ '+item.label,[],()=>stage({kind:'layout-column',at,action:'remove'}),
+    item.children.length?'ลบเนื้อหาภายใน '+item.children.length+' รายการด้วย':'คอลัมน์นี้ว่าง'));
+  del.disabled=columns.length<=1;columnMenu.append(del);
+}
+function mountTableDivider(selected:Outline,frameOwner=false){
+  let cell:Outline|undefined=selected;
+  while(cell&&cell.type!=='table-cell')cell=cell.parent;
+  const table=cell?.parent?.parent;
+  if(!cell||table?.type!=='table')return;
+  const control=paperNodes.get(cell),td=control?.closest('td');
+  if(!td||(!frameOwner&&td.colSpan!==1))return;
+  const widths=(table.node?.columns??[]).map(c=>c.width?lengthInPoints(c.width):0);
+  if(widths.length<2||widths.some(w=>w<=0))return;
+  const cols=(el:Element)=>Array.from(el.querySelectorAll<HTMLTableColElement>(':scope > colgroup > col'));
+  const groups=[cols(td.closest('table')!)];
+  const column=Number(td.dataset.authoredColumn)-1,cellRef=cell.ref;
+  if(frameOwner){
+    const fragment=table.band?.fragment;
+    if(!table.node||!fragment||groups[0].length!==widths.length)return;
+    const boundaryEnd=column+td.colSpan;
+    const affected=[...td.closest('table')!.querySelectorAll<HTMLTableCellElement>(':scope > tbody > tr > td[data-authored-column]')].filter(cell=>{
+      const start=Number(cell.dataset.authoredColumn)-1;
+      return start>=column&&start+cell.colSpan<=boundaryEnd;
+    });
+    for(const cell of affected)cell.dataset.frameOwnerColumn='';
+    const clear=mountColumnEdges(td,widths,column,(left,fraction)=>tryStage({
+      kind:'table-divider',at:table.ref,cell:cellRef,left,fraction,frameOwner:true
+    }),{columns:groups,linked:false,colSpan:td.colSpan,
+      limits:left=>tableDividerLimits(table.node!,fragment,left,{definition:draft.definition,at:table.ref})});
+    return ()=>{
+      clear();
+      for(const cell of affected)delete cell.dataset.frameOwnerColumn;
+    };
+  }
+  // Delivery Order headings live in the page header, separately from each cargo line.
+  // Verify the labels, bindings and geometry before treating two tables as a pair.
+  if(table.format?.key!=='cargo'&&table.ref.band!=='header')return;
+  const tables=[...outlines.values()].filter(h=>h.type==='table'&&h.section===table.section&&
+    h.node?.columns?.length===widths.length&&h.node.columns.every((c,i)=>c.width&&Math.abs(lengthInPoints(c.width)-widths[i])<0.001));
+  const visible=tables.flatMap(h=>{
+    const el=paperNodes.get(h)?.closest('.definition-table')?.querySelector('table');
+    return el?[{h,el,cells:el.rows[0]?.cells}]:[];
+  });
+  const headers=visible.filter(({h,cells})=>h.ref.band==='header'&&cells?.[0]?.textContent?.includes('MARK AND NUMBERS')&&
+    cells[1]?.textContent?.includes('DESCRIPTION OF GOODS'));
+  const cargo=visible.filter(({h,cells})=>h.format?.key==='cargo'&&cells?.[0]?.querySelector('.definition-token')?.textContent?.trim()==='{{marks}}'&&
+    cells[1]?.querySelector('.definition-token')?.textContent?.trim()==='{{description}}');
+  if(headers.length!==1||cargo.length!==1)return;
+  const header=headers[0],body=cargo[0];
+  if(table!==header.h&&table!==body.h)return;
+  groups.push(cols(table===body.h?header.el:body.el));
+  return mountColumnEdges(td,widths,column,(left,fraction)=>tryStage({
+    kind:'table-divider',at:body.h.ref,header:header.h.ref,cell:cellRef,left,fraction
+  }),{columns:groups,linked:true});
+}
+let clearColumnEdges:(()=>void)|undefined;
+function updatePaperTools(item:Outline){
+  if(frameParentLayer?.ownerKey!==refKey(item.ref) || !canUsePaperCommands())frameParentLayer=undefined;
+  backToFrame.hidden=!frameParentLayer;
+  layerTools.toggleAttribute('data-frame-parent-tools',!!frameParentLayer);
+  frameResize?.refresh();
+  clearColumnEdges?.();clearColumnEdges=undefined;
+  stopPaperMove();layerMenu.hidden=true;layerChoice.setAttribute('aria-expanded','false');
+  editColumn(item);
+  const control=(frameParentLayer&&controlInFrameSheet(frameParentLayer.ownerKey))||paperNodes.get(item);
+  if(control&&frameParentLayer)paperNodes.set(item,control);
+  anchor?.classList.remove('node-selected-frame');
+  anchor=control?paperFrame(control):undefined;
+  anchor?.classList.add('node-selected-frame');
+  if(anchor&&item.type==='column'&&item.ref.band&&!draft.readOnly&&!isSaving&&!hasConflict){
+    const weights=item.parent!.node!.columns!.map(c=>c.weight??1);
+    const lanes=anchor.parentElement?.children;
+    const sheet=anchor.closest<HTMLElement>('.definition-sheet');
+    const bounds=frameParentLayer&&lanes&&sheet?{
+      limits:(left:number)=>layoutDividerLimits(draft.definition,item.ref,left),
+      pairPoints:(left:number)=>(lanes[left].getBoundingClientRect().width+lanes[left+1].getBoundingClientRect().width)*
+        Number(sheet.dataset.widthPt)/sheet.getBoundingClientRect().width
+    }:undefined;
+    clearColumnEdges=mountColumnEdges(anchor,weights,Number(item.ref.part!.slice(7)),(left,fraction)=>
+      tryStage({kind:'column-boundary',at:item.ref,left,fraction,frameOwner:bounds?true:undefined}),undefined,bounds);
+  }
+  if(!clearColumnEdges&&!draft.readOnly&&!isSaving&&!hasConflict)clearColumnEdges=mountTableDivider(item,!!frameParentLayer);
+  dragBox=item.inline?item.parent:item;
+  const options=dragBox&&!draft.readOnly&&!isSaving&&!hasConflict?paperDrops(dragBox):[];
+  if(!options.length)dragBox=undefined;
+  const canOrder=options.some(drop=>drop.edge),canPlace=options.some(drop=>!drop.edge&&!drop.blocked);
+  movementRole.textContent=draft.readOnly?'อ่านอย่างเดียว':dragBox
+    ?(item.inline?'ย้ายทั้งกล่อง':canOrder&&canPlace?'สลับ / ย้ายเข้า':canOrder?'สลับลำดับ':canPlace?'ย้ายเข้า':'ดูข้อจำกัด')
+    :item.ref.part||['header','footer','table-cell'].includes(item.type)?'อยู่กับ'+(item.parent?itemType(item.parent):'โครง'):'คงตำแหน่ง';
+
+  const kind=itemType(item),label=item.label.replace(/^\{\{(.+)\}\}$/,'$1');
+  const caption=label===kind||label.startsWith(kind+' ')?label:kind+' · '+label;
+  nodeCaption.hidden=!!dragBox;nodeCaption.textContent=caption;nodeCaption.title=caption;
+  grip.hidden=!dragBox;
+  if(dragBox){
+    const name='ย้าย'+itemType(dragBox);
+    grip.textContent='⠿ '+caption;grip.setAttribute('aria-label',name);grip.title=name+' · '+dragBox.label;
+  }
+  if(frameParentLayer){
+    dragBox=undefined;grip.hidden=true;nodeCaption.hidden=false;nodeCaption.textContent=frameParentLayer.label;
+    nodeCaption.title=frameParentLayer.label;columnEdit.hidden=true;
+    movementRole.textContent=item.type==='table-cell'?'ลากเส้นแบ่งร่วม · มีผลทุกแถวในตาราง':'ลากเส้นแบ่ง · แบ่งพื้นที่กับคอลัมน์ข้างเคียง';
+  }
+  hitStack=[...new Set([item,...pointHits])];
+  for(let parent=item.parent;parent;parent=parent.parent)if(!hitStack.includes(parent))hitStack.push(parent);
+  layerMenu.replaceChildren(...hitStack.map(candidate=>button(itemType(candidate)+(candidate.label===itemType(candidate)?'':' · '+candidate.label),()=>{
+    select(candidate,false);layerChoice.focus({preventScroll:true});
+  })));
+  positionNodeTools();
+}
+function startPaperMove(){
+  const box=dragBox;
+  if(!box||draft.readOnly||hasConflict||isSaving)return;
+  select(box,false);
+  const source=paperNodes.get(box);if(!source)return;
+  for(const drop of paperDrops(box)){
+    const control=paperNodes.get(drop.target);
+    if(!control||!control.isConnected)continue;
+    const el=paperFrame(control);
+    if(!el.getClientRects().length)continue;
+    dropCells.set(el,drop);el.tabIndex=0;el.classList.add('node-drop');el.dataset.dropLabel=drop.label;
+    if(drop.edge)el.dataset.dropEdge=drop.edge;
+    if(drop.blocked)el.dataset.dropBlocked=drop.blocked;
+  }
+  if(!dropCells.size)return;
+  paperFrame(source).classList.add('node-drag-source');layerTools.classList.add('moving');
+  const row=box.parent?.parent;
+  const host=box.format??box.band??box.section.source;
+  const repeat=row&&host.repeats?.some(rule=>rule.rowTemplateId===row.id);
+  grip.textContent='⠿ '+box.label+(repeat?' · ทุกแถวที่วนซ้ำ':'');layerChoice.disabled=true;positionNodeTools();
+}
+function placePaperBox(cell?:HTMLElement){
+  const target=cell&&dropCells.get(cell),source=dragBox;
+  stopPaperMove();
+  if(target?.blocked){
+    explainDrop(target);
+    if(source&&target.fields&&target.change.kind==='move'){
+      const change=target.change,fields=target.fields,section=target.target.section;
+      const inputs=fields.map((field,index)=>{
+        const type=source.section.inputSchema.fields[field.key]?.type;
+        const options:[string,string][]=Object.entries(section.inputSchema.fields)
+          .filter(([,f])=>f.type===type&&['string','link'].includes(type)).map(([key])=>[key,key]);
+        return {key:String(index),label:(source.type==='area'?field.format+' · ':'')+field.key+' → '+section.label,options};
+      });
+      if(inputs.some(input=>!input.options.length)){
+        dropReason.append(' · ประกาศตัวแปรชนิดเดียวกันใน Section ปลายทางก่อน');return;
+      }
+      const rebind=button('เลือกตัวแปรปลายทาง',()=>{
+        ask('ย้าย '+source.label+' ไป '+target.target.label,inputs.map(i=>({...i,options:[['','เลือกตัวแปร'],...i.options]})),values=>{
+          const bindings=Object.fromEntries(fields.map((field,index)=>[field.id,values[String(index)]]));
+          stage({...change,bindings});
+        },'เปลี่ยนทุกจุดใน Format ที่ใช้ตัวแปรเดิม · ย้อนทั้งการย้ายและการผูกได้ในครั้งเดียว');
+      });
+      dropReason.append(' ',rebind);rebind.focus({preventScroll:true});
+    }
+    return;
+  }
+  if(source&&target)tryStage(target.change);
+}
+function cellAt(x:number,y:number){return dropUnder(document.elementFromPoint(x,y));}
+grip.addEventListener('pointerdown',e=>{
+  if(e.button!==0)return;
+  pointerStart={x:e.clientX,y:e.clientY};dragged=false;grip.setPointerCapture(e.pointerId);
+});
+grip.addEventListener('pointermove',e=>{
+  if(!pointerStart)return;
+  if(!dragged&&Math.hypot(e.clientX-pointerStart.x,e.clientY-pointerStart.y)>5){dragged=true;startPaperMove();}
+  if(dragged){
+    const view=paperViewport.getBoundingClientRect();
+    if(!cellAt(e.clientX,e.clientY)&&e.clientY>=view.top&&e.clientY<=view.bottom){
+      if(e.clientY<view.top+36)paperViewport.scrollTop-=28;
+      else if(e.clientY>view.bottom-36)paperViewport.scrollTop+=28;
+    }
+    const over=cellAt(e.clientX,e.clientY);explainDrop(over&&dropCells.get(over));for(const el of dropCells.keys())el.classList.toggle('node-drop-over',el===over);}
+});
+grip.addEventListener('pointerup',e=>{
+  pointerStart=undefined;if(dragged)placePaperBox(cellAt(e.clientX,e.clientY));
+});
+grip.addEventListener('pointercancel',()=>{pointerStart=undefined;dragged=false;stopPaperMove();});
+grip.addEventListener('click',()=>{
+  if(!dragged){
+    if(dropCells.size)stopPaperMove();
+    else{startPaperMove();dropCells.keys().next().value?.focus({preventScroll:true});}
+  }
+  dragged=false;
+});
+paper.addEventListener('focusin',e=>{
+  if(dropCells.size)explainDrop(dropCells.get(e.target as HTMLElement));
+});
+paper.addEventListener('pointerover',e=>{
+  if(dropCells.size){const el=dropUnder(e.target as Element);explainDrop(el&&dropCells.get(el));}
+});
+paper.addEventListener('click',e=>{
+  if(!dropCells.size)return;
+  e.preventDefault();e.stopImmediatePropagation();placePaperBox(dropUnder(e.target as Element));
+},true);
+document.addEventListener('keydown',e=>{
+  if((e.key==='Enter'||e.key===' ')&&e.target instanceof HTMLElement&&dropCells.has(e.target)){
+    const blocked=dropCells.get(e.target)?.blocked;
+    e.preventDefault();placePaperBox(e.target);if(!blocked)grip.focus({preventScroll:true});return;
+  }
+  if(e.key==='Escape'&&!columnMenu.hidden&&!document.querySelector('dialog[open]')){
+    columnMenu.hidden=true;columnEdit.setAttribute('aria-expanded','false');columnEdit.focus();
+  }
+  if(e.key==='Escape'&&(dropCells.size||!layerMenu.hidden)){
+    pointerStart=undefined;stopPaperMove();layerMenu.hidden=true;layerChoice.setAttribute('aria-expanded','false');layerChoice.focus();e.preventDefault();
+  }
+});
+paperViewport.addEventListener('scroll',positionNodeTools,{passive:true});
+new ResizeObserver(positionNodeTools).observe(paperViewport);
+function sizeWorkspace(){
+  if(!workspace.offsetWidth)return;
+  const top=Math.round(editor.getBoundingClientRect().top+window.scrollY);
+  editor.style.setProperty('--workbench-top',top+'px');
+}
+const chromeSize=new ResizeObserver(sizeWorkspace);
+for(const part of [editorTitle,status,q('structure-pending'),buildRuler])chromeSize.observe(part);
+window.addEventListener('resize',sizeWorkspace);
+new ResizeObserver(()=>fitPaper()).observe(paperViewport);
+q('zoom-in').addEventListener('click',()=>zoomPaper(25));
+q('zoom-out').addEventListener('click',()=>zoomPaper(-25));
+q('show-guides').addEventListener('click',()=>{
+  const control=q('show-guides'),show=control.getAttribute('aria-pressed')!=='true';
+  control.setAttribute('aria-pressed',String(show));
+  paper.classList.toggle('show-guides',show);
+  q('guide-legend').hidden=!show;
+});
+q('show-handles').addEventListener('click',()=>{
+  const control=q('show-handles'),show=control.getAttribute('aria-pressed')!=='true';
+  control.setAttribute('aria-pressed',String(show));control.textContent=show?'ซ่อนจุดเลือก':'แสดงจุดเลือก';paper.classList.toggle('show-handles',show);
+  control.closest('details')!.open=false;
+});
+function tryStage(change:Change){
+  try{stage(change);}catch(e){status.textContent=e instanceof Error?e.message:'แก้โครงไม่สำเร็จ';}
+}
+function addSection(){ask('เพิ่ม Section',[{key:'label',label:'ชื่อส่วนเอกสาร'}],v=>stage({kind:'section',label:v.label}));}
+q('add-section').addEventListener('click',addSection);
+q('undo-structure').addEventListener('click',()=>{
+  if(isSaving||hasConflict)return;
+  const prior=history.pop();
+  if(!prior)return;
+  showDraft({...draft,definition:prior.definition},prior.selection);
+  status.textContent='ย้อนการแก้โครงขั้นล่าสุดแล้ว';
+});
+q('discard-structure').addEventListener('click',()=>{
+  if(isSaving||pendingSave||hasConflict||!savedDefinition)return;
+  ask('ยกเลิกการแก้โครงทั้งหมด',[],()=>{
+    localParagraphInput.clear();history.length=0;showDraft({...draft,definition:savedDefinition!},selection?.ref);
+    status.textContent='กลับไปใช้โครงที่บันทึกล่าสุดแล้ว';
+  },'การแก้ในหน้านี้จะถูกทิ้ง');
+});
+let accessLost=false;
+function paragraphTexts(definition:Definition){
+  const texts=new Map<string,string>();
+  function visit(value:unknown,path:string){
+    if(!value||typeof value!=='object')return;
+    if(Array.isArray(value)){value.forEach((child,index)=>visit(child,path+'/'+index));return;}
+    const obj=value as Record<string,unknown>;
+    const key=typeof obj.id==='string'?path.slice(0,path.lastIndexOf('/')+1)+obj.id:path;
+    if(obj.type==='text-block'&&Array.isArray(obj.children)){
+      texts.set(key,(obj.children as Inline[]).map(p=>p.type==='line-break'?'\n':p.type==='field-ref'?'{{'+p.key+'}}':p.text??'').join(''));
+    }else for(const [name,child] of Object.entries(obj))visit(child,key+'/'+name);
+  }
+  visit(definition.sections,'sections');visit(definition.areaFormats,'formats');return texts;
+}
+let stoppedLiteralInput:string[]=[];
+function localLiteralInput(text:string|undefined){
+  if(text===undefined)return [];
+  return (literalEdit?.typed??[]).filter(chunk=>text.includes(chunk.text)).map(chunk=>chunk.text);
+}
+function stopCompanyEditing(){
+  if(accessLost)return;
+  const pending=pendingLiteralText();
+  stoppedLiteralInput=localLiteralInput(pending);
+  finishPaperLiteral(false);
+  accessLost=true;hasConflict=true;
+  const previous=savedDefinition?paragraphTexts(savedDefinition):new Map<string,string>();
+  const changed=[...paragraphTexts(draft.definition)].filter(([key,value])=>value&&value!==previous.get(key));
+  const recovered=q<HTMLTextAreaElement>('recovery-text');
+  const recoveryTexts=changed.map(([,value])=>value);
+  if(pending)recoveryTexts.push(pending);
+  recovered.value=recoveryTexts.join('\n\n');
+  q('draft-recovery').hidden=false;q('recovery-label').hidden=!recoveryTexts.length;q('copy-recovery').hidden=!recoveryTexts.length;
+  status.textContent='บันทึกไม่ได้แล้ว · การแก้ไขยังไม่ถูกบันทึกในบริษัท';
+  refreshButtons();
+}
+q('copy-recovery').onclick=async()=>{
+  const field=q<HTMLTextAreaElement>('recovery-text');
+  try{await navigator.clipboard.writeText(field.value);q('recovery-result').textContent='คัดลอกข้อความแล้ว';}
+  catch{field.focus();field.select();q('recovery-result').textContent='เลือกข้อความไว้แล้ว ใช้คำสั่งคัดลอกของเครื่อง';}
+};
+let readLost=false;
+function closeRevokedDraft(){
+  if(readLost)return;
+  readLost=true;
+  const recovery=q('draft-recovery');
+  const changed=[...stoppedLiteralInput,...localLiteralInput(pendingLiteralText())];
+  finishPaperLiteral(false);stoppedLiteralInput=[];
+  for(const chunks of localParagraphInput.values()){
+    const item=outlines.get(refKey(chunks[0].ref));
+    const value=item?.inline?.text??item?.node?.children?.map(part=>part.type==='line-break'?'\n':part.type==='field-ref'?'{{'+part.key+'}}':part.text??'').join('');
+    if(value)for(const chunk of chunks)if(value.includes(chunk.text))changed.push(chunk.text);
+  }
+  localParagraphInput.clear();
+  q<HTMLTextAreaElement>('recovery-text').value=changed.join('\n\n');
+  q('recovery-label').hidden=q('copy-recovery').hidden=!changed.length;
+  recovery.querySelector('[role=alert]')!.textContent=changed.length?'สิทธิ์เปิดโครงนี้สิ้นสุดลง เก็บข้อความที่แก้ก่อนออกจากหน้านี้':
+    readPreviewRequested?'เปิด Preview ไม่ได้ กรุณาตรวจสิทธิ์จากคลังโครงเอกสาร':'สิทธิ์เปิดโครงนี้สิ้นสุดลง';
+  const home=document.createElement('a');
+  home.href=readPreviewRequested?(editorDetailsLink?.href??editorLibraryLink.href):'/library.html?phase1=1';
+  home.textContent=readPreviewRequested?(editorDetailsLink?'กลับรายละเอียดโครงเอกสาร':'กลับคลังโครงเอกสาร'):'กลับคลังส่วนตัว';
+  recovery.append(home);recovery.hidden=false;
+  document.querySelectorAll('dialog[open]').forEach(dialog=>(dialog as HTMLDialogElement).close());
+  document.body.replaceChildren(recovery);document.title='สิทธิ์เปิดโครงสิ้นสุดลง · FlowDoc';
+  history.length=0;
+}
+let checkingAccess=false;
+async function checkEditingAccess(){
+  if(!company||paperOnly||sharedPreview||!templateId||!draft||document.hidden||isSaving||readLost||checkingAccess)return;
+  checkingAccess=true;
+  const checkedDraft=draft;
+  try{
+    const response=await fetch(endpoint+'/access',{cache:'no-store',headers:editorAccountHeaders,signal:AbortSignal.timeout(5000)});
+    const denied=response.status===403||response.status===404;
+    if(!denied&&!response.ok)return;
+    const rights:{canRead:boolean;reviewBlocked?:boolean;canReview:boolean;readOnly:boolean}|undefined=denied?undefined:await response.json();
+    if(checkedDraft!==draft||isSaving)return;
+    const unsaved=isDirty()||pendingLiteralText()!==undefined;
+    if(!rights?.canRead){
+      if(unsaved||accessLost)closeRevokedDraft();
+      else location.replace('/library.html?'+new URLSearchParams({phase1:'1',company}));
+      return;
+    }
+    if(hasConflict)return;
+    if(rights.readOnly!==!!draft.readOnly){
+      if(unsaved&&rights.readOnly)stopCompanyEditing();
+      else if(!unsaved)location.reload();
+      return;
+    }
+    if(rights.canReview!==!!draft.canReview||!!rights.reviewBlocked!==!!draft.reviewBlocked){
+      draft.reviewBlocked=rights.reviewBlocked;
+      draft.canReview=rights.canReview;
+      delete reviewButton.dataset.locked;
+      reviewNotice.textContent=rights.canReview&&rights.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':rights.canReview?'คุณยืนยันตรวจร่างนี้ได้แล้ว':'สิทธิ์ตรวจร่างถูกถอนแล้ว';
+      updateDraftHeader();
+    }
+  }catch{/* A network interruption cannot establish a change in permissions. */}
+  finally{checkingAccess=false;}
+}
+if(company&&!paperOnly&&!sharedPreview){
+  window.setInterval(()=>void checkEditingAccess(),5000);
+  window.addEventListener('focus',()=>void checkEditingAccess());
+}
+const sessionDialog=q<HTMLDialogElement>('editor-session-dialog');
+const sessionForm=q<HTMLFormElement>('editor-session-form');
+const sessionPassword=q<HTMLInputElement>('editor-session-password');
+const sessionStatus=q('editor-session-status');
+const draftKeyDialog=q<HTMLDialogElement>('draft-key-dialog');
+const draftKeyForm=q<HTMLFormElement>('draft-key-form');
+const draftKeyInput=q<HTMLInputElement>('draft-key-input');
+const draftKeyPrefix='editor-draft-';
+let signingIn=false;
+function recoverDraftKey(){
+  draftKeyInput.setCustomValidity('');
+  const current=draft.docKey??'';
+  draftKeyInput.value=current.startsWith(draftKeyPrefix)?current.slice(draftKeyPrefix.length):'';
+  if(!draftKeyDialog.open)draftKeyDialog.showModal();
+  draftKeyInput.select();
+}
+draftKeyInput.oninput=()=>draftKeyInput.setCustomValidity('');
+q('draft-key-cancel').onclick=()=>draftKeyDialog.close();
+draftKeyDialog.addEventListener('close',()=>{
+  if(!isSaving&&!saveDraft.disabled)saveDraft.focus();
+});
+draftKeyForm.onsubmit=event=>{
+  event.preventDefault();
+  if(templateId||isSaving||pendingSave||draft.readOnly)return;
+  const key=draftKeyInput.value.trim(),docKey=draftKeyPrefix+key;
+  if(!/^[a-z0-9-]{1,42}$/.test(key)||docKey===draft.docKey){
+    draftKeyInput.setCustomValidity('กรอกรหัสใหม่โดยใช้ a–z ตัวเลข หรือ - ไม่เกิน 42 ตัว');
+    draftKeyInput.reportValidity();
+    return;
+  }
+  // The key is separate from edits on the paper. An undo after a failed retry
+  // should retain the new key while restoring the previous content.
+  const withDocKey=(definition:Definition)=>({...definition,docKey});
+  draft={...draft,docKey,definition:withDocKey(draft.definition)};
+  for(const entry of history)entry.definition=withDocKey(entry.definition);
+  draftKeyDialog.close();
+  void saveStructure();
+};
+function resumeEditorSession(){
+  status.textContent='เซสชันสิ้นสุดลง · การแก้ไขยังอยู่ในแท็บนี้';
+  if(!editorAccount||!editorLogin||sessionDialog.open)return;
+  q<HTMLInputElement>('editor-session-login').value=decodeURIComponent(editorLogin);
+  sessionStatus.textContent='';
+  sessionDialog.showModal();
+  sessionPassword.focus();
+}
+q('editor-session-cancel').onclick=()=>sessionDialog.close();
+sessionDialog.addEventListener('close',()=>{sessionPassword.value='';});
+sessionForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(signingIn)return;
+  signingIn=true;
+  const submit=sessionForm.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  submit.disabled=true;
+  sessionStatus.textContent='กำลังเข้าสู่ระบบ…';
+  try{
+    const body=JSON.stringify({login:q<HTMLInputElement>('editor-session-login').value,password:sessionPassword.value});
+    sessionPassword.value='';
+    const response=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json',...editorAccountHeaders},
+      body,signal:AbortSignal.timeout(15000)});
+    if(!sessionDialog.open)return;
+    if(!response.ok){
+      sessionStatus.textContent=response.status===401?'เข้าสู่บัญชีเดิมไม่สำเร็จ กรุณาตรวจรหัสผ่าน':
+        response.status===429?'ลองหลายครั้งแล้ว กรุณารอสักครู่':'เข้าสู่ระบบไม่ได้ในขณะนี้ การแก้ไขยังอยู่';
+      sessionPassword.focus();
+      return;
+    }
+    sessionDialog.close();
+    await saveStructure();
+  }catch{sessionStatus.textContent='ติดต่อระบบไม่ได้ การแก้ไขยังอยู่';}
+  finally{signingIn=false;submit.disabled=false;}
+});
+async function saveStructure(){
+  if(literalEdit&&!finishPaperLiteral(true))return;
+  if((!isDirty()&&!pendingSave)||isSaving||hasConflict||draft.readOnly||!!invalidInspector)return;
+  const started=performance.now(), keep=selection?.ref;
+  isSaving=true;refreshButtons();
+  status.textContent='กำลังตรวจโครงกับ Core และบันทึก…';
+  try{
+    const attempt=pendingSave=draftSaveRequest(pendingSave,templateId?endpoint+'/structure':editorApi,
+      templateId?'PUT':'POST',draft.definition,draft.revision);
+    const response=await fetch(attempt.url,{method:attempt.method,headers:{'Content-Type':'application/json',...editorAccountHeaders},
+      body:attempt.body,signal:AbortSignal.timeout(20000)});
+    if(response.status===401){resumeEditorSession();return;}
+    if(!draftSaveNeedsRetry(response.status))pendingSave=undefined;
+    if(company&&(response.status===403||response.status===404)){
+      stopCompanyEditing();return;
+    }
+    const result=await response.json() as ServiceReply;
+    if(response.status===409&&result.issues?.[0]?.code==='STALE_CURRENT'){
+      hasConflict=true;conflict.hidden=false;q<HTMLDetailsElement>('advanced-details').open=true;status.textContent='มีฉบับใหม่กว่า · การแก้โครงในหน้านี้ยังอยู่';return;
+    }
+    const issue=result.issues?.[0];
+    if(response.status===409&&attempt.method==='POST'&&issue?.code==='TEMPLATE_IDENTITY_CONFLICT'&&issue.path==='docKey'){
+      status.textContent='บันทึกร่างไม่ได้ · กรุณาใช้รหัสโครงอื่น';
+      recoverDraftKey();
+      return;
+    }
+    if(!response.ok||!result.ok||!result.value?.definition||
+      (attempt.method==='PUT'&&result.value.templateId!==templateId)){
+      status.textContent=issue&&!pendingSave?'Core ไม่รับโครงนี้ · '+issue.code+' · '+(issue.path??''):'ยังยืนยันผลบันทึกไม่ได้ · กดลองบันทึกอีกครั้ง';
+      return;
+    }
+    const newer=draftChangedAfterRequest(attempt,draft.definition);
+    pendingSave=undefined;
+    if(attempt.method==='POST'){
+      templateId=result.value.templateId;endpoint=editorApi+'/'+encodeURIComponent(templateId);
+      historyReplaceDraft(templateId);
+    }
+    if(!newer)localParagraphInput.clear();
+    history.length=0;savedDefinition=result.value.definition;cancelPreview();
+    const definition=newer?{...draft.definition,templateId:result.value.templateId,
+      ...(result.value.docKey?{docKey:result.value.docKey}:{})}:savedDefinition;
+    await readSectionBackgrounds().catch(()=>{sectionBackgroundEnabled=false;sectionBackgrounds={};});
+    showDraft({...result.value,definition,excelPreview:result.value.excelPreview??draft.excelPreview,importSample:draft.importSample,importImages:draft.importImages},keep);
+    if(showingPreview)openPreview();
+    status.textContent=newer?'ยืนยันการบันทึกครั้งก่อนแล้ว · ยังมีการแก้ไขใหม่ที่ต้องบันทึก':'บันทึกร่างแล้ว · ครั้งที่ '+draft.revision;
+    afterPaint('flowdoc:structure-save',started,{revision:draft.revision});
+  }catch{status.textContent='ยังยืนยันผลบันทึกไม่ได้ · กดลองบันทึกอีกครั้ง';}
+  finally{isSaving=false;refreshButtons();}
+}
+saveDraft.addEventListener('click',()=>void saveStructure());
+async function readDraft() {
+  const response=await fetch(paperVersion?endpoint+'/versions/'+encodeURIComponent(paperVersion):endpoint,{headers:{...sharedPreviewHeaders,...editorAccountHeaders},signal:AbortSignal.timeout(15000)});
+  workingPreviewEnabled=response.headers.get('X-FlowDoc-Working-Preview')==='1';
+  cellRulesEnabled=response.headers.get('X-FlowDoc-Cell-Rules')==='1';
+  if(sharedPreview&&response.status===410)throw Error(shareUnavailable);
+  const reply=await response.json() as ServiceReply;
+  if(!response.ok||!reply.ok||!reply.value||(!sharedPreview&&reply.value.templateId!==templateId)||
+    reply.value.definition.nodeModelVersion!==20||!reply.value.definition.sections.length)throw Error('Draft unavailable');
+  if(sharedPreview&&reply.expiresAt){
+    const time=new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short'}).format(new Date(reply.expiresAt));
+    q('revision').textContent='Revision '+reply.value.revision+' · ลิงก์ใช้ได้ถึง '+time;
+  }
+  return reply.value;
+}
+function cancelPreview() {
+  layoutRecoveryButton.hidden=true;
+  stopScheduledServicePreview();
+  setWaitingPaperField();
+  authoritativePreview=undefined;authoritativeTrial=undefined;nextServicePreview=undefined;disposePreviewWorker();clearEditingPages();renderedTrial=undefined;
+  issuePreviewId=undefined;
+  pendingPreview?.abort();pendingPreview=undefined;
+  closePaperEdit();
+  resetPreviewPages();paperInteractionBlocked=false;jump.disabled=true;
+  preview=undefined;trialBase=undefined;previewPaper.replaceChildren();
+  delete previewPaper.dataset.revision;
+  delete previewPaper.dataset.run;
+  q('page-number').textContent='';
+  previewUtils.hidden=true;previewPageNavigation.hidden=true;
+  previous.disabled=true;next.disabled=true;
+}
+async function load() {
+  if(isLoading)return;
+  isLoading=true;
+  const started=performance.now();
+  q<HTMLButtonElement>('reload').disabled=true;
+  try{
+    const data=await readDraft();
+    cancelPreview();
+    pendingSave=undefined;hasConflict=false;localParagraphInput.clear();history.length=0;savedDefinition=data.definition;conflict.hidden=true;
+    if(sharedPreview){
+      templateId=data.templateId;draft=data;title.textContent=data.name;
+      changeMode('preview');return;
+    }
+    if(paperOnly){
+      if(!paperVersion){
+        const assets=paperCover?readBackgroundAssets():readSectionBackgrounds();
+        await assets.catch(()=>{sectionBackgrounds={};});
+      }
+      const readOnlyDraft={...data,readOnly:true};
+      if(paperCover){
+        draft=readOnlyDraft;
+        paper.replaceChildren(drawSectionPaper(outline(data.definition.sections[0])));
+        editor.hidden=false;
+        document.body.dataset.revision=String(data.revision);
+      }else showDraft(readOnlyDraft);
+      paper.inert=true;paper.classList.remove('show-guides');
+      fitMode=paperCover||new URLSearchParams(location.search).get('fit')==='page'?'page':'width';fitPaper();
+      await document.fonts.ready;fitPaper();
+      // Allow one laid-out paper frame before the parent removes its cover.
+      if(window.parent!==window)await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+      window.parent.postMessage({type:'flowdoc-paper-ready',revision:data.revision,fingerprint:data.fingerprint},location.origin);return;
+    }
+    const openForReview=!draft&&company&&data.readOnly&&data.canReview;
+    const openForPreview=directPreview&&data.revision>0;
+    previewInputsPending=true;
+    showDraft(data);
+    delete document.body.dataset.editorOpening;
+    let fromCard=0;
+    try{
+      fromCard=Number(sessionStorage.getItem('flowdoc:open:'+templateId));
+      sessionStorage.removeItem('flowdoc:open:'+templateId);
+    }catch{/* Storage can be unavailable while the editor is still usable. */}
+    afterPaint('flowdoc:open-definition',started,{revision:data.revision});
+    const offset=fromCard-performance.timeOrigin;
+    if(fromCard&&offset<=started&&started-offset<20000)afterPaint('flowdoc:open-from-library',offset<0?0:offset,{revision:data.revision,navigationMs:offset<0?-offset:0});
+    void readDraftContext();
+    previewTab.setAttribute('aria-busy','true');
+    previewTab.title='กำลังเตรียมพื้นหลังและข้อมูลตัวอย่าง';
+    const prepareTimer=window.setTimeout(()=>{previewTab.dataset.preparing='';},180);
+    // Background assets and preview values are secondary to editing the definition.
+    void readPublicationAccess().then(()=>{if(selection?.type==='section')showActions(selection);}).catch(()=>{});
+    const backgrounds=readBackgroundAssets().catch(()=>{}).then(()=>{
+      updateSheetBackgrounds();
+      if(selection?.type==='section')showActions(selection);
+    });
+    const sample=company&&data.excelPreview?fetch(endpoint+'/temporary-data',{cache:'no-store',signal:AbortSignal.timeout(8000)})
+      .then(async response=>{if(response.ok){
+        const values=await response.json();draft.importSample=values.importSample;draft.importImages=values.importImages;
+      }}).catch(()=>{status.textContent='โหลดข้อมูลตัวอย่างไม่ได้ ยังแก้โครงได้';}):undefined;
+    if(data.importSourcePages)q<HTMLDetailsElement>('variable-panel').open=true;
+    try{await Promise.all([backgrounds,sample]);}
+    finally{
+      window.clearTimeout(prepareTimer);
+      previewInputsPending=false;
+      previewTab.removeAttribute('aria-busy');
+      previewTab.removeAttribute('data-preparing');
+      previewTab.removeAttribute('title');
+    }
+    refreshButtons();
+    if(!previewTab.disabled&&(openForPreview||openForReview&&draft.canReview))changeMode('preview');
+    else if(directPreview){previewStatus.textContent='บันทึกโครงก่อนเปิด Preview';}
+    else if(showingPreview)openPreview();
+  }catch(error){
+    if(sharedPreview){
+      title.textContent='เปิด Preview ไม่ได้';
+      status.textContent=error instanceof Error&&error.message===shareUnavailable?shareUnavailable:'โหลด Preview ไม่สำเร็จ กรุณาลองใหม่';
+    }else{
+      q('retry-draft').hidden=paperOnly;
+      status.textContent=readPreviewRequested?'เปิด Preview ไม่ได้ กรุณาลองใหม่หรือกลับรายละเอียดโครงเอกสาร':'เปิดร่างไม่ได้ กรุณาลองอีกครั้ง';
+      if(paperOnly)window.parent.postMessage({type:'flowdoc-paper-failed'},location.origin);
+    }
+  }finally{
+    delete document.body.dataset.editorOpening;
+    isLoading=false;q<HTMLButtonElement>('reload').disabled=false;
+  }
+}
+function svg(name: string, attrs: Record<string,string|number>) {
+  const item=document.createElementNS('http://www.w3.org/2000/svg',name);
+  for(const [key,value] of Object.entries(attrs))item.setAttribute(key,String(value));
+  return item;
+}
+const color=(value:string)=>value.startsWith('#')?value:'#'+value;
+const assetUrl=(id:string,run?:string)=>previewEndpoint()+(run?'/preview-runs/'+encodeURIComponent(run)+'/assets/':'/preview-assets/')+encodeURIComponent(id);
+const guestImages=new Map<string,string>();
+async function readyImages(page:DrawPage,run?:string){
+  if(sharedPreview){
+    const ids=[...new Set((page.sampleImages??[]).flatMap(image=>image.resourceId?[image.resourceId]:[]))];
+    for(const id of ids){
+      if(guestImages.has(id))continue;
+      const response=await fetch(assetUrl(id,run),{headers:sharedPreviewHeaders,signal:AbortSignal.timeout(15000)});
+      if(!response.ok)throw Error('Preview asset unavailable');
+      const url=URL.createObjectURL(await response.blob());
+      const asset=new Image();asset.src=url;
+      try{await asset.decode();}catch(error){URL.revokeObjectURL(url);throw error;}
+      if(guestImages.has(id))URL.revokeObjectURL(url);
+      else guestImages.set(id,url);
+      if(guestImages.size>64){
+        const first=guestImages.keys().next().value!;
+        URL.revokeObjectURL(guestImages.get(first)!);guestImages.delete(first);
+      }
+    }
+    return;
+  }
+  const urls=[...new Set((page.sampleImages??[]).flatMap(image=>image.resourceId?[assetUrl(image.resourceId,run)]:[]))];
+  for(let i=0;i<urls.length;i+=4)await Promise.all(urls.slice(i,i+4).map(url=>{
+    const asset=new Image();asset.src=url;return asset.decode();
+  }));
+}
+function visitBorderStrokes(page:DrawPage,stroke:(x1:number,y1:number,x2:number,y2:number,width:number,color:string,dash:number[],cap:CanvasLineCap)=>void){
+  for(const b of page.borders??[]){
+    const w=b.widthPt,style=b.style??'single';
+    const dx=b.x2Pt-b.x1Pt,dy=b.y2Pt-b.y1Pt,length=Math.hypot(dx,dy);
+    if(!length)continue;
+    const paint=(weight:number,offset=0,dash:number[]=[],cap:CanvasLineCap='butt')=>{
+      const x=-dy/length*offset,y=dx/length*offset;
+      stroke(b.x1Pt+x,b.y1Pt+y,b.x2Pt+x,b.y2Pt+y,weight,color(b.color),dash,cap);
+    };
+    const dash=(a:number,b:number)=>[a*w,b*w];
+    if(style==='double'){paint(w,-w);paint(w,w);}
+    else if(style==='thickThinWideGap'){paint(.6*w,-.2*w,dash(4,12));paint(.2*w,.4*w,dash(4,12));}
+    else if(style==='dashed')paint(w,0,dash(3,2));
+    else if(style==='dotted')paint(w,0,dash(0,2),'round');
+    else if(style==='dashSmallGap')paint(.96*w,0,dash(3.2,1.6));
+    else paint(w);
+  }
+}
+function paintBorders(sheet:SVGElement,page:DrawPage){
+  visitBorderStrokes(page,(x1,y1,x2,y2,width,ink,dash,cap)=>{
+    sheet.append(svg('line',{x1,y1,x2,y2,stroke:ink,'stroke-width':width,
+      ...(dash.length?{'stroke-dasharray':dash.join(' ')}:{}),...(cap==='round'?{'stroke-linecap':cap}:{})}));
+  });
+}
+const canvasInk=new WeakMap<Element,(occurrence?:string)=>void>();
+function canvasSurface(page:DrawPage,cssWidth:number,sheet:SVGElement){
+  // Keep the experiment on pages whose paint is entirely described by Engine geometry.
+  if(!page.glyphs||page.lines.some(line=>!line.glyphUses)||(page.sampleImages??[]).some(image=>image.resourceId))return;
+  const canvas=element('canvas'),context=canvas.getContext('2d');
+  if(!context)return;
+  const ctx=context;
+  const ratio=Math.min(cssWidth*devicePixelRatio/page.widthPt,Math.sqrt(1_400_000/(page.widthPt*page.heightPt)));
+  canvas.width=Math.max(1,Math.floor(page.widthPt*ratio));canvas.height=Math.max(1,Math.floor(page.heightPt*ratio));
+  const scaleX=canvas.width/page.widthPt,scaleY=canvas.height/page.heightPt;
+  canvas.setAttribute('aria-hidden','true');
+  const surface=element('div');surface.className='preview-canvas-surface';surface.append(canvas,sheet);
+  const glyphs=new Map(Object.entries(page.glyphs).map(([id,path])=>[id,new Path2D(path)]));
+  const editable=new Set(page.lines.flatMap(line=>line.edit?[line.edit.occurrence]:[]));
+  let hidden:string|undefined,painted=false;
+  function paint(occurrence?:string){
+    const active=occurrence&&editable.has(occurrence)?occurrence:undefined;
+    if(painted&&active===hidden)return;
+    hidden=active;painted=true;
+    ctx.setTransform(scaleX,0,0,scaleY,0,0);
+    ctx.fillStyle=color(page.backgroundColor);ctx.fillRect(0,0,page.widthPt,page.heightPt);
+    for(const f of page.fills??[]){
+      ctx.fillStyle=color(f.color);ctx.fillRect(f.xPt,f.yPt,f.widthPt,f.heightPt);
+    }
+    visitBorderStrokes(page,(x1,y1,x2,y2,width,ink,dash,cap)=>{
+      ctx.strokeStyle=ink;ctx.lineWidth=width;ctx.lineCap=cap;ctx.setLineDash(dash);
+      ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+    });
+    for(const line of page.lines){
+      if(active&&line.edit?.occurrence===active)continue;
+      ctx.fillStyle=color(line.color);
+      const scale=line.scale??1;
+      for(const [glyph,x,y] of line.glyphUses!){
+        const path=glyphs.get(glyph);
+        if(!path)continue;
+        ctx.setTransform(scale*scaleX,0,0,-scale*scaleY,x*scaleX,y*scaleY);ctx.fill(path);
+      }
+    }
+    ctx.setTransform(scaleX,0,0,scaleY,0,0);
+    for(const image of page.sampleImages??[])if(image.color){
+      ctx.fillStyle=color(image.color);ctx.fillRect(image.xPt,image.yPt,image.widthPt,image.heightPt);
+    }
+  }
+  canvasInk.set(surface,paint);
+  return surface;
+}
+const trialPaperValue=q<HTMLTextAreaElement>('trial-paper-value');
+const paperMarkers=q('trial-paper-markers');
+const paperCaret=element('span');paperCaret.className='paper-caret';
+let trialForm:ReturnType<typeof mountTrial>|undefined;
+let paperInteractionBlocked=false;
+let renderedTrial:Trial|undefined;
+let editingPages:{revision:number;trial:Trial;indexes:Set<number>;current:()=>boolean}|undefined;
+const committedSheets=new Map<number,Element|null>();
+function clearEditingPages(){
+  committedSheets.clear();
+  editingPages=undefined;
+  delete previewPaper.dataset.editingRun;
+}
+type PaperInputRun=NonNullable<ReturnType<typeof recordPaperEdit>>;
+type PaperEdit={key:string;occurrence:string;pageIndex:number;affinity:'before'|'after';inputRun?:PaperInputRun;composing:boolean;previous?:TrialTab;next?:TrialTab};
+type PaperHit={element:SVGElement;edit:PreviewEdit;pageIndex:number;width:number;left:number;stops:[number,number][]};
+let paperEdit:PaperEdit|undefined,paperPositionFrame=0;
+let paperDrag:{pointer:number;owner:PaperEdit;anchor:number}|undefined;
+let paperBeforeInput:{owner:PaperEdit;type:string;value:string;offset:number}|undefined;
+const trialHits=new WeakMap<Element,PaperHit>();
+const hitsBySheet=new WeakMap<Element,Map<string,PaperHit[]>>();
+function textTrialValue(trial:Trial|undefined,key:string){
+  let value:unknown=trial;
+  for(const part of JSON.parse(key) as (string|number)[]){
+    value=value&&typeof value==='object'&&Object.hasOwn(value,part)?(value as Record<string|number,unknown>)[part]:undefined;
+  }
+  return typeof value==='string'?value.replace(/\r\n?/g,'\n'):undefined;
+}
+function paintedPaperValue(key:string,index?:number){
+  return textTrialValue(index!==undefined&&editingPages?.indexes.has(index)?editingPages.trial:renderedTrial,key);
+}
+function paperOffsets(key:string,input:string,index=paperEdit?.pageIndex){
+  const run=paperEdit?.key===key?paperEdit.inputRun:undefined;
+  return paperOffsetMap(paintedPaperValue(key,index)??input,input,run?.value===input?run:undefined);
+}
+function pagePaperHits(index:number){
+  const surface=pageSlots[index]?.firstElementChild;
+  const sheet=surface instanceof SVGElement?surface:surface?.querySelector('svg');
+  return sheet?hitsBySheet.get(sheet):undefined;
+}
+function editingLines(occurrence:string){
+  return [...mountedPages].sort((a,b)=>a-b).flatMap(index=>pagePaperHits(index)?.get(occurrence)??[]);
+}
+function paperAffinity(edit:PreviewEdit,offset:number){
+  return offset===edit.end&&offset>edit.start?'before':'after';
+}
+function refreshPaperTabStops(){
+  const seen=new Set<string>();
+  for(const index of [...mountedPages].sort((a,b)=>a-b)){
+    for(const [occurrence,[first]] of pagePaperHits(index)??[]){
+      const tabindex=seen.has(occurrence)?'-1':'0';
+      if(first.element.getAttribute('tabindex')!==tabindex)first.element.setAttribute('tabindex',tabindex);
+      seen.add(occurrence);
+    }
+  }
+}
+function restorePaperHitFocus(previous:PaperHit|undefined){
+  if(!previous||previous.element.isConnected||document.activeElement!==document.body)return;
+  const hit=pagePaperHits(previous.pageIndex)?.get(previous.edit.occurrence)?.[0];
+  (hit?.element??editLayout).focus({preventScroll:true});
+}
+function caretX(hit:PaperHit,offset:number){
+  let point=hit.stops[0][0];
+  for(const [x,start] of hit.stops){
+    if(start>offset)break;
+    point=x;
+  }
+  return Math.max(0,Math.min(hit.width,hit.left+point));
+}
+function pointOffset(hit:PaperHit,x:number){
+  for(const [index,[left,offset]] of hit.stops.entries()){
+    const right=hit.stops[index+1]?.[0];
+    if(right===undefined||x<hit.left+(left+right)/2)return offset;
+  }
+  return hit.edit.end;
+}
+function hitOffset(hit:PaperHit,clientX:number){
+  const bounds=hit.element.getBoundingClientRect();
+  return pointOffset(hit,(clientX-bounds.left)*hit.width/bounds.width);
+}
+function positionPaperEditor(follow=false){
+  if(paperPositionFrame){cancelAnimationFrame(paperPositionFrame);paperPositionFrame=0;}
+  const edit=paperEdit;
+  previewPaper.classList.toggle('editing-exact-field',!!edit&&!canvasPreview);
+  trialPaperValue.classList.toggle('worker-caret',!!edit);
+  delete paperMarkers.dataset.pageIndex;
+  if(!edit||!showingPreview){paperMarkers.replaceChildren();return;}
+  const lines=editingLines(edit.occurrence);
+  const offsets=paperOffsets(edit.key,trialPaperValue.value);
+  const start=offsets.toPaper(trialPaperValue.selectionStart),end=offsets.toPaper(trialPaperValue.selectionEnd);
+  const cursor=trialPaperValue.selectionDirection==='backward'?start:end;
+  const caret:PaperHit|undefined=paperCaretLine(lines,cursor,edit.pageIndex,edit.affinity);
+  if(!caret){paperMarkers.replaceChildren();return;}
+  if(follow&&document.activeElement===trialPaperValue){
+    const bounds=caret.element.getBoundingClientRect();
+    if(bounds.top<0||bounds.bottom>innerHeight)caret.element.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+  }
+  paperMarkers.dataset.pageIndex=String(caret.pageIndex);
+  edit.pageIndex=caret.pageIndex;
+  edit.previous=caret.edit.previous;edit.next=caret.edit.next;
+  const caretBounds=caret.element.getBoundingClientRect();
+  const left=caretBounds.left+caretX(caret,cursor)*caretBounds.width/caret.width;
+  function place(target:HTMLElement,x:number,y:number,height:number){
+    const style=target.style,screenX=x+'px',screenY=y+'px',lineHeight=height+'px';
+    if(style.left!==screenX)style.left=screenX;
+    if(style.top!==screenY)style.top=screenY;
+    if(style.height!==lineHeight)style.height=lineHeight;
+  }
+  place(trialPaperValue,left,Math.max(0,Math.min(innerHeight-1,caretBounds.top)),1);
+  if(start===end){
+    if(caretBounds.bottom<=0||caretBounds.top>=innerHeight){paperMarkers.replaceChildren();return;}
+    place(paperCaret,left,caretBounds.top,caretBounds.height);
+    if(paperMarkers.firstElementChild!==paperCaret||paperMarkers.childElementCount!==1)paperMarkers.replaceChildren(paperCaret);
+    return;
+  }
+  const marks=document.createDocumentFragment();
+  function mark(hit:PaperHit,from:number,to:number){
+    const bounds=hit.element.getBoundingClientRect();
+    const scale=bounds.width/hit.width;
+    const x=caretX(hit,from),left=bounds.left+x*scale;
+    if(bounds.bottom<=0||bounds.top>=innerHeight)return;
+    const span=element('span');
+    place(span,left,bounds.top,bounds.height);
+    span.style.width=(caretX(hit,to)-x)*scale+'px';
+    marks.append(span);
+  }
+  for(const hit of lines){
+    if(hit.edit.end>start&&hit.edit.start<end)mark(hit,Math.max(start,hit.edit.start),Math.min(end,hit.edit.end));
+  }
+  if(caretBounds.bottom>0&&caretBounds.top<innerHeight){
+    place(paperCaret,left,caretBounds.top,caretBounds.height);marks.append(paperCaret);
+  }
+  paperMarkers.replaceChildren(marks);
+}
+function schedulePaperPosition(){
+  if(!paperEdit||paperPositionFrame)return;
+  paperPositionFrame=requestAnimationFrame(()=>{paperPositionFrame=0;positionPaperEditor();});
+}
+function beginPaperEdit(edit:PreviewEdit,offset:number|'end',index:number){
+  if(paperInteractionBlocked)return;
+  const value=trialForm?.read(edit.key);
+  if(value===undefined)return;
+  paperEdit={key:edit.key,occurrence:edit.occurrence,pageIndex:index,affinity:offset==='end'?'before':paperAffinity(edit,offset),
+    composing:false,previous:edit.previous,next:edit.next};
+  if(trialPaperValue.value!==value)trialPaperValue.value=value;
+  const label=trialForm?.reveal(edit.key);if(label)void locateFormField(edit.key,label,false,index);
+  trialPaperValue.setAttribute('aria-label',label?'พิมพ์บนกระดาษ · '+label:'พิมพ์บนกระดาษ');
+  trialPaperValue.hidden=false;
+  const caret=offset==='end'?value.length:paperOffsets(edit.key,value,index).toInput(offset);
+  trialPaperValue.setSelectionRange(caret,caret);
+  positionPaperEditor();
+  trialPaperValue.focus({preventScroll:true});
+}
+function closePaperEdit(){
+  trialForm?.flushPaperValue();
+  paperEdit=undefined;paperDrag=undefined;paperBeforeInput=undefined;trialPaperValue.hidden=true;
+  positionPaperEditor();
+}
+function leavePaperEdit(active:PaperEdit,tabBoundary=false){
+  const lines=editingLines(active.occurrence);
+  const primary=lines.find(hit=>hit.element.getAttribute('tabindex')==='0');
+  const hit=tabBoundary?primary:lines.find(hit=>hit.pageIndex===active.pageIndex)??primary;
+  closePaperEdit();
+  (hit?.element??editLayout).focus({preventScroll:true});
+}
+function syncPaperEdit(composing:boolean,direction?:TrialTailDirection){
+  if(!paperEdit)return;
+  const active=paperEdit,{key,occurrence}=active,value=trialPaperValue.value;
+  const fallback={key,occurrence,pageIndex:active.pageIndex,offset:trialPaperValue.selectionStart};
+  const readFocus=()=>paperEdit===active?{...fallback,pageIndex:active.pageIndex,offset:trialPaperValue.selectionStart}:fallback;
+  stopScheduledServicePreview();
+  setWaitingPaperField();
+  trialForm?.write(key,value,readFocus,composing,direction);
+  // During a multi-page edit, undo to the committed value can reuse the
+  // mounted sheets in the input event, even if another keystroke follows it.
+  const canUndo=editingPages?.current()&&renderedTrial&&
+    trialValueChanges(renderedTrial,editingPages.trial,new Set([key]))?.length===1;
+  let previous:unknown=renderedTrial;
+  if(canUndo)for(const part of JSON.parse(key))previous=(previous as Record<string,unknown>)?.[part];
+
+  if(canUndo&&previous===value){
+    restoreCommittedSheets();
+    positionPaperEditor(true);
+    reportPage(active.pageIndex);
+    pumpPages();
+  }else restorePreviousEdit(active,value);
+  schedulePaperPosition();
+  if(!previewStatus.textContent?.startsWith('กำลังจัดหน้า'))previewStatus.textContent='กำลังจัดหน้าตามข้อความที่พิมพ์…';
+}
+trialPaperValue.addEventListener('compositionstart',()=>{
+  if(paperEdit){paperEdit.composing=true;paperEdit.inputRun=undefined;}
+});
+trialPaperValue.addEventListener('beforeinput',event=>{
+  const {isComposing,inputType}=event as InputEvent;
+  const {selectionStart,selectionEnd,value}=trialPaperValue;
+  paperBeforeInput=paperEdit&&!isComposing&&!paperEdit.composing&&selectionStart===selectionEnd
+    ?{owner:paperEdit,type:inputType,value,offset:selectionStart}:undefined;
+});
+trialPaperValue.addEventListener('input',event=>{
+  const {isComposing,inputType}=event as InputEvent;
+  const before=paperBeforeInput;paperBeforeInput=undefined;
+  if(paperEdit){
+    const {selectionStart,selectionEnd,value}=trialPaperValue;
+    paperEdit.inputRun=before?.owner===paperEdit&&before.type===inputType&&selectionStart===selectionEnd
+      ?recordPaperEdit(paperEdit.inputRun,inputType,before.value,before.offset,value,selectionStart):undefined;
+    if(!isComposing&&!paperEdit.composing){
+      if(inputType.startsWith('insert'))paperEdit.affinity=inputType==='insertLineBreak'?'after':'before';
+      else if(inputType==='deleteContentBackward')paperEdit.affinity='after';
+    }
+  }
+  syncPaperEdit(Boolean(paperEdit?.composing||isComposing),trialTailDirection(trialPaperValue,inputType));
+});
+trialPaperValue.addEventListener('compositionend',()=>{
+  if(!paperEdit)return;
+  paperEdit.composing=false;syncPaperEdit(false);
+});
+async function tabOnPaper(active:PaperEdit,direction:'previous'|'next',stop:TrialTab){
+  const {value,selectionStart,selectionEnd}=trialPaperValue;
+  const stillEditing=()=>paperEdit===active&&document.activeElement===trialPaperValue&&
+    trialPaperValue.value===value&&trialPaperValue.selectionStart===selectionStart&&trialPaperValue.selectionEnd===selectionEnd;
+  const before=preview;
+  await ensurePage(stop.pageIndex);
+  if(!stillEditing())return;
+  const target=active[direction];
+  if(!target)return;
+  if(preview!==before||target.pageIndex!==stop.pageIndex||target.occurrence!==stop.occurrence){
+    await ensurePage(target.pageIndex);
+    if(!stillEditing()||active[direction]?.pageIndex!==target.pageIndex||active[direction]?.occurrence!==target.occurrence)return;
+  }
+  const hit=pagePaperHits(target.pageIndex)?.get(target.occurrence)?.[0];
+  if(!hit?.element.isConnected||paperInteractionBlocked||trialForm?.read(hit.edit.key)===undefined)return;
+  trialForm.flushPaperValue();
+  hit.element.scrollIntoView({block:'nearest',inline:'nearest'});
+  beginPaperEdit(hit.edit,hit.edit.start,target.pageIndex);
+  reportPage(target.pageIndex);
+}
+function selectPaperRange(anchor:number,offset:number){
+  trialPaperValue.setSelectionRange(Math.min(anchor,offset),Math.max(anchor,offset),offset<anchor?'backward':'forward');
+  positionPaperEditor();
+}
+trialPaperValue.addEventListener('keydown',event=>{
+  if(!paperEdit||paperEdit.composing||event.isComposing)return;
+  if(event.key==='Escape'){event.preventDefault();leavePaperEdit(paperEdit);return;}
+  if(event.key==='Tab'){
+    const direction=event.shiftKey?'previous':'next',stop=paperEdit[direction];
+    if(stop){event.preventDefault();void tabOnPaper(paperEdit,direction,stop);}
+    else leavePaperEdit(paperEdit,true);
+    return;
+  }
+  if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&['ArrowLeft','ArrowRight'].includes(event.key))
+    paperEdit.affinity=event.key==='ArrowLeft'?'after':'before';
+  if(!trialPaperValue.classList.contains('worker-caret')||event.ctrlKey||event.metaKey||event.altKey||!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
+  event.preventDefault();
+  const lines=editingLines(paperEdit.occurrence),offsets=paperOffsets(paperEdit.key,trialPaperValue.value);
+  const {selectionStart:start,selectionEnd:end,selectionDirection:direction}=trialPaperValue;
+  const offset=offsets.toPaper(direction==='backward'?start:end);
+  const line:PaperHit|undefined=paperCaretLine(lines,offset,paperEdit.pageIndex,paperEdit.affinity);
+  if(!line)return;
+  const adjacent=lines[lines.indexOf(line)+(event.key==='ArrowUp'?-1:1)];
+  const target=event.key==='Home'||event.key==='End'?line:adjacent??line;
+  const next=event.key==='Home'?line.edit.start:event.key==='End'?line.edit.end:
+    adjacent?pointOffset(adjacent,caretX(line,offset)):offset;
+  paperEdit.pageIndex=target.pageIndex;paperEdit.affinity=paperAffinity(target.edit,next);
+  const input=offsets.toInput(next);
+  selectPaperRange(event.shiftKey?(direction==='backward'?end:start):input,input);
+});
+trialPaperValue.addEventListener('blur',closePaperEdit);
+trialPaperValue.addEventListener('select',schedulePaperPosition);
+document.addEventListener('selectionchange',schedulePaperPosition);
+window.addEventListener('resize',schedulePaperPosition);
+window.addEventListener('scroll',event=>{if(event.target!==trialPaperValue)schedulePaperPosition();},true);
+window.addEventListener('pointermove',event=>{
+  if(!paperDrag||event.pointerId!==paperDrag.pointer||paperEdit!==paperDrag.owner)return;
+  const element=document.elementFromPoint(event.clientX,event.clientY),hit=element&&trialHits.get(element);
+  if(hit?.edit.occurrence!==paperEdit.occurrence)return;
+  const position=hitOffset(hit,event.clientX);
+  paperEdit.pageIndex=hit.pageIndex;paperEdit.affinity=paperAffinity(hit.edit,position);
+  const offset=paperOffsets(paperEdit.key,trialPaperValue.value).toInput(position);
+  selectPaperRange(paperDrag.anchor,offset);
+});
+function endPaperDrag(event:PointerEvent){
+  if(paperDrag?.pointer===event.pointerId)paperDrag=undefined;
+}
+window.addEventListener('pointerup',endPaperDrag);
+window.addEventListener('pointercancel',endPaperDrag);
+const markSources=new WeakMap<SVGElement,DrawPage>();
+let formSelection:{key:string;label:string}|undefined;
+let waitingPaperField:string|undefined;
+function setWaitingPaperField(key?:string){
+  if(waitingPaperField===key)return;
+  waitingPaperField=key;
+  for(const mark of previewPaper.querySelectorAll<SVGElement>('[data-mark-key]'))
+    mark.toggleAttribute('data-pending',key!==undefined&&mark.dataset.markKey===key);
+}
+function drawFormSelection(sheet:SVGElement){
+  sheet.querySelectorAll('.form-field-mark').forEach(mark=>mark.remove());
+  if(printAccurate||!formSelection)return;
+  const {key}=formSelection;
+  const geometry=markSources.get(sheet);
+  const hits=sheet.querySelectorAll<SVGRectElement>('[data-trial-key="'+CSS.escape(key)+'"]');
+  const fields=new Map<string,{xPt:number;yPt:number;widthPt:number;heightPt:number}[]>();
+  for(const hit of hits){
+    const occurrence=hit.dataset.trialOccurrence!;
+    if(!fields.has(occurrence))fields.set(occurrence,[]);
+    fields.get(occurrence)!.push({xPt:hit.x.baseVal.value,yPt:hit.y.baseVal.value,widthPt:hit.width.baseVal.value,heightPt:hit.height.baseVal.value});
+  }
+  for(const [occurrence,boxes] of fields){
+    const group=svg('g',{'aria-hidden':'true'});
+    group.classList.add('form-field-mark');group.dataset.markKey=key;group.dataset.fieldFrame=occurrence;
+    group.toggleAttribute('data-pending',waitingPaperField===key);
+    const neighbors=[...(geometry?.lines??[]).filter(line=>line.edit?.occurrence!==occurrence),...(geometry?.sampleImages??[])];
+    const box=paperFieldBox(boxes,neighbors);
+    if(box){
+      group.append(svg('rect',{x:box.xPt,y:box.yPt,width:box.widthPt,height:box.heightPt,
+        rx:.6,class:'field-frame-box'}));
+    }else{
+      const shape=paperFieldShape(boxes);
+      group.append(svg('path',{d:shape.outline,class:'field-frame-outline'}));
+    }
+    sheet.append(group);
+  }
+  const marks=fields.size?[]:(geometry?.formMarks??[]).filter(mark=>mark.keys.includes(key));
+  for(const mark of marks){
+    const box=svg('rect',{x:mark.xPt-1,y:mark.yPt-1,width:Math.max(9,mark.widthPt)+2,
+      height:Math.max(6,mark.heightPt)+2,rx:1,'aria-hidden':'true'});
+    box.classList.add('form-field-mark');box.dataset.markKey=key;
+    box.toggleAttribute('data-pending',waitingPaperField===key);sheet.append(box);
+  }
+}
+async function locateFormField(key:string,label:string,scroll=true,fromPage=pageIndex){
+  if(printAccurate)return;
+  formSelection={key,label};
+  const result=preview;
+  const status=q('trial-location');
+  if(!result)return;
+  const pageFromIndex=result.fieldPages?.[key];
+  let target:number|undefined;
+  for(const index of [...mountedPages].sort((a,b)=>Math.abs(a-fromPage)-Math.abs(b-fromPage))){
+    const sheet=pageSlots[index]?.querySelector('svg[aria-label]');
+    if(sheet instanceof SVGElement){
+      drawFormSelection(sheet);
+      if(target===undefined&&sheet.querySelector('.form-field-mark'))target=index;
+    }
+  }
+  target??=pageFromIndex;
+  if(target===undefined){
+    status.textContent=label+' · ยังไม่มีตำแหน่งบนหน้าที่จัดแล้ว';
+    return;
+  }
+  if(!await ensurePage(target)||preview!==result||formSelection?.key!==key||!showingPreview)return;
+  const sheet=pageSlots[target].querySelector('svg[aria-label]');
+  if(!(sheet instanceof SVGElement))return;
+  drawFormSelection(sheet);
+  const mark=sheet.querySelector('.form-field-mark');
+  if(!mark){status.textContent=label+' · ยังไม่มีตำแหน่งบนหน้าที่จัดแล้ว';return;}
+  status.textContent=label+' · หน้า '+(target+1);
+  if(scroll){
+    const box=mark.getBoundingClientRect(),viewport=previewPaper.getBoundingClientRect();
+    const top=box.top<viewport.top||box.bottom>viewport.bottom
+      ? (box.top+box.bottom-viewport.top-viewport.bottom)/2 : 0;
+    const left=box.left<viewport.left ? box.left-viewport.left
+      : box.right>viewport.right ? box.right-viewport.right : 0;
+    if(top||left)previewPaper.scrollBy({top,left,behavior:'instant'});
+    reportPage(target);
+  }
+}
+type GlyphInk={signature:string;node:SVGElement};
+type PaperInkLayer={shell:string;layer:SVGElement;runs:GlyphInk[]};
+const glyphInkBySheet=new WeakMap<SVGElement,PaperInkLayer>();
+function paperInkShell(page:DrawPage){
+  return JSON.stringify([page.widthPt,page.heightPt,page.backgroundColor,page.sectionDefinitionId,page.fills,page.borders,page.sampleImages,page.glyphs]);
+}
+function paintPaperInk(layer:SVGElement,page:DrawPage,index:number,previous:GlyphInk[]=[]){
+  const reusable=new Map<string,SVGElement[]>();
+  for(const {signature,node} of previous){
+    if(!reusable.has(signature))reusable.set(signature,[]);
+    reusable.get(signature)!.push(node);
+  }
+  const runs=page.lines.map(line=>{
+    const signature=JSON.stringify([line.text,line.color,line.scale,line.edit?.occurrence,line.glyphUses]);
+    let run=reusable.get(signature)?.shift();
+    if(!run){
+      run=svg('g',{fill:color(line.color),'aria-label':line.text});
+      if(line.edit)run.dataset.trialInk=line.edit.occurrence;
+      else run.dataset.trialLiteral='';
+      for(const [glyph,x,y] of line.glyphUses!)
+        run.append(svg('use',{href:'#p'+index+'-'+glyph,transform:'translate('+x+' '+y+') scale('+line.scale+' -'+line.scale+')'}));
+    }
+    return {signature,node:run};
+  });
+  for(const unused of reusable.values())for(const node of unused)node.remove();
+  for(const [i,{node}] of runs.entries())if(layer.children[i]!==node)layer.insertBefore(node,layer.children[i]??null);
+  return runs;
+}
+function showPage(page:DrawPage,index:number) {
+  if(!preview)return;
+  if(page.sectionDefinitionId)pageSlots[index].dataset.documentSection=page.sectionDefinitionId;
+  const focused=document.activeElement&&trialHits.get(document.activeElement);
+  const sheet=svg('svg',{viewBox:'0 0 '+page.widthPt+' '+page.heightPt,role:preview.previewId?'group':'img','aria-label':'กระดาษ Engine หน้า '+(index+1)});
+  const background=sectionBackgroundImage(page.sectionDefinitionId);
+  const surface=!background&&canvasPreview&&preview.previewId?canvasSurface(page,pageSlots[index].clientWidth||previewPaper.clientWidth,sheet):undefined;
+  if(surface){
+    for(const line of page.lines)sheet.append(svg('g',{role:'img','aria-label':line.text}));
+    canvasInk.get(surface)?.();
+  }else{
+    sheet.append(svg('rect',{width:page.widthPt,height:page.heightPt,fill:color(page.backgroundColor)}));
+    if(background)sheet.append(svg('image',{href:background,width:page.widthPt,height:page.heightPt,preserveAspectRatio:'none','data-section-background':page.sectionDefinitionId!}));
+    for(const f of page.fills??[])sheet.append(svg('rect',{x:f.xPt,y:f.yPt,width:f.widthPt,height:f.heightPt,fill:color(f.color)}));
+    paintBorders(sheet,page);
+    if(!background&&page.glyphs&&!(page.sampleImages??[]).some(image=>image.resourceId)&&page.lines.every(line=>line.glyphUses)){
+      const layer=svg('g',{});
+      sheet.append(layer);
+      glyphInkBySheet.set(sheet,{shell:paperInkShell(page),layer,runs:paintPaperInk(layer,page,index)});
+    }else for(const line of page.lines){
+      if(line.glyphUses){
+        const run=svg('g',{fill:color(line.color),'aria-label':line.text});
+        if(line.edit)run.dataset.trialInk=line.edit.occurrence;
+        else run.dataset.trialLiteral='';
+        for(const [glyph,x,y] of line.glyphUses)
+          run.append(svg('use',{href:'#p'+index+'-'+glyph,transform:'translate('+x+' '+y+') scale('+line.scale+' -'+line.scale+')'}));
+        sheet.append(run);
+      }else{
+        const text=svg('text',{x:line.xPt,y:line.yPt+line.baselineOffsetPt,fill:color(line.color),
+          'font-size':line.fontSizePt,'font-weight':line.weight??400,'xml:space':'preserve'});
+        if(line.edit)text.dataset.trialInk=line.edit.occurrence;
+        else text.dataset.trialLiteral='';
+        text.textContent=line.text;sheet.append(text);
+      }
+    }
+    if(page.glyphs){
+      const defs=svg('defs',{});
+      for(const [id,path] of Object.entries(page.glyphs))defs.append(svg('path',{id:'p'+index+'-'+id,d:path}));
+      sheet.prepend(defs);
+    }
+    for(const image of page.sampleImages??[]){
+      const bounds={x:image.xPt,y:image.yPt,width:image.widthPt,height:image.heightPt};
+      if(image.resourceId){const url=sharedPreview?guestImages.get(image.resourceId):assetUrl(image.resourceId,preview.previewId);
+        if(url)sheet.append(svg('image',{...bounds,href:url,preserveAspectRatio:'none'}));}
+      else if(image.color)sheet.append(svg('rect',{...bounds,fill:color(image.color)}));
+    }
+  }
+  mountTrialHits(sheet,page,index);
+  pageSlots[index]?.replaceChildren(surface??sheet);mountedPages.add(index);
+  refreshPaperTabStops();restorePaperHitFocus(focused??undefined);schedulePaperPosition();
+}
+function mountTrialHits(sheet:SVGElement,page:DrawPage,index:number){
+  sheet.querySelector('.trial-hit-layer')?.remove();
+  const hits=svg('g',{class:'trial-hit-layer'});
+  const byOccurrence=new Map<string,PaperHit[]>();
+  const frameLayer=svg('g',{'aria-hidden':'true'});
+  if(!printAccurate)for(const frame of page.frameHits??[]){
+    if(frame.outline)continue;
+    const hit=svg('rect',{class:'trial-frame-hit',x:frame.xPt,y:frame.yPt,width:frame.widthPt,height:frame.heightPt,fill:'transparent'});
+    hit.addEventListener('click',()=>{
+      const target=byOccurrence.get(frame.occurrence)?.at(-1);
+      if(target?.edit.key===frame.key)beginPaperEdit(target.edit,'end',index);
+    });
+    frameLayer.append(hit);
+  }
+  if(frameLayer.childElementCount)hits.append(frameLayer);
+  for(const line of page.lines){
+    const edit=line.edit;
+    if(printAccurate||!edit||trialForm?.read(edit.key)===undefined)continue;
+    const width=Math.max(edit.contentWidth??(edit.blank?80:line.widthPt),1);
+    const left=edit.align==='right'?width-line.widthPt:edit.align==='center'?(width-line.widthPt)/2:0;
+    const hit=svg('rect',{x:line.xPt-left,y:line.yPt,width,
+      height:line.heightPt,fill:'transparent',tabindex:byOccurrence.has(edit.occurrence)?-1:0,role:'button','aria-label':edit.blank?'พิมพ์ค่า '+JSON.parse(edit.key).at(-1):'แก้ค่า '+line.text});
+    hit.dataset.fontSize=String(line.fontSizePt);hit.dataset.align=edit.align??'left';hit.dataset.inkColor=color(line.color);hit.dataset.weight=String(line.weight??400);
+    if(edit.blank)hit.classList.add('trial-field-blank');
+    const record:PaperHit={element:hit,edit,pageIndex:index,width,left,stops:paperCaretStops(edit,line.widthPt) as [number,number][]};
+    hit.classList.add('trial-field-hit');trialHits.set(hit,record);
+    if(!byOccurrence.has(edit.occurrence))byOccurrence.set(edit.occurrence,[]);
+    byOccurrence.get(edit.occurrence)!.push(record);
+    hit.dataset.trialKey=edit.key;hit.dataset.trialOccurrence=edit.occurrence;hit.dataset.start=String(edit.start);hit.dataset.end=String(edit.end);
+    hit.addEventListener('pointerdown',event=>{
+      if(event.pointerType!=='mouse'||event.button!==0||paperInteractionBlocked)return;
+      event.preventDefault();
+      beginPaperEdit(edit,hitOffset(record,event.clientX),index);
+      if(paperEdit?.occurrence===edit.occurrence)paperDrag={pointer:event.pointerId,owner:paperEdit,anchor:trialPaperValue.selectionStart};
+    });
+    hit.addEventListener('click',event=>{
+      const pointer=event as PointerEvent;
+      if(pointer.pointerType!=='mouse')beginPaperEdit(edit,hitOffset(record,pointer.clientX),index);
+    });
+    hit.addEventListener('keydown',event=>{
+      const key=(event as KeyboardEvent).key;
+      if(key==='Enter'||key===' '){event.preventDefault();beginPaperEdit(edit,edit.start,index);}
+    });
+    hits.append(hit);
+  }
+  sheet.append(hits);hitsBySheet.set(sheet,byOccurrence);markSources.set(sheet,page);drawFormSelection(sheet);
+}
+let pageSlots:HTMLElement[]=[];
+let pageObserver:IntersectionObserver|undefined;
+const nearbyPages=new Set<number>(),mountedPages=new Set<number>();
+const pageLoads=new Map<number,Promise<boolean>>();
+const retainedPages=new Map<number,{sheet:Element;nodes:number;bitmapBytes:number}>();
+const retainedPageLimit=8,retainedNodeLimit=8000,retainedBitmapLimit=24*1024*1024;
+let retainedNodes=0,retainedBitmapBytes=0;
+function resetPreviewPages(){
+  stopPageLoads();
+  retainedPages.clear();retainedNodes=0;retainedBitmapBytes=0;
+  pageObserver?.disconnect();pageObserver=undefined;
+  nearbyPages.clear();mountedPages.clear();pageSlots=[];
+}
+function stopPageLoads(){
+  pendingPage?.abort();pendingPage=undefined;pageLoads.clear();
+}
+function removeRetainedPage(index:number){
+  const cached=retainedPages.get(index);
+  if(cached){retainedPages.delete(index);retainedNodes-=cached.nodes;retainedBitmapBytes-=cached.bitmapBytes;}
+  return cached?.sheet;
+}
+function restorePage(index:number){
+  const sheet=removeRetainedPage(index);
+  if(!sheet)return false;
+  pageSlots[index].replaceChildren(sheet);mountedPages.add(index);
+  refreshPaperTabStops();
+  if(paperEdit?.pageIndex===index)positionPaperEditor();
+  return true;
+}
+function retainPage(index:number){
+  if(editingPages?.indexes.has(index))return;
+  const sheet=pageSlots[index].firstElementChild;
+  if(!sheet)return;
+  const nodes=1+sheet.querySelectorAll('*').length;
+  const canvas=sheet.querySelector('canvas');
+  const bitmapBytes=canvas?canvas.width*canvas.height*4:0;
+  if(nodes>retainedNodeLimit||bitmapBytes>retainedBitmapLimit)return;
+  retainedPages.set(index,{sheet,nodes,bitmapBytes});retainedNodes+=nodes;retainedBitmapBytes+=bitmapBytes;
+  while(retainedPages.size>retainedPageLimit||retainedNodes>retainedNodeLimit||retainedBitmapBytes>retainedBitmapLimit)
+    removeRetainedPage(retainedPages.keys().next().value!);
+}
+function reportPage(index:number){
+  if(!preview)return;
+  pageIndex=index;
+  q('page-number').textContent='หน้า '+(index+1)+' / '+preview.pageCount;
+  previewUtils.hidden=false;previewPageNavigation.hidden=preview.pageCount<2;
+  jump.value=String(index+1);jump.max=String(preview.pageCount);jump.disabled=false;
+  previous.disabled=index===0;next.disabled=index===preview.pageCount-1;
+  prunePages();
+}
+function prunePages(){
+  if(!pageObserver)return;
+  const focused=document.activeElement&&trialHits.get(document.activeElement);
+  let pruned=false;
+  for(const index of mountedPages){
+    if(nearbyPages.has(index)||index===pageIndex||index===paperEdit?.pageIndex||index===(focused||undefined)?.pageIndex)continue;
+    retainPage(index);
+    pageSlots[index]?.replaceChildren();mountedPages.delete(index);
+    pruned=true;
+  }
+  if(pruned)refreshPaperTabStops();
+}
+function pumpPages(){
+  if(!showingPreview)return;
+  for(const index of [...nearbyPages].sort((a,b)=>Math.abs(a-pageIndex)-Math.abs(b-pageIndex))){
+    if(pageLoads.size>=2&&!retainedPages.has(index))continue;
+    if(!pageSlots[index]?.childElementCount)void ensurePage(index);
+  }
+}
+function ensurePage(index:number):Promise<boolean>{
+  const slot=pageSlots[index],result=preview,controller=pendingPage;
+  if(!slot||!result||!controller)return Promise.resolve(false);
+  if(slot.childElementCount||restorePage(index))return Promise.resolve(true);
+  const ongoing=pageLoads.get(index);
+  if(ongoing)return ongoing;
+  const run=(async()=>{
+    let refreshSharedPage=false;
+    try{
+      let page=result.paged?(index===(result.pageIndex??0)?result.pages[0]:undefined):result.pages[index];
+      if(!page){
+        if(result.renderPath==='browser-wasm'){
+          const local=await workerPage(result.previewId!,index);page=local.page;if(result.pageKeys)result.pageKeys[index]=local.key;
+        }else{
+        const route=result.previewId?'/preview-runs/'+encodeURIComponent(result.previewId)+'/pages/'+index:'/preview-pages/'+result.revision+'/'+index;
+        const response=await fetch(endpoint+route,{headers:sharedPreviewHeaders,signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])});
+        if(response.status===410){previewStatus.textContent=shareUnavailable;return false;}
+        const data=await response.json();
+        refreshSharedPage=sharedPreview&&response.status===404&&data.error==='PREVIEW_EXPIRED';
+        if(!response.ok||data.revision!==result.revision||data.index!==index||!data.page)throw Error('Page unavailable');
+        page=data.page as DrawPage;
+        }
+      }
+      await readyImages(page,result.previewId);
+      if(preview!==result||controller.signal.aborted||!showingPreview)return false;
+      if(!editingPages?.indexes.has(index))showPage(page,index);
+      return true;
+    }catch{
+      if(!controller.signal.aborted&&preview===result&&!editingPages?.indexes.has(index)){
+        nearbyPages.delete(index);
+        const retry=button('ลองเปิดหน้า '+(index+1)+' อีกครั้ง',()=>{
+          slot.replaceChildren();
+          if(refreshSharedPage){trialBase=undefined;reportPage(index);trialForm?.refresh();}
+          else void ensurePage(index);
+        });
+        retry.className='preview-page-retry';slot.replaceChildren(retry);
+      }
+      return false;
+    }
+  })();
+  pageLoads.set(index,run);
+  void run.finally(()=>{
+    if(preview===result&&pageLoads.get(index)===run){pageLoads.delete(index);pumpPages();}
+  });
+  return run;
+}
+function mountPreview(result:Preview,focusPage?:number){
+  const prior=preview,oldIndex=pageIndex;
+  const focused=document.activeElement&&trialHits.get(document.activeElement);
+  const edited=editingPages?.indexes;
+  const priorOverlayMatches=editingPages!==undefined&&result.previewId==='worker-'+editingPages.revision;
+  clearEditingPages();
+  stopPageLoads();
+  pendingPage=new AbortController();
+  preview=result;paperInteractionBlocked=false;
+  const start=result.pageIndex??0,selected=focusPage??start;
+  const initial=result.pages[0];
+  const ready=new Map([[start,initial],...(result.priorityPages??[])]);
+  const confirmed=new Set(result.confirmedPages);
+  const reusable=(index:number)=>{
+    const key=result.pageKeys?.[index];
+    return edited?.has(index)?priorOverlayMatches&&confirmed.has(index):
+      Boolean(key&&key===prior?.pageKeys?.[index]&&prior?.fingerprint===result.fingerprint);
+  };
+  for(const index of retainedPages.keys())if(edited?.has(index)||!reusable(index))removeRetainedPage(index);
+  for(const index of mountedPages){
+    if(reusable(index)){
+      if(edited?.has(index))mountTrialHits(pageSlots[index].querySelector('svg')!,ready.get(index)!,index);
+      continue;
+    }
+    if(index===start&&paperEdit&&result.renderPath==='browser-wasm'&&!edited?.has(index)&&initial.lines.every(line=>line.glyphUses)){
+      const sheet=pageSlots[index].firstElementChild;
+      const ink=sheet instanceof SVGElement?glyphInkBySheet.get(sheet):undefined;
+      if(ink&&ink.shell===paperInkShell(initial)){
+        ink.runs=paintPaperInk(ink.layer,initial,index,ink.runs);
+        mountTrialHits(sheet as SVGElement,initial,index);
+        continue;
+      }
+    }
+    pageSlots[index].replaceChildren();mountedPages.delete(index);
+  }
+  while(pageSlots.length>result.pageCount){
+    const sheet=pageSlots.pop()!;
+    pageObserver?.unobserve(sheet);nearbyPages.delete(pageSlots.length);
+    sheet.parentElement!.remove();
+  }
+  const additions=document.createDocumentFragment();
+  const firstNew=pageSlots.length;
+  for(let i=0;i<result.pageCount;i++){
+    const data=result.pageSizes?.[i]??[result.pages[i]?.widthPt??initial.widthPt,result.pages[i]?.heightPt??initial.heightPt,''];
+    const before=prior?.pageSizes?.[i];
+    if(i<firstNew&&before?.[0]===data[0]&&before[1]===data[1]&&before[2]===data[2])continue;
+    const label='หน้า '+(i+1)+(data[2]?' · '+data[2]:'');
+    let sheet=pageSlots[i],page=sheet?.parentElement;
+    if(!page){
+      page=element('section');page.className='preview-page';page.dataset.pageIndex=String(i);
+      const caption=element('p');caption.className='preview-page-label';
+      sheet=element('div');sheet.className='preview-page-sheet';sheet.dataset.pageIndex=String(i);
+      page.append(caption,sheet);pageSlots.push(sheet);additions.append(page);
+    }
+    page.setAttribute('aria-label',label);page.firstElementChild!.textContent=label;
+    sheet.style.aspectRatio=data[0]+'/'+data[1];
+    sheet.dataset.widthPt=String(data[0]);sheet.dataset.heightPt=String(data[1]);
+    sheet.dataset.sectionLabel=data[2]||'';
+    page.style.setProperty('--page-width-pt',String(data[0]));
+  }
+  previewPaper.append(additions);
+  previewPaper.dataset.revision=String(result.revision);
+  if(result.previewId)previewPaper.dataset.run=result.previewId;
+  if(paperEdit)paperEdit.pageIndex=selected;
+  if(!mountedPages.has(start)&&!restorePage(start))showPage(initial,start);
+  for(const [index,page] of result.priorityPages??[])
+    if((edited?.has(index)||index===selected)&&!mountedPages.has(index))showPage(page,index);
+  if(selected!==start&&!result.paged&&result.pages[selected]&&!mountedPages.has(selected))showPage(result.pages[selected],selected);
+  refreshPaperTabStops();
+  restorePaperHitFocus(focused??undefined);
+  reportPage(selected);
+  if(selected!==start)void ensurePage(selected);
+  if(prior&&selected!==oldIndex)pageSlots[selected]?.parentElement?.scrollIntoView({block:'start'});
+  positionPaperEditor(!!paperEdit);
+  if(!pageObserver){
+    const observer=new IntersectionObserver(entries=>{
+      if(pageObserver!==observer)return;
+      for(const entry of entries){
+        const index=Number((entry.target as HTMLElement).dataset.pageIndex);
+        if(pageSlots[index]!==entry.target)continue;
+        if(entry.isIntersecting)nearbyPages.add(index);
+        else nearbyPages.delete(index);
+      }
+      prunePages();pumpPages();trackVisiblePage();
+    },{rootMargin:'600px 0px'});
+    pageObserver=observer;
+  }
+  for(const slot of pageSlots.slice(firstNew))pageObserver.observe(slot);
+  pumpPages();
+  if(unifiedPaper&&showingPreview){
+    // Refit when opening the document or rebuilding the page shells. Field
+    // edits that only replace ink on an existing page leave the zoom alone.
+    if(firstNew===0)fitPaper();
+    if(pendingPaperAnchor&&restorePaperAnchor(previewPaper,pageSlots,pendingPaperAnchor))pendingPaperAnchor=undefined;
+  }
+}
+async function goPage(index:number,stillCurrent=()=>true){
+  const result=preview,slot=pageSlots[index];
+  if(!result||!slot)return false;
+  if(!await ensurePage(index)||preview!==result||!stillCurrent())return false;
+  slot.parentElement?.scrollIntoView({block:'start'});
+  reportPage(index);
+  return true;
+}
+let trackPageFrame=0;
+function trackVisiblePage(){
+  if(!showingPreview||!preview||trackPageFrame)return;
+  trackPageFrame=requestAnimationFrame(()=>{
+    trackPageFrame=0;
+    let best=pageIndex,distance=Infinity;
+    for(const index of nearbyPages){
+      const box=pageSlots[index]?.getBoundingClientRect();
+      if(!box||box.bottom<0||box.top>window.innerHeight)continue;
+      const score=Math.abs((box.top+box.bottom)/2-window.innerHeight/2);
+      if(score<distance){distance=score;best=index;}
+    }
+    if(best!==pageIndex)reportPage(best);
+  });
+}
+window.addEventListener('scroll',trackVisiblePage,{passive:true});
+if(unifiedPaper){
+  previewPaper.addEventListener('scroll',trackVisiblePage,{passive:true});
+  new ResizeObserver(()=>{if(showingPreview)fitPaper();}).observe(previewPaper);
+}
+
+const previewTools=q('trial-paper-tools');
+const previewToolsSize=new ResizeObserver(()=>{
+  previewPanel.style.setProperty('--preview-tools-height',previewTools.offsetHeight+'px');
+});
+previewToolsSize.observe(previewTools);
+mountPreviewWorkspace(previewPanel,previewPaper,()=>pageSlots[pageIndex]?.parentElement??null,trialPaperValue,()=>{
+  schedulePaperPosition();
+  pumpPages();
+},unifiedPaper?{
+  get:()=>paperZoom,
+  set:value=>{fitMode='manual';setPaperZoom(Math.max(20,Math.min(250,value)));},
+  fit:()=>{fitMode='width';fitPaper();},
+}:undefined);
+
+let workerActive=false,rejectedWorker='',verifiedFonts:WorkerFont[]=[];
+let probing:{revision:number;id:number;hash:string;timeout:number}|undefined;
+let authoritativeTrial:Trial|undefined;
+let authoritativePreview:Preview|undefined;
+type PreviousEdit={key:string;occurrence:string;trial:Trial;pages:Map<number,DrawPage>};
+let previousEdit:PreviousEdit|undefined;
+function occurrencePages(result:Preview,occurrence:string){
+  if(result.paged)return [];
+  return result.pages.flatMap((page,index)=>page.lines.some(line=>line.edit?.occurrence===occurrence)?[index]:[]);
+}
+function rememberPreviousEdit(trial:Trial|undefined){
+  const focus=trial?.focus;
+  if(!workerActive||!focus||!authoritativePreview||!authoritativeTrial||!trial)return;
+  const changes=trialValueChanges(authoritativeTrial,trial,new Set([focus.key]));
+  if(changes?.length===0)return;
+  previousEdit=undefined;
+  if(changes?.length!==1)return;
+  const indexes=occurrencePages(authoritativePreview,focus.occurrence);
+  if(!indexes.length||indexes.at(-1)!-indexes[0]>2)return;
+  const pages=new Map<number,DrawPage>();
+  for(let i=Math.max(0,indexes[0]-1);i<=Math.min(authoritativePreview.pages.length-1,indexes.at(-1)!+2);i++)
+    pages.set(i,authoritativePreview.pages[i]);
+  previousEdit={key:focus.key,occurrence:focus.occurrence,trial:authoritativeTrial,pages};
+}
+function restorePreviousEdit(active:PaperEdit,value:string){
+  const saved=previousEdit;
+  if(!workerActive||!saved||saved.key!==active.key||saved.occurrence!==active.occurrence||!renderedTrial)return;
+  let prior:unknown=saved.trial;
+  for(const part of JSON.parse(active.key))prior=(prior as Record<string,unknown>)?.[part];
+  if(prior!==value||!trialValueChanges(saved.trial,renderedTrial,new Set([active.key])))return;
+  restoreCommittedSheets();
+  const indexes=new Set([...saved.pages.keys()].filter(i=>pageSlots[i]&&(mountedPages.has(i)||i===active.pageIndex||
+    saved.pages.get(i)!.lines.some(line=>line.edit?.occurrence===active.occurrence))));
+  if(!indexes.size)return;
+  for(const i of indexes)committedSheets.set(i,pageSlots[i].firstElementChild);
+  editingPages={revision:0,trial:saved.trial,current:()=>paperEdit===active&&trialPaperValue.value===value,indexes};
+  for(const i of indexes)showPage(saved.pages.get(i)!,i);
+  positionPaperEditor(true);reportPage(active.pageIndex);pumpPages();
+}
+function hasCurrentPaperFocus(focus:Trial['focus']){
+  return !!focus&&!!paperEdit&&focus.key===paperEdit.key&&focus.occurrence===paperEdit.occurrence&&
+    focus.pageIndex===paperEdit.pageIndex&&focus.offset===trialPaperValue.selectionStart;
+}
+function focusOnServicePage(result:Preview,trial?:Trial){
+  const focus=trial?.focus;
+  if(!focus||result.paged||!hasCurrentPaperFocus(focus))return;
+  const indexes=occurrencePages(result,focus.occurrence);
+  const contains=(index:number)=>result.pages[index]?.lines.some(line=>line.edit?.occurrence===focus.occurrence&&
+    line.edit.start<=focus.offset&&focus.offset<=line.edit.end);
+  return contains(focus.pageIndex)?focus.pageIndex:indexes.find(contains);
+}
+function disableWorker(){
+  previousEdit=undefined;rejectedWorker=trialVersion;
+  restoreCommittedSheets();
+  disposePreviewWorker();
+  if(preview?.renderPath==='browser-wasm'&&authoritativePreview&&showingPreview){
+    renderedTrial=authoritativeTrial;
+    mountPreview(authoritativePreview,Math.min(pageIndex,authoritativePreview.pageCount-1));
+  }
+  positionPaperEditor();
+}
+function preparingPreviewEngine(){
+  previewStatus.textContent='กำลังเตรียมตัวจัดหน้าสำหรับพิมพ์บนกระดาษ…';
+}
+function finishWorkerProbe(){
+  if(probing)window.clearTimeout(probing.timeout);
+  if(probing&&preview&&previewStatus.textContent?.startsWith('กำลังเตรียมตัวจัดหน้า'))
+    previewStatus.textContent='ตัวอย่างฉบับร่าง · '+preview.pageCount+' หน้า';
+  probing=undefined;
+}
+function probeWorker(result:Preview,trial:Trial){
+  if(result.blankMarkersOmitted||result.engineVersion!==__FLOWDOC_WORKER_CORE_VERSION__||previewWorker||rejectedWorker===trialVersion||!eligibleWorkerTrial(trial)||!result.workerFonts?.length||!result.layoutHash)return;
+  if(result.workerFonts.some(f=>!browserFont(f)))return;
+  const legacy=result.workerFonts.every(f=>'id' in f);
+  if(legacy&&result.pageCount!==1)return;
+  verifiedFonts=result.workerFonts;
+  const revision=++workerSequence;
+  probing={revision,id:++workerSequence,hash:result.layoutHash,timeout:window.setTimeout(disableWorker,4500)};
+  previewPanel.dataset.layoutEngine='preparing';
+  preparingPreviewEngine();
+  try{getPreviewWorker().postMessage({kind:'layout',revision,trial});}catch{disableWorker();}
+}
+function eligibleWorkerTrial(trial:Trial){
+  return !!company&&!printAccurate&&!workingPreview()&&!sharedPreview&&!paperOnly&&!draft.readOnly&&
+    !isDirty()&&!draft.importSourcePages&&!trial.images.length&&!trial.numberBlanks?.length&&!trialStructureHasFormulas&&
+    !Object.keys(sectionBackgrounds).length&&!fullTrialTransport&&!resumablePreview&&typeof Worker!=='undefined';
+}
+function requiresServiceFields(definition:Definition){
+  function dependsOnService(schema:Schema|undefined):boolean{
+    return !!schema&&Object.values(schema.fields).some(field=>field.computed||field.formula||dependsOnService(field.items));
+  }
+  return dependsOnService(definition.globalSchema)||definition.sections.some(s=>
+    [s.inputSchema,s.header?.inputSchema,s.footer?.inputSchema].some(dependsOnService))||
+    Object.values(definition.areaFormats??{}).some(format=>dependsOnService(format.inputSchema));
+}
+let trialStructureHasFormulas=false;
+let nextServicePreview:(()=>Promise<void>)|undefined;
+let servicePreviewRunning=false;
+let servicePreviewTimer:number|undefined;
+function stopScheduledServicePreview(){
+  window.clearTimeout(servicePreviewTimer);
+  servicePreviewTimer=undefined;
+}
+function scheduleSettledServicePreview(render:()=>Promise<void>){
+  stopScheduledServicePreview();
+  servicePreviewTimer=window.setTimeout(()=>{
+    servicePreviewTimer=undefined;
+    void scheduleServicePreview(render);
+  },250);
+}
+async function scheduleServicePreview(render:()=>Promise<void>){
+  nextServicePreview=render;
+  if(servicePreviewRunning)return;
+  servicePreviewRunning=true;
+  try{while(nextServicePreview){const next:()=>Promise<void>=nextServicePreview;nextServicePreview=undefined;await next();}}
+  finally{servicePreviewRunning=false;}
+}
+let previewWorker:Worker|undefined,workerSequence=0,paintedWorkerRevision=0;
+type WorkerLayout={trial:Trial;current:()=>boolean;usable:()=>boolean;pendingTail:()=>TrialTailEdit|undefined;started:number;
+  paperInput?:{owner:PaperEdit;run:PaperInputRun;value:string}};
+const workerLayouts=new Map<number,WorkerLayout>();
+let warmLayoutRunning:number|undefined,warmLayoutPending:WorkerLayout|undefined;
+let overflowTrial:Trial|undefined;
+const legacyWorker=()=>verifiedFonts.every(f=>'id' in f);
+const previewOverflowMessage='ข้อมูลยาวจนหัวหรือท้ายกระดาษกินพื้นที่เนื้อหา · ลองย่อข้อความเพื่อจัดหน้าใหม่';
+const layoutRecoveryButton=button('กลับไปแก้โครง',()=>void returnFromLayoutFailure());
+layoutRecoveryButton.id='preview-layout-recovery';
+layoutRecoveryButton.hidden=true;
+previewStatus.after(layoutRecoveryButton);
+let previewBuildOrigin:{ref?:Ref;top:number;left:number}|undefined;
+let layoutRecoveryTrial:{
+  template:string|null;inputs:string;sample:import('./editor-trial').ImportedSample;images:import('./editor-trial').ImportImages;
+}|undefined;
+function previewInputShape(definition:Definition){
+  return JSON.stringify([
+    definition.globalSchema,
+    definition.sections.map(section=>[
+      section.id,section.sectionKey,section.inputSchema,section.header?.inputSchema,section.footer?.inputSchema,
+    ]),
+    Object.entries(definition.areaFormats??{}).map(([id,format])=>[id,format.ownerAreaId,format.key,format.inputSchema]),
+  ]);
+}
+async function returnFromLayoutFailure(){
+  if(!showingPreview||directPreview||sharedPreview||draft.readOnly)return;
+  const template=templateId, origin=previewBuildOrigin;
+  let valuesKept=false;
+  layoutRecoveryTrial=undefined;
+  layoutRecoveryButton.disabled=true;
+  try{
+    if(trialForm){
+      const inputs=previewInputShape(draft.definition);
+      const {sample,images}=await currentWorkbook();
+      if(showingPreview&&templateId===template){
+        layoutRecoveryTrial={template,inputs,sample,images};valuesKept=true;
+      }
+    }
+  }catch{/* Return to Build even if the current Preview inputs cannot be captured. */}
+  finally{layoutRecoveryButton.disabled=false;}
+  if(templateId!==template||!showingPreview)return;
+  changeMode('define');
+  showBuildPaper();
+  requestAnimationFrame(()=>{
+    const selected=origin?.ref&&outlines.get(refKey(origin.ref));
+    if(selected){
+      select(selected,false);
+      paperNodes.get(selected)?.focus({preventScroll:true});
+    }
+    if(origin){paperViewport.scrollTop=origin.top;paperViewport.scrollLeft=origin.left;}
+    status.textContent=valuesKept?'กลับมาแก้โครงแล้ว · เก็บข้อมูลทดลองไว้สำหรับโครงที่ใช้ช่องข้อมูลชุดเดิม':'กลับมาแก้โครงแล้ว';
+  });
+}
+function canPaintPendingTail(task:WorkerLayout){
+  const focus=task.trial.focus;
+  if(focus?(focus.occurrence!==paperEdit?.occurrence||focus.key!==paperEdit?.key):paperEdit)return false;
+  const edit=task.pendingTail();
+  if(!edit)return false;
+  const painted=paintedPaperValue(edit.key,paperEdit?.pageIndex);
+  return painted!==undefined&&continuesTailEdit(edit.direction,painted,edit.value);
+}
+function pendingPaperInput(task:WorkerLayout){
+  const input=task.paperInput;
+  if(!input||paperEdit!==input.owner||paperEdit.inputRun!==input.run||document.activeElement!==trialPaperValue)return;
+  const {value,selectionStart,selectionEnd}=trialPaperValue;
+  if(value===input.run.value&&selectionStart===input.run.caret&&selectionEnd===selectionStart&&
+    advancesPaperEdit(input.run,input.value,value))return input;
+}
+function canPaintPendingPaperInput(task:WorkerLayout){
+  const input=pendingPaperInput(task);
+  if(!input)return false;
+  const painted=paintedPaperValue(input.owner.key,input.owner.pageIndex);
+  return painted!==undefined&&advancesPaperEdit(input.run,painted,input.value);
+}
+type WorkerPage={page:DrawPage;key:string};
+const workerPages=new Map<number,{resolve:(result:WorkerPage)=>void;reject:(error:Error)=>void}>();
+function disposePreviewWorker(){
+  workerActive=false;finishWorkerProbe();previousEdit=undefined;
+  previewPanel.dataset.layoutEngine='service';
+  warmLayoutRunning=undefined;warmLayoutPending=undefined;overflowTrial=undefined;
+  previewWorker?.terminate();previewWorker=undefined;
+  workerLayouts.clear();
+  for(const {reject} of workerPages.values())reject(Error('Preview closed'));
+  workerPages.clear();
+}
+function getPreviewWorker(){
+  if(previewWorker)return previewWorker;
+  const worker=new Worker(new URL('./preview-layout-worker.mjs',import.meta.url),{type:'module'});
+  previewWorker=worker;
+  worker.onerror=()=>{
+    if(previewWorker!==worker)return;
+    disableWorker();
+  };
+  worker.onmessage=({data})=>{
+    if(previewWorker!==worker)return;
+    if(data.kind==='page'){
+      const task=workerPages.get(data.id);
+      workerPages.delete(data.id);
+      if(data.error)task?.reject(Error(data.error));
+      else task?.resolve({page:data.page,key:data.key});
+      return;
+    }
+    if(data.kind==='proof'&&probing&&data.id===probing.id){
+      workerActive=data.layoutHash===probing.hash;finishWorkerProbe();
+      if(workerActive)previewPanel.dataset.layoutEngine='browser';
+      else disableWorker();
+      return;
+    }
+    const task=workerLayouts.get(data.revision);
+    if(probing&&data.kind==='layout'&&probing.revision===data.revision){
+      if(data.error){disableWorker();return;}
+      worker.postMessage({kind:'proof',id:probing.id,run:data.preview.previewId});return;
+    }
+    if(data.kind==='editing-pages'){
+      if(task&&authoritativeTrial===task.trial)return;
+      const focus=task?.trial.focus;
+      if(!preview||!showingPreview||paperInteractionBlocked||!task?.current()||
+        (focus&&focus.occurrence!==paperEdit?.occurrence)||(!focus&&paperEdit)||data.revision<=paintedWorkerRevision||
+        data.revision<=(editingPages?.revision??0))return;
+      const pages=data.pages as [number,DrawPage][];
+      if(!pages.length||!pages.every(([index])=>pageSlots[index]))return;
+      if(paperEdit){
+      const before=paperEdit.pageIndex;
+      paperEdit.pageIndex=data.focusPage;
+      if(before!==paperEdit.pageIndex)pageSlots[paperEdit.pageIndex]?.parentElement?.scrollIntoView({block:'start'});
+      }
+      const visible=pages.filter(([index])=>{
+        if(index===data.focusPage)return true;
+        const bounds=pageSlots[index].getBoundingClientRect();
+        return bounds.bottom>0&&bounds.top<innerHeight;
+      });
+      restoreCommittedSheets();
+      for(const [index] of visible)committedSheets.set(index,pageSlots[index].firstElementChild);
+      editingPages={revision:data.revision,trial:task.trial,current:task.current,indexes:new Set(visible.map(([index])=>index))};
+      for(const [index,page] of visible)showPage(page,index);
+      reportPage(paperEdit?.pageIndex??pageIndex);
+      positionPaperEditor(true);
+      previewPaper.dataset.editingRun='worker-'+data.revision;
+      return;
+    }
+    workerLayouts.delete(data.revision);
+    if(data.revision===warmLayoutRunning){
+      warmLayoutRunning=undefined;
+      const next=warmLayoutPending;warmLayoutPending=undefined;
+      if(next?.usable()&&(next.current()||(waitingPaperField===undefined&&
+        (next.pendingTail()||pendingPaperInput(next)))))sendWorkerPreview(next);
+    }
+    if(data.kind!=='layout'||!task?.usable()||!showingPreview||data.revision<=paintedWorkerRevision)return;
+    const current=task.current();
+    if(!current&&(waitingPaperField!==undefined||!(canPaintPendingPaperInput(task)||canPaintPendingTail(task))))return;
+    if(data.error){
+      if(current&&!task.trial.focus)setWaitingPaperField();
+      if(legacyWorker()&&data.layoutOverflow){
+        if(current){overflowTrial=task.trial;previewStatus.textContent=previewOverflowMessage;}
+        return;
+      }
+      if(editingPages&&editingPages.revision===data.revision){
+        const {indexes}=editingPages;
+        clearEditingPages();
+        for(const index of indexes){
+          pageSlots[index]?.replaceChildren();mountedPages.delete(index);
+          void ensurePage(index);
+        }
+      }
+      disableWorker();
+      return;
+    }
+    const result=data.preview as Preview;
+    if(result.revision!==draft.revision||result.fingerprint!==draft.fingerprint)return;
+    if(current)overflowTrial=undefined;
+    if(current&&!task.trial.focus)setWaitingPaperField();
+    if(authoritativeTrial===task.trial){
+      if(result.layoutHash&&result.layoutHash!==authoritativePreview?.layoutHash)disableWorker();
+      return;
+    }
+    paintedWorkerRevision=data.revision;
+    const desired=!hasCurrentPaperFocus(task.trial.focus)?Math.min(paperEdit?.pageIndex??pageIndex,result.pageCount-1):undefined;
+    renderedTrial=task.trial;
+    mountPreview(result,desired);
+    previewStatus.textContent='ตัวอย่างฉบับร่าง · '+result.pageCount+' หน้า';
+    afterPaint('flowdoc:engine-preview',task.started,{revision:result.revision,inputRevision:data.revision,
+      pageCount:result.pageCount,engineMs:result.engineMs,renderMs:result.renderMs,renderPath:result.renderPath});
+  };
+  worker.postMessage({kind:'open',draft,fonts:verifiedFonts});
+  return worker;
+}
+function workerPage(run:string,index:number){
+  if(!previewWorker)return Promise.reject(Error('Browser Engine unavailable'));
+  const id=++workerSequence;
+  return new Promise<WorkerPage>((resolve,reject)=>{
+    workerPages.set(id,{resolve,reject});
+    previewWorker!.postMessage({kind:'page',id,run,index});
+  });
+}
+function restoreCommittedSheets(){
+  const focused=document.activeElement&&trialHits.get(document.activeElement);
+  for(const [index,sheet] of committedSheets){
+    const slot=pageSlots[index];
+    if(!slot)continue;
+    if(sheet){slot.replaceChildren(sheet);mountedPages.add(index);}
+    else{slot.replaceChildren();mountedPages.delete(index);}
+  }
+  if(committedSheets.size){refreshPaperTabStops();restorePaperHitFocus(focused??undefined);}
+  clearEditingPages();
+}
+function sendWorkerPreview(task:WorkerLayout){
+  const worker=getPreviewWorker(),revision=++workerSequence;
+  workerLayouts.set(revision,task);
+  warmLayoutRunning=revision;
+  worker.postMessage({kind:'layout',revision,trial:task.trial});
+}
+function queueWorkerPreview(trial:Trial,current:()=>boolean,usable:()=>boolean,pendingTail:()=>TrialTailEdit|undefined){
+  if(editingPages&&renderedTrial&&trialValueChanges(renderedTrial,trial,new Set())?.length===0&&
+    JSON.stringify(renderedTrial.blanks)===JSON.stringify(trial.blanks)){
+    restoreCommittedSheets();
+    positionPaperEditor(true);
+    if(paperEdit)reportPage(paperEdit.pageIndex);
+    pumpPages();
+  }
+  const task:WorkerLayout={trial,current,usable,pendingTail,started:performance.now()};
+  const owner=paperEdit,run=owner?.inputRun;
+  if(owner&&run&&trial.focus?.key===owner.key&&trial.focus.occurrence===owner.occurrence&&textTrialValue(trial,owner.key)===run.value){
+    task.paperInput={owner,run,value:run.value};
+  }
+  if(warmLayoutRunning!==undefined)warmLayoutPending=task;
+  else sendWorkerPreview(task);
+}
+async function loadPreview(trial?:Trial,current=()=>true,usable=current,structure=0,fields?:ReadonlyMap<string,HTMLTextAreaElement>) {
+  if(!draft||pendingPreview||!showingPreview||(isDirty()&&!workingPreview()))return;
+  layoutRecoveryButton.hidden=true;
+  const started=performance.now(), revision=draft.revision, fingerprint=draft.fingerprint;
+  const readerPreview=readPreviewRequested&&draft.readOnly&&!draft.canReview;
+  const owner=paperEdit,run=owner?.inputRun;
+  const focus=trial?.focus;
+  const requested=focus&&textTrialValue(trial,focus.key);
+  function samePaperEdit(){
+    if(!owner||owner!==paperEdit||!run||run!==owner.inputRun||
+      focus?.key!==owner.key||focus.occurrence!==owner.occurrence||requested===undefined||
+      document.activeElement!==trialPaperValue)return false;
+    const {value,selectionStart,selectionEnd}=trialPaperValue;
+    const painted=paintedPaperValue(owner.key,owner.pageIndex);
+    return run.value===value&&run.caret===selectionStart&&selectionStart===selectionEnd&&
+      advancesPaperEdit(run,requested,value)&&painted!==undefined&&advancesPaperEdit(run,painted,requested);
+  }
+  const stale=()=>!current()&&(workerActive||waitingPaperField!==undefined||
+    !samePaperEdit());
+  clearPreviewIssue();issuePreviewId=undefined;
+  const request=new AbortController();pendingPreview=request;
+  refreshPreview.disabled=true;
+  const progressTimer=window.setTimeout(()=>{
+    if(pendingPreview===request&&usable()&&!stale())previewStatus.textContent=preview
+      ?'กำลังจัดหน้าใหม่ · แสดงผลก่อนหน้า'
+      :'กำลังจัดหน้าตัวอย่าง…';
+  },180);
+  try{
+    const signal=AbortSignal.any([request.signal,AbortSignal.timeout(120000)]);
+    const working=workingPreview();
+    const post=(input:object)=>fetch(previewEndpoint()+(working?'/working-preview':'/preview'),{method:'POST',headers:{...rendererHeaders,'Content-Type':'application/json'},
+      body:JSON.stringify({expectedRevision:revision,...(workspaceRenderer&&draft.fingerprint?{fingerprint:draft.fingerprint}:{}),...(working?{definition:draft.definition}:{}),...(!personalPreview&&!working&&trial&&!printAccurate&&resumablePreview?{layoutMode:'resume'}:{}),...input}),signal});
+    const full=trial?{trial}:benchmark?{sample:'benchmark'}:{};
+    const base=trialBase;
+    const changes=!workspaceRenderer&&!working&&!printAccurate&&!fullTrialTransport&&trial&&base&&fields&&base.structure===structure
+      ?trialValueChanges(base.trial,trial,fields):undefined;
+    const patch=changes&&base&&trial?{trialPatch:{basePreviewId:base.previewId,changes,pageIndex:trial.pageIndex,focus:trial.focus}}:undefined;
+    let response=await post(patch??full);
+    if(!usable()||pendingPreview!==request)return;
+    if(workspaceRenderer&&[401,403,404].includes(response.status)){
+      cancelPreview();closeRevokedDraft();return;
+    }
+    if(stale())return;
+    let data=await response.json() as Preview & {error?:string;issues?:{code:string;path?:string;message?:string;reason?:string}[]};
+    if(patch&&response.status===409&&data.error==='trial_base_unavailable'){
+      if(!usable()||pendingPreview!==request)return;
+      trialBase=undefined;
+      if(!current())return;
+      response=await post(full);
+      if(!usable()||pendingPreview!==request)return;
+      data=await response.json() as typeof data;
+    }
+    if(!usable()||pendingPreview!==request||stale())return;
+    if(response.status===409){
+      if(workerActive||probing)disableWorker();
+      previewStatus.textContent=readerPreview?'ร่างเปลี่ยนแล้ว กรุณากลับรายละเอียดโครงเอกสารแล้วเปิด Preview อีกครั้ง':
+        'ฉบับนี้มี revision ใหม่กว่าในระบบ กรุณาโหลดฉบับล่าสุด';
+      return;
+    }
+    if(!response.ok){
+      if(current()&&!trial?.focus)setWaitingPaperField();
+      const layoutIssue=data.issues?.find(issue=>issue.code==='LAYOUT_FAILED');
+      const legacyLayoutFailure=Boolean(layoutIssue&&workerActive&&legacyWorker()&&response.status===422);
+      const knownBandOverflow=legacyLayoutFailure&&trial===overflowTrial;
+      if(!legacyLayoutFailure&&(workerActive||probing))disableWorker();
+      const detail=data.issues?.slice(0,4).map(issue=>{
+        const message=issue.message??'';
+        const label=message.startsWith('Duplicate Lookup name:')?'ชื่อซ้ำในชุดอ้างอิง':
+          message==='Lookup name not found'?'ไม่พบชื่อในชุดอ้างอิง':message==='Lookup name is empty'?'ชื่อในชุดอ้างอิงว่าง':issue.code;
+        return (issue.path??'ข้อมูล')+' · '+label;
+      }).join(' / ');
+      if(pendingPreview===request&&current()){
+        previewStatus.textContent=response.status===410?shareUnavailable:
+          response.status===429?'Engine กำลังจัดหน้าอีกชุด ลองใหม่เมื่อพร้อม':
+          data.error==='invalid_image'?'เปิดภาพไม่ได้ กรุณาเลือกไฟล์ PNG หรือ JPEG ที่ถูกต้อง':
+          data.error==='resume_preview_disabled'?'แล็บนี้ยังไม่ได้เปิดการจัดหน้าต่อจากจุดพัก':
+          data.error==='font_not_ready'?'ฟอนต์ของโครงยังใช้จัดหน้าไม่ได้':
+          readerPreview&&response.status>=500?'ระบบจัดหน้า Preview ยังไม่พร้อม กรุณาลองจัดหน้าใหม่':
+          knownBandOverflow?previewOverflowMessage:
+          layoutIssue?.reason==='group-label-does-not-fit'?'ป้ายหัวกลุ่มข้อมูลวางในพื้นที่ที่กำหนดไม่พอ · ตรวจขนาดป้ายและพื้นที่ของกลุ่ม':
+          layoutIssue?.reason==='omitted-destination'?'จัดหน้าตัวอย่างไม่ได้เพราะจุดอ้างอิงที่ผูกไว้ไม่อยู่ในผลจัดหน้า · ตรวจตำแหน่งอ้างอิงในโครง':
+          layoutIssue?'จัดหน้าตัวอย่างจากโครงและข้อมูลชุดนี้ไม่ได้ · ตรวจขนาดข้อความ พื้นที่ และระยะเว้นในโครง':
+          detail?'ตรวจค่าตัวแปร · '+detail:'จัดหน้าทดลองไม่สำเร็จ';
+        layoutRecoveryButton.hidden=!layoutIssue||directPreview||sharedPreview||!!draft.readOnly;
+        if(readerPreview&&(response.status===429||response.status>=500))refreshPreview.hidden=false;
+      }
+      return;
+    }
+    if(!response.ok||!data.pages?.length||data.revision!==revision||data.fingerprint!==fingerprint)throw Error('Preview unavailable');
+    if(benchmark)await Promise.all([document.fonts.load('300 12px FlowDocLab'),document.fonts.load('400 12px FlowDocLab')]);
+    await readyImages(data.pages[0],data.previewId);
+    const visibleTarget=()=>{
+      const keepPage=(trial&&!hasCurrentPaperFocus(trial.focus))||Boolean(preview&&!trial?.focus);
+      const desired=keepPage?Math.min(paperEdit?.pageIndex??pageIndex,data.pageCount-1):undefined;
+      return focusOnServicePage(data,trial)??desired;
+    };
+    const ready=new Set([data.pageIndex??0]);
+    let selected:number|undefined;
+    while(pendingPreview===request&&usable()&&draft.revision===revision&&showingPreview){
+      selected=visibleTarget();
+      if(selected===undefined||ready.has(selected))break;
+      const page=(data.paged?undefined:data.pages[selected])??data.priorityPages?.find(([index])=>selected===index)?.[1];
+      if(!page)break;
+      await readyImages(page,data.previewId);
+      ready.add(selected);
+    }
+    if(pendingPreview!==request||!usable()||draft.revision!==revision||!showingPreview)return;
+    if(stale())return;
+    if(current()&&!trial?.focus)setWaitingPaperField();
+    rememberPreviousEdit(trial);
+    authoritativePreview=data;authoritativeTrial=trial;
+    trialBase=!printAccurate&&trial&&data.trialPatchBase&&data.previewId?{previewId:data.previewId,trial,structure}:undefined;
+    const displayedLayoutHash=renderedTrial===trial&&preview?.renderPath==='browser-wasm'?preview.layoutHash:undefined;
+    if(displayedLayoutHash&&displayedLayoutHash!==data.layoutHash)disableWorker();
+    else if(!displayedLayoutHash)mountPreview(data,selected);
+    renderedTrial=trial;
+    if(current()&&trial)probeWorker(data,trial);
+    if(current())trialForm?.setFormulaResults(data.formulaResults??[]);
+    if(formSelection)void locateFormField(formSelection.key,formSelection.label,false);
+    issuePreviewId=trial&&current()?data.previewId:undefined;
+    previewHasBlankMarkers=!!trial?.blanks.length&&!data.blankMarkersOmitted;
+    if(pendingPreview!==request)return;
+    if(readerPreview&&current())refreshPreview.hidden=true;
+    const blankHint=data.blankMarkersOmitted?' · เติมช่องว่างได้จากแบบฟอร์ม':'';
+    if(probing)preparingPreviewEngine();
+    else previewStatus.textContent=current()?(printAccurate?'หน้าที่จะออก PDF · ':'')+(working?'ตัวอย่างที่ยังไม่บันทึก · ':'ตัวอย่างฉบับร่าง · ')+data.pageCount+' หน้า'+blankHint:
+      'แสดงผลจัดหน้าล่าสุดระหว่างพิมพ์ · กำลังจัดหน้าต่อ…';
+    afterPaint('flowdoc:engine-preview',started,{revision,pageCount:data.pageCount,engineMs:data.engineMs,renderMs:data.renderMs,layoutHash:data.layoutHash,renderPath:data.renderPath});
+  }catch{
+    if(!request.signal.aborted&&pendingPreview===request&&!stale()){
+      if(current()&&!trial?.focus)setWaitingPaperField();
+      if(workerActive||probing)disableWorker();
+      if(current()){
+        previewStatus.textContent='จัดหน้าทดลองไม่สำเร็จ ลองจัดหน้าใหม่อีกครั้ง';
+        if(readerPreview)refreshPreview.hidden=false;
+      }
+    }
+  }finally{
+    window.clearTimeout(progressTimer);
+    if(pendingPreview===request){pendingPreview=undefined;refreshPreview.disabled=false;showPreviewIssue();}
+  }
+}
+let trialDefinition:Definition|undefined;
+let trialVersion='',issuePreviewId:string|undefined;
+let printAccurate=false,previewHasBlankMarkers=false;
+const printLayout=q<HTMLButtonElement>('preview-print-layout');
+const editLayout=q<HTMLButtonElement>('preview-edit-layout');
+function updatePreviewView(on:boolean){
+  printLayout.setAttribute('aria-pressed',String(on));
+  editLayout.setAttribute('aria-pressed',String(!on));
+  q('trial-edit-hint').textContent=on?'แสดงหน้ากระดาษตามข้อมูลจริง แก้ข้อมูลได้ในฟอร์มด้านซ้าย':'พิมพ์บนกระดาษหรือในฟอร์ม ค่าจะตรงกันทั้งสองฝั่ง';
+}
+function setPrintLayout(on:boolean){
+  if(printAccurate===on)return;
+  clearPreviewIssue();issuePreviewId=undefined;
+  printAccurate=on;
+  updatePreviewView(on);
+  cancelPreview();
+  if(showingPreview)trialForm?.refresh();
+}
+printLayout.onclick=async()=>{
+  const currentForm=trialForm;
+  if(printAccurate||!currentForm)return;
+  printLayout.disabled=true;
+  try{
+    await currentForm.exportSnapshot();
+    if(showingPreview&&currentForm===trialForm)setPrintLayout(true);
+  }catch(error){
+    if(showingPreview&&currentForm===trialForm)
+      previewStatus.textContent=error instanceof Error?error.message:'ตรวจข้อมูลก่อนดูหน้าที่จะออก PDF';
+  }finally{printLayout.disabled=false;}
+};
+editLayout.onclick=()=>setPrintLayout(false);
+
+const trialExport=q<HTMLDetailsElement>('trial-export');
+installPreviewShare(()=>!sharedPreview&&showingPreview&&draft.canSharePreview&&!isDirty()
+  ?{endpoint,revision:draft.revision,fingerprint:draft.fingerprint}:undefined);
+installTrialExport(trialExport,q('trial-export-status'),()=>{
+  if(!showingPreview||isDirty()||!trialForm||!draft.docKey||trialVersion!==templateId+'/'+draft.revision+'/'+draft.fingerprint)return;
+  return {url:endpoint+'/export',docKey:draft.docKey,revision:draft.revision,fingerprint:draft.fingerprint,
+    headers:rendererHeaders,snapshot:trialForm.exportSnapshot};
+});
+let importedPdf: {key:string; url:string}|undefined;
+let importedPdfRequest: AbortController|undefined;
+function stopImportedPreview(){
+  importedPdfRequest?.abort();
+  importedPdfRequest=undefined;
+}
+async function openImportedPreview(){
+  const key=endpoint+'/'+draft.revision+'/'+draft.fingerprint;
+  const feedback=q('maersk-preview-feedback');
+  const frame=q<HTMLIFrameElement>('maersk-preview-frame');
+  const download=q<HTMLAnchorElement>('maersk-preview-download');
+  const retry=q<HTMLButtonElement>('maersk-preview-retry');
+  q('maersk-preview-source').textContent='หน้าต้นฉบับ '+draft.importSourcePages!.join(', ')+' · Revision '+draft.revision;
+  if(importedPdf?.key===key){
+    frame.hidden=false;download.hidden=false;return;
+  }
+  stopImportedPreview();
+  if(importedPdf)URL.revokeObjectURL(importedPdf.url);
+  importedPdf=undefined;frame.removeAttribute('src');frame.hidden=true;download.hidden=true;retry.hidden=true;
+  const controller=new AbortController();
+  importedPdfRequest=controller;
+  feedback.textContent='กำลังออก PDF จากร่างที่บันทึกผ่าน FlowDocMake…';
+  try{
+    const response=await fetch(endpoint+'/maersk-preview',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({expectedRevision:draft.revision}),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(90000)])});
+    if(!response.ok || !response.headers.get('Content-Type')?.includes('application/pdf')){
+      const result=await response.json();
+      throw Error(result.issues?.[0]?.code??'PREVIEW_FAILED');
+    }
+    const pdf=await response.blob();
+    if(controller.signal.aborted)return;
+    const url=URL.createObjectURL(pdf);
+    importedPdf={key,url};frame.src=url;download.href=url;frame.hidden=false;download.hidden=false;
+    feedback.textContent='';
+  }catch(error){
+    if(controller.signal.aborted)return;
+    const code=error instanceof Error?error.message:'';
+    feedback.textContent='ออก PDF ไม่สำเร็จ'+(/^[A-Z_]+$/.test(code)?' · '+code:'');
+    retry.hidden=false;
+  }finally{if(importedPdfRequest===controller)importedPdfRequest=undefined;}
+}
+q('maersk-preview-retry').addEventListener('click',()=>void openImportedPreview());
+const recordPicker=q<HTMLSelectElement>('import-record');
+let recordIndex=0;
+async function currentWorkbook(){
+  if(!trialForm)throw Error('กรุณารอให้ข้อมูล Preview พร้อม');
+  const snap=await trialForm.exportSnapshot();
+  const edited=snap.sections as import('./editor-trial').ImportedRecord[];
+  const stored=draft.importSample;
+  const rows=stored&&!q('import-record-label').hidden?
+    stored.sections.map((row,i)=>i===recordIndex?edited[0]:row):edited;
+  const images={...draft.importImages,...Object.fromEntries(snap.images.map(i=>[i.id,i.bytes]))};
+  return {sample:{data:snap.data,sections:rows},images};
+}
+recordPicker.onchange=async()=>{
+  const next=Number(recordPicker.value);recordPicker.disabled=true;
+  try{
+    const {sample,images}=await currentWorkbook();
+    draft.importSample=sample;draft.importImages=images;recordIndex=next;
+    cancelPreview();trialDefinition=undefined;pageIndex=0;openPreview();
+  }catch(e){recordPicker.value=String(recordIndex);workbookStatus.textContent=String(e);}
+  finally{recordPicker.disabled=false;}
+};
+const workbookStatus=q('excel-status');
+const clearExcelDialog=q<HTMLDialogElement>('preview-clear-dialog');
+const excelClear=q<HTMLButtonElement>('excel-clear');
+const excelMenus=Array.from(q('preview-excel').querySelectorAll<HTMLDetailsElement>('details'));
+function closeExcelMenu(menu:HTMLDetailsElement,restoreFocus=false){
+  menu.open=false;
+  if(restoreFocus)menu.querySelector('summary')?.focus();
+}
+document.addEventListener('click',event=>{
+  for(const menu of excelMenus)if(menu.open&&!menu.contains(event.target as Node))closeExcelMenu(menu);
+});
+for(const menu of excelMenus)menu.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&menu.open){event.preventDefault();closeExcelMenu(menu,true);}
+});
+window.addEventListener('pagehide',()=>{
+  if(draft?.excelPreview&&draft.importSample){
+    void fetch(endpoint+'/temporary-data',{method:'DELETE',keepalive:true}).catch(()=>{});
+  }
+});
+q('excel-download').onclick=async()=>{
+  closeExcelMenu(excelMenus[0],true);
+  if(!draft.importSample&&!trialForm)return;
+  try{
+    const {exportData}=await import('./preview-workbook');
+    const {sample,images}=await currentWorkbook();
+    const blob=await exportData(draft.templateId,sample,images);
+    const url=URL.createObjectURL(blob), link=document.createElement('a');
+    link.href=url;link.download='FlowDoc-'+templateId+'.xlsx';link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    workbookStatus.textContent='ดาวน์โหลด Excel แล้ว';
+  }catch(e){workbookStatus.textContent=String(e);}
+};
+q('excel-upload').onclick=()=>{
+  closeExcelMenu(excelMenus[0],true);
+  q<HTMLInputElement>('excel-file').click();
+};
+q<HTMLInputElement>('excel-file').onchange=async event=>{
+  const input=event.currentTarget as HTMLInputElement,file=input.files?.[0];input.value='';
+  if(!file)return;
+  try{
+    const {importData}=await import('./preview-workbook');
+    const {sample,images}=await importData(draft.templateId,file);
+    if(sample.sections.some(r=>!draft.definition.sections.some(s=>s.sectionKey===r.sectionKey)))throw Error('ชุดข้อมูลอ้างถึง Section ที่ไม่มีในโครง');
+    draft.importSample=sample;draft.importImages=images;recordIndex=0;
+    cancelPreview();trialDefinition=undefined;pageIndex=0;openPreview();
+    workbookStatus.textContent='กำลังแสดงข้อมูลจาก '+file.name;
+  }catch(e){workbookStatus.textContent=String(e);}
+};
+excelClear.onclick=()=>{
+  closeExcelMenu(excelMenus[1],true);
+  clearExcelDialog.returnValue='cancel';
+  clearExcelDialog.showModal();
+};
+clearExcelDialog.addEventListener('close',async()=>{
+  if(clearExcelDialog.returnValue!=='clear'||excelClear.disabled)return;
+  excelClear.disabled=true;
+  try{
+    if(draft.excelPreview){
+      const res=await fetch(endpoint+'/temporary-data',{method:'DELETE'});
+      if(!res.ok)throw Error('temporary_data_clear_failed');
+    }
+    delete draft.importSample;delete draft.importImages;cancelPreview();trialDefinition=undefined;recordIndex=0;pageIndex=0;openPreview();
+    workbookStatus.textContent='ล้างข้อมูลชั่วคราวแล้ว';
+  }catch{workbookStatus.textContent='ล้างข้อมูลไม่สำเร็จ ลองอีกครั้ง';}
+  finally{excelClear.disabled=false;}
+});
+function openPreview(){
+  if(draft.importSourcePages&&!draft.excelPreview&&!workingPreview()){void openImportedPreview();return;}
+  const custom=!benchmark||workingPreview();
+  trialExport.hidden=!custom||workingPreview();
+  q('trial-view').hidden=!custom||sharedPreview||!!draft.readOnly;
+  q('open-preview-share').hidden=workingPreview()||sharedPreview||!draft.canSharePreview||draft.revision<1;
+  q('trial-input').hidden=!custom;
+  q('legacy-preview-description').hidden=custom;
+  q('trial-edit-hint').hidden=!custom;
+  const blankSheet=q('trial-empty-sheet');blankSheet.hidden=!custom;
+  const page=draft.definition.pageLayouts?.[draft.definition.sections[0]?.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
+  const [short,long]=paperSizes[page?.size??'A4']??paperSizes.A4;
+  blankSheet.querySelector<HTMLElement>('.preview-page-sheet')!.style.aspectRatio=page?.orientation==='landscape'?long+'/'+short:short+'/'+long;
+  blankSheet.style.setProperty('--page-width-pt',String(page?.orientation==='landscape'?long:short));
+  refreshPreview.hidden=custom;
+  if(!custom){if(!preview)void loadPreview();return;}
+  const version=templateId+'/'+draft.revision+'/'+draft.fingerprint;
+  const reuseCurrentTrial=trialVersion===version&&trialDefinition===draft.definition;
+  const recoveryTrial=layoutRecoveryTrial?.template===templateId&&layoutRecoveryTrial.inputs===previewInputShape(draft.definition)
+    ?layoutRecoveryTrial:undefined;
+  if(!reuseCurrentTrial)layoutRecoveryTrial=undefined;
+  const sample=recoveryTrial?.sample??draft.importSample;
+  q('preview-excel').hidden=!draft.excelPreview&&(!company||sharedPreview||draft.readOnly===true||draft.revision<1);
+  q<HTMLButtonElement>('excel-download').disabled=false;
+  const records=sample?.sections??[];
+  const hasRecords=draft.definition.sections.length===1 && records.length>0 &&
+    records.every(row=>row.sectionKey===draft.definition.sections[0].sectionKey);
+  q('import-record-label').hidden=!hasRecords;
+  if(hasRecords){
+    recordPicker.replaceChildren(...records.map((_,i)=>new Option('ใบที่ '+(i+1)+' จาก '+records.length,String(i))));
+    if(recordIndex>=records.length)recordIndex=0;
+    recordPicker.value=String(recordIndex);
+  }
+  if(reuseCurrentTrial){if((!preview||!issuePreviewId)&&!pendingPreview)trialForm?.refresh();return;}
+  disposePreviewWorker();clearEditingPages();renderedTrial=undefined;trialStructureHasFormulas=requiresServiceFields(draft.definition);
+  trialVersion=version;trialDefinition=draft.definition;trialBase=undefined;
+  formSelection=undefined;q('trial-location').textContent='';
+  printAccurate=false;updatePreviewView(false);
+  trialForm?.dispose();closePaperEdit();
+  previewStatus.textContent='กำลังจัดหน้า…';
+  const starter=new Map<string,string>();
+  for(const id of activeFormats.values()){
+    const format=draft.definition.areaFormats?.[id];
+    if(format)starter.set(format.ownerAreaId,format.key);
+  }
+  trialForm=mountTrial(q<HTMLFormElement>('trial-form'),q<HTMLInputElement>('trial-search'),draft.definition,starter,(structural,key,waitingOnForm)=>{
+    clearPreviewIssue();issuePreviewId=undefined;
+    stopScheduledServicePreview();
+    if(structural){
+      setWaitingPaperField();
+      formSelection=undefined;q('trial-location').textContent='';
+      previewPaper.querySelectorAll('.form-field-mark').forEach(mark=>mark.remove());
+      disposePreviewWorker();clearEditingPages();
+      paperInteractionBlocked=true;closePaperEdit();
+    }else if(waitingOnForm){
+      setWaitingPaperField(key);
+      return;
+    }
+    previewStatus.textContent='กำลังอัปเดต…';
+  },async(trial,current,usable,structure,fields,pendingTail)=>{
+    if(trialVersion!==version||!showingPreview||(isDirty()&&!workingPreview()))return;
+    if(!current()&&waitingPaperField!==undefined)return;
+    if(printAccurate){
+      const snapshot=await trialForm!.exportSnapshot();
+      if(!current()||!usable()||!printAccurate||!showingPreview)return;
+      await loadPreview({...snapshot,blanks:[],pageIndex},current,usable,structure,fields);
+    }else{
+      const snapshot={...trial,pageIndex};
+      if(workerActive&&eligibleWorkerTrial(snapshot)){
+        queueWorkerPreview(snapshot,current,usable,pendingTail);
+        const verify=async()=>{if(current()&&showingPreview)await loadPreview(snapshot,current,usable,structure,fields);};
+        if(trial.focus||legacyWorker())scheduleSettledServicePreview(verify);
+        else void scheduleServicePreview(verify);
+      }else{
+        if(workerActive)disableWorker();
+        if(servicePreviewRunning)await scheduleServicePreview(()=>loadPreview(snapshot,current,usable,structure,fields));
+        else await loadPreview(snapshot,current,usable,structure,fields);
+      }
+    }
+  },(key,label)=>{void locateFormField(key,label);},sample?{data:sample.data,sections:hasRecords?[records[recordIndex]]:records,images:recoveryTrial?.images??draft.importImages}:undefined,
+  ()=>workerActive?24:80,setWaitingPaperField);
+}
+let previewIssueRequest:AbortController|undefined;
+function clearPreviewIssue(){
+  previewIssueRequest?.abort();
+  previewIssueRequest=undefined;
+  q('preview-issue-slot').replaceChildren();
+}
+function issueContext():IssueContext|undefined{
+  if(workspaceRenderer||sharedPreview||draft.readOnly||!templateId||!draft.docKey||isDirty())return;
+  return {url:endpoint+'/issue',templateId,name:draft.name,docKey:draft.docKey,revision:draft.revision,fingerprint:draft.fingerprint,
+    currentRun:()=>!pendingPreview&&trialForm&&trialVersion===templateId+'/'+draft.revision+'/'+draft.fingerprint
+      &&!previewHasBlankMarkers&&preview?.previewId===issuePreviewId?issuePreviewId:undefined,
+    needsPrintLayout:()=>!!issuePreviewId&&previewHasBlankMarkers,
+    openPrintLayout:()=>{changeMode('preview');setPrintLayout(true);},
+    snapshot:()=>trialForm!.exportSnapshot(),openPreview:()=>changeMode('preview'),
+    refreshSource:()=>{void load().then(()=>changeMode('preview'));}};
+}
+function showPreviewIssue(){
+  if(!showingPreview||!printAccurate||previewIssueRequest)return;
+  const context=issueContext();
+  if(!context?.currentRun())return;
+  previewIssueRequest=new AbortController();
+  q('preview-issue-slot').append(issuePanel(context,previewIssueRequest.signal,'preview'));
+}
+function changeMode(mode:'define'|'preview') {
+  const toPreview=mode==='preview';
+  if(directPreview&&!toPreview)return;
+  if(toPreview&&literalEdit&&(!finishPaperLiteral(true)||previewTab.disabled))return;
+  if(toPreview){
+    frameResize?.close();
+    if(frameParentLayer){clearColumnEdges?.();clearColumnEdges=undefined;}
+  }
+  closePaperContext();closeInlineEditor();
+  if(toPreview&&!showingPreview)previewBuildOrigin={ref:selection?.ref,top:paperViewport.scrollTop,left:paperViewport.scrollLeft};
+  if(!toPreview)layoutRecoveryButton.hidden=true;
+  const imported=!!draft.importSourcePages&&!draft.excelPreview&&!workingPreview();
+  const switching=unifiedPaper&&!imported&&toPreview!==showingPreview;
+  if(switching){
+    if(toPreview)pendingPaperAnchor=paperAnchor(paperViewport,buildSheets());
+    else pendingPaperAnchor=paperAnchor(previewPaper,previewSheets())??pendingPaperAnchor;
+  }
+  showingPreview=toPreview;previewPanel.hidden=!toPreview||imported;editor.hidden=mode!=='define';
+  q('maersk-import-preview').hidden=!toPreview||!imported;
+  defineTab.setAttribute('aria-pressed',String(mode==='define'));previewTab.setAttribute('aria-pressed',String(toPreview));
+  updateDraftHeader();
+  if(toPreview){openPreview();if(!imported){positionPaperEditor();pumpPages();showPreviewIssue();}}
+  else {clearPreviewIssue();if(imported)stopImportedPreview();}
+  if(!toPreview){
+    measuredPaper.showStructure();closePaperEdit();
+    if(frameParentLayer&&selection)updatePaperTools(selection);
+  }
+  if(switching&&pendingPaperAnchor){
+    const target=toPreview?previewPaper:paperViewport;
+    const sheets=toPreview?previewSheets():buildSheets();
+    if(restorePaperAnchor(target,sheets,pendingPaperAnchor))pendingPaperAnchor=undefined;
+  }
+  if(!toPreview&&(pendingPreview||previewWorker)){
+    cancelPreview();refreshPreview.disabled=false;
+    if(!benchmark)previewStatus.textContent='กำลังรอเปิดกระดาษทดลอง';
+  }
+}
+form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const item=selection,label=input.value.trim();
+  if(!item||item.type!=='section'||!label||!templateId||isSaving||hasConflict||isDirty()||pendingSave||draft.readOnly)return;
+  if(label===item.section.label){status.textContent='ชื่อส่วนยังเหมือนเดิม';return;}
+  const definition={...draft.definition,sections:draft.definition.sections.map(section=>
+    section.id===item.id?{...section,label}:section)};
+  stageDefinition(definition,item.ref,'rename-section');
+  await saveStructure();
+});
+// The library revalidates embedded papers. A paper opened directly has no parent to do it.
+if(paperOnly&&company&&templateId&&window.top===window&&document.querySelector('meta[name="flowdoc-company-paper-access"]')){
+  const libraryUrl=new URL('/library.html',location.origin);
+  libraryUrl.search=new URLSearchParams({phase1:'1',company}).toString();
+  libraryUrl.hash=templateId;
+  let checking=false;
+  async function recheckPaper(){
+    if(checking||document.visibilityState!=='visible')return;
+    checking=true;
+    try{
+      const response=await fetch(endpoint+'/access',{signal:AbortSignal.timeout(8000)});
+      if(response.status===401){location.replace('/');return;}
+      if(response.ok){
+        const rights=await response.json();
+        if(paperVersion?rights.canViewVersions:rights.canRead)return;
+      }else if(response.status!==403&&response.status!==404)return;
+      location.replace(libraryUrl.href);
+    }catch{/* Retry on the next check if the lab is offline. */}
+    finally{checking=false;}
+  }
+  window.addEventListener('focus',recheckPaper);
+  document.addEventListener('visibilitychange',recheckPaper);
+  window.setInterval(recheckPaper,5000);
+}
+q('retry-draft').onclick=()=>{q('retry-draft').hidden=true;showOpeningWorkspace();void load();};
+q('reload').addEventListener('click',()=>void load());
+previewTab.addEventListener('click',()=>changeMode('preview'));
+defineTab.addEventListener('click',()=>changeMode('define'));
+previous.addEventListener('click',()=>void goPage(pageIndex-1));
+next.addEventListener('click',()=>void goPage(pageIndex+1));
+jump.addEventListener('change',()=>{if(jump.checkValidity()&&jump.value)void goPage(Number(jump.value)-1);});
+refreshPreview.addEventListener('click',()=>{
+  if(readPreviewRequested&&trialForm)trialForm.refresh();
+  else void loadPreview();
+});
+function historyReplaceDraft(id:string){
+  const params=new URLSearchParams({id});
+  if(company)params.set('company',company);
+  if(fromTemplate)params.set('from',fromTemplate);
+  if(fromTab)params.set('fromTab',fromTab);
+  window.history.replaceState(null,'','/phase1-editor.html?'+params);
+  setEditorDetailsLink(fromTemplate??id);
+}
+if(sharedPreview){
+  q('editor-brand').removeAttribute('href');
+  editorBadge.textContent='Preview ที่แชร์';editorBadge.hidden=false;
+  q('editor-library-link').hidden=true;
+  document.title='Preview ที่แชร์ · FlowDoc';
+  void load();
+}else if(newMode&&!templateId){
+  delete document.body.dataset.editorOpening;
+  q('title').textContent='สร้างโครงเอกสาร';q('new-document').hidden=false;
+  q('new-document-scope').textContent=workspaceName+' · ยังไม่ได้บันทึกร่าง';
+  const newForm=q<HTMLFormElement>('new-document-form');
+  const keyInput=newForm.elements.namedItem('key') as HTMLInputElement;
+  if(!keyInput.value)keyInput.value='doc-'+crypto.randomUUID().replaceAll('-','');
+  const paperOptions=q<HTMLDetailsElement>('new-paper-options');
+  newForm.addEventListener('invalid',event=>{
+    if(event.target instanceof Element&&paperOptions.contains(event.target))paperOptions.open=true;
+  },true);
+  function updateNewSheet(){
+    const values=new FormData(newForm),size=String(values.get('size')),landscape=values.get('orientation')==='landscape';
+    const [short,long]=paperSizes[size]??paperSizes.A4,[width,height]=landscape?[long,short]:[short,long];
+    const sheet=q('new-sheet');sheet.style.aspectRatio=width+' / '+height;
+    const inner=sheet.firstElementChild as HTMLElement;
+    for(const side of paddingSides)inner.style[side]=Math.max(0,Math.min(180,Number(values.get(side))||0))/(side==='left'||side==='right'?width:height)*100+'%';
+    q('new-sheet-label').textContent=size+' · '+(landscape?'แนวนอน':'แนวตั้ง');
+  }
+  newForm.addEventListener('input',updateNewSheet);updateNewSheet();
+  newForm.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const submit=newForm.querySelector<HTMLButtonElement>('button[type=submit],button:not([type])')!;
+    if(submit.disabled)return;
+    submit.disabled=true;
+    try{
+      const values=Object.fromEntries(new FormData(newForm)) as Record<string,string>;
+      const fonts=await listFonts();
+      const sarabun=fonts.filter(f=>f.familyName==='Sarabun'&&f.faces.some(face=>face.weight===400&&face.style==='normal'))
+        .sort((a,b)=>b.version-a.version)[0];
+      if(!sarabun){
+        fontCatalog=undefined;
+        throw Error('โหลด Sarabun ตัวปกติจากคลังไม่ได้ กรุณาลองเริ่มวางโครงอีกครั้ง');
+      }
+      const data=newDefinition(values,sarabun.releaseId);
+      q('new-document').hidden=true;showDraft(data);
+    }catch(error){q('new-document-error').textContent=error instanceof Error?error.message:'ตั้งกระดาษไม่สำเร็จ';}
+    finally{submit.disabled=false;}
+  });
+}else void load();
+

@@ -1,0 +1,92 @@
+body.paper-authoring #editor #tag-tools.paper-text-toolbar {
+  position:fixed;
+  z-index:14;
+  inset:auto;
+  box-sizing:border-box;
+  width:max-content;
+  max-width:calc(100vw - 16px);
+  margin:0;
+  padding:4px;
+  flex-wrap:nowrap;
+  gap:4px;
+  align-items:center;
+  overflow-x:auto;
+  overscroll-behavior-x:contain;
+  scrollbar-width:thin;
+  white-space:nowrap;
+  color:var(--ui-content-ink,var(--ink));
+  background:var(--ui-panel,var(--surface));
+  border:1px solid var(--control-line);
+  border-radius:9px;
+  box-shadow:0 3px 12px color-mix(in srgb,var(--shadow-color) 16%,transparent);
+}
+body.paper-authoring #editor #tag-tools.paper-text-toolbar:not([data-toolbar-placed]) {
+  visibility:hidden;
+}
+body.paper-authoring #editor #tag-tools.paper-text-toolbar > * {
+  flex:0 0 auto;
+}
+body.paper-authoring #editor #tag-tools.paper-text-toolbar :is(button,select,input) {
+  box-sizing:border-box;
+  min-height:30px;
+  margin:0;
+  font-size:13px;
+}
+body.paper-authoring #editor #tag-tools.paper-text-toolbar button {
+  padding:3px 8px;
+}
+body.paper-authoring #editor #tag-tools.paper-text-toolbar select {
+  max-inline-size:15em;
+}
+body.paper-authoring #editor #tag-tools.paper-text-toolbar label {
+  white-space:nowrap;
+}
+body.paper-authoring #editor .paper-text-toolbar #tag-size {
+  width:5.2em;
+  padding-inline:5px 2px;
+  font-variant-numeric:tabular-nums;
+}
+body.paper-authoring #editor #tag-tools.paper-text-toolbar[data-text-context=field] :is(#word-open,#insert-at,#format-field-picker),
+body.paper-authoring #editor #tag-tools.paper-text-toolbar[data-text-context=paragraph] #word-open,
+body.paper-authoring #editor #tag-tools.paper-text-toolbar[data-plain-paragraph] :is(#word-open,#tag-bold,#tag-underline,.ink-tool,#tag-family-label,label:has(#tag-size)),
+body.paper-authoring #editor #tag-tools.paper-text-toolbar .ink-tool:has(#tag-ink[hidden]) {
+  display:none;
+}
+body.paper-authoring #editor .paper-text-toolbar #tag-field-name {
+  max-width:18ch;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  padding-inline:5px;
+  font-weight:600;
+}
+body.paper-authoring #editor .paper-text-toolbar #tag-tools-close {
+  min-width:30px;
+  padding-inline:5px;
+  font-size:18px;
+  line-height:1;
+}
+@media (max-width:800px) {
+  body.paper-authoring #editor #tag-tools.paper-text-toolbar {gap:3px}
+  body.paper-authoring #editor #tag-tools.paper-text-toolbar:not([data-text-context=field]) {
+    flex-wrap:wrap;
+    align-content:center;
+  }
+  body.paper-authoring #editor #tag-tools.paper-text-toolbar :is(button,input,select) {min-height:34px}
+  body.paper-authoring #editor #tag-tools.paper-text-toolbar select {max-inline-size:8em}
+  body.paper-authoring #editor #tag-tools.paper-text-toolbar[data-text-context=field][data-expanded]:not([hidden]) {
+    display:grid;
+    width:320px;
+    grid-template-columns:minmax(0,1fr) auto auto auto;
+  }
+  body.paper-authoring #editor .paper-text-toolbar[data-text-context=field] #tag-field-name {grid-area:1/1}
+  body.paper-authoring #editor .paper-text-toolbar[data-text-context=field] #tag-bold {grid-area:1/2}
+  body.paper-authoring #editor .paper-text-toolbar[data-text-context=field] label:has(#tag-size) {grid-area:1/3}
+  body.paper-authoring #editor .paper-text-toolbar[data-text-context=field] #tag-tools-close {grid-area:1/4}
+  body.paper-authoring #editor .paper-text-toolbar[data-text-context=field] #tag-change-binding {grid-area:2/1/3/3}
+  body.paper-authoring #editor .paper-text-toolbar[data-text-context=field] #tag-inspect-binding {grid-area:2/3/3/5}
+  body.paper-authoring #editor .paper-text-toolbar[data-text-context=field] :is(#tag-change-binding,#tag-inspect-binding) {
+    min-width:0;
+    overflow:hidden;
+    text-overflow:ellipsis;
+  }
+}

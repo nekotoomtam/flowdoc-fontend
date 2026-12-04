@@ -1,0 +1,126 @@
+/* Both modes use the same scrollable stage and the same document-point scale. */
+body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) {
+  --stage-tools: 43px;
+  height:100dvh; display:flex; flex-direction:column;
+}
+body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) > main {
+  flex:1; display:flex; flex-direction:column; width:100%; min-height:0;
+  max-width:none; box-sizing:border-box; padding-bottom:0;
+}
+body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) > main > .editor-notices {
+  display:flex; align-items:center; gap:6px; block-size:22px; box-sizing:border-box; flex:none;
+  margin:0; padding:1px 0; overflow:auto;
+}
+/* Reserve the notice line in the workbench so the first edit cannot shift the caret. */
+body.unified-paper-view:has(#editor-toolbar[hidden]) > main > .editor-notices:not(:has(p:not(:empty))) {
+  display:none;
+}
+.unified-paper-view .editor-title {flex:none}
+/* The editing canvas runs to the window edges. Only the header has a text gutter. */
+body.paper-authoring.unified-paper-view:has(:is(#editor,#preview):not([hidden])) > main{
+  padding:0;
+}
+body.paper-authoring.unified-paper-view:has(:is(#editor,#preview):not([hidden])) > main > .editor-title{
+  padding-inline:14px;
+}
+body.paper-authoring.unified-paper-view #editor.canvas-drawer-stage:not([hidden]) > #editor-paper-panel{
+  border:0;border-radius:0;
+}
+body.paper-authoring.unified-paper-view .editor-revision-row > .editor-notices{
+  display:flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;
+  max-height:26px;margin:0;padding:0;overflow:auto;scrollbar-width:thin;
+}
+.unified-paper-view .editor-revision-row {min-height:24px}
+body.unified-paper-view :is(#editor,#preview):not([hidden]) {
+  position:relative; flex:1; min-height:0; width:100%; max-width:none; margin:0; padding:0;
+  box-sizing:border-box;
+}
+body.unified-paper-view #editor:not([hidden]) {display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr)}
+body.unified-paper-view #preview:not([hidden]),
+body.unified-paper-view #editor:not([hidden]) > #editor-paper-panel,
+body.unified-paper-view #preview #trial-result {
+  display:flex; flex-direction:column; min-height:0; min-width:0;
+}
+body.unified-paper-view #editor:not([hidden]) > #editor-paper-panel,
+body.unified-paper-view #preview #trial-result {
+  width:100%; height:100%; box-sizing:border-box; margin:0; padding:0;
+  align-self:stretch; border:1px solid var(--line); border-radius:10px; overflow:hidden;
+}
+body.unified-paper-view #preview .trial-layout {
+  position:relative; flex:1; width:100%;
+}
+body.unified-paper-view #preview #trial-result {position:relative; border:0; border-radius:0}
+@media(max-width:800px){
+  body.unified-paper-view #preview .trial-layout:has(>#trial-input:not([hidden])) {
+    grid-template-rows:minmax(0,2fr) minmax(0,3fr);
+  }
+}
+body.unified-paper-view #editor .paper-toolbar,
+body.unified-paper-view #preview #trial-paper-tools {
+  position:relative; top:auto; flex:0 0 var(--stage-tools); min-height:var(--stage-tools);
+  box-sizing:border-box; display:flex; align-items:center; justify-content:space-between;
+  gap:6px; flex-wrap:nowrap; padding:4px 9px; margin:0; border-bottom:1px solid var(--line);
+  background:var(--surface-subtle);
+}
+body.unified-paper-view #trial-paper-tools :is(.trial-heading,.preview-utils) {
+  gap:6px; margin:0; padding:0; border:0; flex-wrap:nowrap;
+}
+body.unified-paper-view #trial-paper-tools .trial-heading {flex:1}
+body.unified-paper-view #trial-paper-tools :is(button,summary) {min-height:29px; padding:3px 7px;white-space:nowrap}
+body.unified-paper-view #trial-result :is(#trial-edit-hint,#legacy-preview-description) {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);padding:0;
+}
+body.unified-paper-view #preview #preview-status {
+  position:absolute; z-index:2; inset-inline-end:12px; bottom:4px;
+  margin:0; padding:2px 6px; max-width:75%; font-size:11px; pointer-events:none;
+  color:var(--muted); background:var(--ui-panel); border-radius:4px;
+}
+body.unified-paper-view #editor #editor-paper-panel .definition-viewport,
+body.unified-paper-view #preview #preview-paper:not(:empty),
+body.unified-paper-view #preview #trial-empty-sheet:not([hidden]) {
+  box-sizing:border-box; flex:1; width:100%; height:auto; min-height:0; max-height:none;
+  margin:0; padding:4px 8px 9px; overflow:auto; overscroll-behavior:contain;
+  scrollbar-gutter:stable; scrollbar-width:thin; background:var(--ui-paper-stage);
+}
+body.unified-paper-view #paper .definition-section-tools:not(.format-workspace-nav),
+body.unified-paper-view #preview .preview-page-label {
+  box-sizing:border-box; display:flex; align-items:center; height:32px; min-height:32px;
+  margin:0 0 5px; padding:0; line-height:1.2;
+}
+body.unified-paper-view #preview .preview-page {
+  width:calc(var(--page-width-pt,595.276) * var(--preview-point,1px)); max-width:none;
+  margin-inline:auto;
+}
+@media (max-width: 900px) {
+  body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) {--stage-tools:78px}
+  body.unified-paper-view #trial-paper-tools {flex-wrap:wrap; align-content:center}
+  body.unified-paper-view #trial-paper-tools :is(.trial-heading,.preview-utils) {flex:1 0 100%}
+  body.unified-paper-view #editor .paper-toolbar .paper-controls {flex:1; flex-wrap:wrap;justify-content:flex-end}
+  body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) .editor-document-context {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:600px){
+  body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) .editor-title {display:flex; flex-direction:column; align-items:stretch; gap:2px}
+  body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) .editor-toolbar {flex-wrap:nowrap; justify-content:flex-start;gap:4px}
+  body.unified-paper-view .editor-toolbar :is(nav,.editor-work-actions) {flex-wrap:nowrap;gap:2px}
+  body.unified-paper-view .editor-toolbar button {white-space:nowrap;min-height:28px;padding:3px 5px;font-size:12px}
+  body.unified-paper-view #trial-paper-tools :is(.trial-heading,.preview-utils) {gap:2px}
+  body.unified-paper-view #trial-paper-tools :is(button,summary) {font-size:11px;padding:3px 4px}
+  body.unified-paper-view #trial-paper-tools .pager-navigation label {position:absolute;clip-path:inset(50%);width:1px;overflow:hidden}
+}
+/* Keep the revision actions on one line even while a mode hides its buttons. */
+body.unified-paper-view .editor-title .editor-document-context .editor-revision-row {
+  flex-flow:row nowrap; align-items:center; gap:4px; min-height:26px; height:26px;
+}
+body.unified-paper-view .editor-title .editor-revision-row #revision {
+  line-height:1.25; max-block-size:26px; min-width:0;
+}
+@media(max-width:900px) {
+  body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) .editor-title .editor-document-context {
+    grid-template-columns:minmax(0,1fr);
+  }
+  body.unified-paper-view #preview #trial-paper-tools {flex-wrap:wrap; align-content:center}
+}
+@media(max-width:600px) {
+  body.unified-paper-view .editor-title #editor-toolbar {margin-top:2px; overflow-x:auto; scrollbar-width:thin}
+  body.unified-paper-view .editor-title .editor-work-actions #save-structure {min-width:0; width:auto}
+}

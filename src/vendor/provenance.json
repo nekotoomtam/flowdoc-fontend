@@ -1,0 +1,162 @@
+{
+  "commit": "392fb45758ff7e229707b365034a481f408b3400",
+  "files": [
+    {
+      "path": "src/composition/resolvedDocument.ts",
+      "sha256": "89c9a143811102af50ee3aeb60d9365dfc234bb3920f43aac654ce18164aff39"
+    },
+    {
+      "path": "src/composition/paperSize.ts",
+      "sha256": "97d0647dc51af99aed5d61484ecda269fe757fcffeb65895ffce6094fadb588f"
+    },
+    {
+      "path": "src/template/checks.ts",
+      "sha256": "0ff36a4a34e267983fac20cd6ee4ce16bd51a89510ffe5ee444dfdc8c5b77504"
+    },
+    {
+      "path": "src/composition/linkContract.ts",
+      "sha256": "72042750cb1dd3f1b4491df56c36fd29330f3602c70cd66841517a2c2f34f47d"
+    },
+    {
+      "path": "src/fonts/types.ts",
+      "sha256": "cb985d55fa24fe567fa1db7896fb13a4d636cc3cfd31ae90ffdf7e668e2554d2"
+    },
+    {
+      "path": "src/fonts/selection.ts",
+      "sha256": "3106fb28ff54f3d7d1b19aad03a7c8821347249e4b29066517cc913ae19fc4aa"
+    },
+    {
+      "path": "src/layout/measureText.ts",
+      "sha256": "60bff2ed71c8f51d3f26b4907befd86121fb46c780e19b5d9e96950e4a7e5bb9"
+    },
+    {
+      "path": "src/layout/textFlow.ts",
+      "sha256": "2ef350223fdd415aa6d81705b19bc76b50c4d26931620361ff1d2f68ff653f29"
+    },
+    {
+      "path": "src/composition/strokeStyle.ts",
+      "sha256": "04216237faaa3eccce006f382bf6b32cd2d22ef870eb0f6430f31281b57dcce9"
+    },
+    {
+      "path": "src/layout/line.ts",
+      "sha256": "78ac3875adb0bc917a47a59ff8a55dae5ff79ce36acb81d89801551680209b18"
+    },
+    {
+      "path": "src/composition/columnRules.ts",
+      "sha256": "f3fd63072dded92debe2fd9891fb3d21252dbc001da99f43c5cc982caac03fcb"
+    },
+    {
+      "path": "src/layout/formatLayout.ts",
+      "sha256": "1080f7c68e720f91ed52677b468c535cdbac8583bb6d42d4c11c14cedee5900a"
+    },
+    {
+      "path": "src/data/prepareAreas.ts",
+      "sha256": "aac67f7644ff8590dc824536deb4ef2dc2b5b2021663520e35d6b4b592adf5d7"
+    },
+    {
+      "path": "src/data/numericValues.ts",
+      "sha256": "f0be1b25518924b3ac0cfca4de915d59b2b5c3098806476f6ea789525b1e9874"
+    },
+    {
+      "path": "src/data/computedValues.ts",
+      "sha256": "7ba748c2c46c93219db910ed311b84268d272316a07baf05801b116b18f237e2"
+    },
+    {
+      "path": "src/data/validateValues.ts",
+      "sha256": "ea6a81c7084d81d7bae61054b895f7a623184f1d1da64ba4330a84fc0f5f1cfc"
+    },
+    {
+      "path": "src/template/validateSchemas.ts",
+      "sha256": "9702c60124f832d3925e3154148d919508fcef22e75f253ca41ce09cf41d8340"
+    },
+    {
+      "path": "src/template/groupLabels.ts",
+      "sha256": "5c15c5b65d376d5f6233a741b5aa26850b347be0ed87657eea470a31ad14c058"
+    },
+    {
+      "path": "src/template/rowGroups.ts",
+      "sha256": "e46095470fd91c1ce10616abaec7fa848e7d532156d7dd68a7d0908200f6dde1"
+    },
+    {
+      "path": "src/composition/contents.ts",
+      "sha256": "5e6bd919c016748cba68a0f7d62110ac83a36e840f498396232499d240d392e3"
+    },
+    {
+      "path": "src/composition/tableGrid.ts",
+      "sha256": "6a74968905644cbfbea93dd602a63f4ac4971f1e1de81c55a0f2f09c7e28d1b5"
+    },
+    {
+      "path": "src/template/validateGraph.ts",
+      "sha256": "dcbe0a04808dbee90a138196bf9b53fe8ff63595f7121e13219bd5c39fd6bd33"
+    },
+    {
+      "path": "src/template/pageBands.ts",
+      "sha256": "61338b7a024fe088387ac7c1ce3dab877351822852787fa211e4bb5e092aecf0"
+    },
+    {
+      "path": "src/template/pageNumbering.ts",
+      "sha256": "4b701c446b4aab3315e3747302720978b3d12045eefb8862cb0427f6664407c6"
+    },
+    {
+      "path": "src/layout/systemPageCounting.ts",
+      "sha256": "d0649c09756335919eb6f231e372f63471d56f9d808b88ee81666a9794c0b4dc"
+    },
+    {
+      "path": "src/layout/measurePageFieldText.ts",
+      "sha256": "73a8b52652279327ce490b2943e09c183feccb5c80a7d4ae7483e24988aa3f35"
+    },
+    {
+      "path": "src/composition/resolveInlineStyle.ts",
+      "sha256": "742a182abafb9319aaff33e3712bb1fbeeb95e246edef1b63bd287307dd02e6a"
+    },
+    {
+      "path": "src/layout/measureStyledCell.ts",
+      "sha256": "75e0f97e228c4e4aaafee0fd965605c780724fc5b6003498e23198cde70fe9cf"
+    },
+    {
+      "path": "src/layout/measureCellContent.ts",
+      "sha256": "4d3e3d074325107bca22d04e5073c35e2c2affbd7fa7a434b7ac9d514245f487"
+    },
+    {
+      "path": "src/layout/nativeTableProbe.ts",
+      "sha256": "47feebd3f0400944621dd453b56d444c5dadfea8a5896ab6c8ad1ecd97d69e4e"
+    },
+    {
+      "path": "src/layout/cellTableFlow.ts",
+      "sha256": "5d351e939893c9ca7af1e97d9837714f8d7d8ba51ea3bb9beb0c3c7ad0fe0f83"
+    },
+    {
+      "path": "src/layout/pageBands.ts",
+      "sha256": "ed91d47b4db723b988111886b020fffc0a90f562e96a615ecd3fce490e6839f5"
+    },
+    {
+      "path": "src/layout/fixedTextBlock.ts",
+      "sha256": "ebbce0facd4d01d1b415791321684927d7b02b7d15efae56eeaf9c79544d2ec6"
+    },
+    {
+      "path": "src/layout/tableStart.ts",
+      "sha256": "ccc6888a0b953c8d8809dd933c901db6d3e35c828e32cb43bfddd051202abfc8"
+    },
+    {
+      "path": "src/layout/measureContents.ts",
+      "sha256": "576f7315167d8f1911a70d273d45ab72d4d35b5d42db6b48e0805e3d311ba531"
+    },
+    {
+      "path": "src/layout/documentFlow.ts",
+      "sha256": "446c2519591203aad6b4b911353061c5c37f6514206f7cb40d877cd7cd62fff0"
+    },
+    {
+      "path": "src/runtime/scriptSpans.ts",
+      "sha256": "1d505433b1300983d02956d58dd4cc9d3573cd01ef9ec47f9c3cf64bc3438b6d"
+    },
+    {
+      "path": "src/runtime/cacheTextRuntime.ts",
+      "sha256": "e6ea88d2dffd65b534a925b6308e8ead5db3f0ff75829a082110b750a52aedab"
+    },
+    {
+      "path": "src/runtime/textRuntime.ts",
+      "sha256": "199753875f90cc4d871aaa0fa4400a0778d6eefff26200d814af2cb3e8cec8ba"
+    }
+  ],
+  "adapter": "Unconfigured prefixFit returns false, matching native PDF. Only fixed UAT resolved data is supported by this spike."
+}

@@ -74,7 +74,7 @@ test('a rectangular frame never covers adjacent content or jumps across rows',()
 test('a live field uses the empty space inside its measured frame',()=>{
   const field={xPt:12,yPt:24,widthPt:16,heightPt:9};
   const frame={xPt:8,yPt:4,widthPt:100,heightPt:75};
-  assert.deepEqual(paperFieldRoom(field,frame,[],99),{widthPt:95,heightPt:54});
+  assert.deepEqual(paperFieldRoom(field,frame,[],99),{xPt:12,yPt:24,widthPt:95,heightPt:54});
 });
 
 test('live text stays clear of other ink and images',()=>{
@@ -82,6 +82,12 @@ test('live text stays clear of other ink and images',()=>{
   const frame={xPt:8,yPt:4,widthPt:100,heightPt:75};
   const right={xPt:50,yPt:25,widthPt:16,heightPt:9};
   const below={xPt:15,yPt:45,widthPt:10,heightPt:5};
-  assert.deepEqual(paperFieldRoom(field,frame,[right,below],99),{widthPt:37.5,heightPt:20.5});
-  assert.deepEqual(paperFieldRoom(field,undefined,[right,below],99),{widthPt:18,heightPt:20.5});
+  assert.deepEqual(paperFieldRoom(field,frame,[right,below],99),{xPt:12,yPt:24,widthPt:37.5,heightPt:20.5});
+  assert.deepEqual(paperFieldRoom(field,undefined,[right,below],99),{xPt:12,yPt:24,widthPt:18,heightPt:20.5});
+});
+
+test('an outlined paragraph clips to the inside of its stroke even if the line bounds cross it',()=>{
+  const field={xPt:27,yPt:24,widthPt:43,heightPt:11};
+  const outline={xPt:27.25,yPt:2,widthPt:286,heightPt:32.75,outline:true};
+  assert.deepEqual(paperFieldRoom(field,outline,[],800),{xPt:27.5,yPt:24,widthPt:285.5,heightPt:10.5});
 });

@@ -22,7 +22,8 @@ function fixture(values, lines, children, repeatedBand=false, frame=false) {
   if(repeatedBand){
     definition.sections[0].header={fragment};
     resolved.sections[0].header={sourceMap,nodes:resolved.nodes};
-    if(frame){
+    if(frame==='outline')resolved.nodes.bound.props={outline:true};
+    else if(frame){
       fragment.nodes.frame={id:'frame',type:'frame',props:{},childIds:['row']};
       resolved.nodes.box={id:'box',type:'frame',props:{},childIds:['bound']};
       sourceMap.box={sourceId:'frame',sectionId:'s'};
@@ -37,7 +38,7 @@ function fixture(values, lines, children, repeatedBand=false, frame=false) {
   }]}))};
   if(frame)for(const page of draw.pages)page.borders=[
     [5,15,130,15],[130,15,130,85],[5,85,130,85],[5,15,5,85],
-  ].map(([x1Pt,y1Pt,x2Pt,y2Pt])=>({nodeId:'box',x1Pt,y1Pt,x2Pt,y2Pt}));
+  ].map(([x1Pt,y1Pt,x2Pt,y2Pt])=>({nodeId:frame==='outline'?'bound':'box',x1Pt,y1Pt,x2Pt,y2Pt}));
   const bindings=trialBindings(definition,resolved,sample,draw);
   return draw.pages.map((_,index)=>projectTrialPage({draw,bindings,fonts:['font'],paths:{font:[1000,{1:'M0 0L1 1'}]}},index));
 }
@@ -66,6 +67,13 @@ test('a frame with one editable field offers a separate hit zone on each rendere
     assert.equal(page.lines[0].edit,undefined);
     assert.deepEqual(page.frameHits,[{key:path('reference'),occurrence:page.lines[1].edit.occurrence,xPt:5,yPt:15,widthPt:125,heightPt:70}]);
   }
+});
+
+test('an outlined header paragraph exposes its own measured rectangle for a single field',()=>{
+  const [page]=fixture({reference:''},['TO: ‹reference›'],[text('label','TO: '),field('reference')],true,'outline');
+  assert.deepEqual(page.frameHits,[{key:path('reference'),occurrence:'bound',outline:true,xPt:5,yPt:15,widthPt:125,heightPt:70}]);
+  const [many]=fixture({a:'AA',b:'BB'},['AA BB'],[field('a'),text('space',' '),field('b')],true,'outline');
+  assert.equal(many.frameHits,undefined);
 });
 
 test('frames with multiple source fields or no editable value have no supplemental hit',()=>{

@@ -62,20 +62,25 @@ export function paperFieldBox(boxes,neighbors){
 // Reserve room for live input, starting at its measured text position.
 export function paperFieldRoom(field,frame,obstacles,pageHeightPt){
   const right=field.xPt+field.widthPt,bottom=field.yPt+field.heightPt;
-  const framed=frame&&field.xPt>=frame.xPt&&field.yPt>=frame.yPt&&
-    right<=frame.xPt+frame.widthPt+.01&&bottom<=frame.yPt+frame.heightPt+.01;
-  let xEnd=framed?frame.xPt+frame.widthPt-1:right;
-  let yEnd=framed?frame.yPt+frame.heightPt-1:pageHeightPt;
+  const margin=frame?.outline ? .25 : 1;
+  const framed=frame&&field.xPt>=frame.xPt-.5&&field.yPt>=frame.yPt-.5&&
+    field.xPt<frame.xPt+frame.widthPt-margin&&field.yPt<frame.yPt+frame.heightPt-margin;
+  const xPt=framed?Math.max(field.xPt,frame.xPt+margin):field.xPt;
+  const yPt=framed?Math.max(field.yPt,frame.yPt+margin):field.yPt;
+  const limitX=framed?frame.xPt+frame.widthPt-margin:right;
+  const limitY=framed?frame.yPt+frame.heightPt-margin:pageHeightPt;
+  let xEnd=limitX,yEnd=limitY;
   for(const other of obstacles){
-    if(other.xPt>=right-.01&&other.yPt<bottom&&other.yPt+other.heightPt>field.yPt)
+    if(other.xPt>=right-.01&&other.yPt<bottom&&other.yPt+other.heightPt>yPt)
       xEnd=Math.min(xEnd,other.xPt-.5);
   }
-  xEnd=Math.max(right,xEnd);
+  xEnd=Math.max(Math.min(right,limitX),xEnd);
   for(const other of obstacles){
-    if(other.yPt+other.heightPt>bottom+.01&&other.xPt<xEnd&&other.xPt+other.widthPt>field.xPt)
+    if(other.yPt+other.heightPt>bottom+.01&&other.xPt<xEnd&&other.xPt+other.widthPt>xPt)
       yEnd=Math.min(yEnd,other.yPt-.5);
   }
-  return {widthPt:xEnd-field.xPt,heightPt:Math.max(bottom,yEnd)-field.yPt};
+  yEnd=Math.max(framed?Math.min(bottom,limitY):bottom,yEnd);
+  return {xPt,yPt,widthPt:Math.max(0,xEnd-xPt),heightPt:Math.max(0,yEnd-yPt)};
 }
 
 // Build one contour from measured line spans. Draw only exposed edges at the

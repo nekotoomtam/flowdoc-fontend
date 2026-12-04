@@ -175,23 +175,31 @@ function mixedGlyphParts(line,ranges){
 }
 
 function frameInputZones(resolved,draw,sourceFor,lines,mixedLines){
-  const insideFrame=new Map();
+  const insideFrame=new Map(),outlineOwners=new Set();
   for(const section of resolved.sections)for(const band of [section.header,section.footer]){
     for(const frame of Object.values(band?.nodes??{})){
+      if(frame.type==='text-block'&&frame.props?.outline){
+        const fields=sourceFor(frame.id)?.block.children?.filter(child=>child.type==='field-ref');
+        if(fields?.length===1)outlineOwners.add(frame.id);
+        continue;
+      }
       if(frame.type!=='frame')continue;
       const containing=frame.childIds.flatMap(id=>(sourceFor(id)?.block.children??[])
         .filter(child=>child.type==='field-ref').map(()=>id));
       if(containing.length===1)insideFrame.set(containing[0],frame.id);
     }
   }
-  if(!insideFrame.size)return [];
+  if(!insideFrame.size&&!outlineOwners.size)return [];
   return draw.pages.map(page=>{
     const targets=new Map(),edges=new Map();
     for(const command of page.commands){
-      const id=insideFrame.get(command.nodeId);
-      if(id===undefined||targets.has(id))continue;
+      const id=insideFrame.get(command.nodeId),outline=outlineOwners.has(command.nodeId);
+      if(id===undefined&&!outline)continue;
       const edit=lines.get(command)??mixedLines.get(command)?.find(piece=>piece.edit)?.edit;
-      if(edit)targets.set(id,{key:edit.key,occurrence:edit.occurrence});
+      if(!edit)continue;
+      const field={key:edit.key,occurrence:edit.occurrence};
+      if(id!==undefined&&!targets.has(id))targets.set(id,field);
+      if(outline&&!targets.has(command.nodeId))targets.set(command.nodeId,{...field,outline:true});
     }
     for(const edge of page.borders??[]){
       if(!targets.has(edge.nodeId))continue;

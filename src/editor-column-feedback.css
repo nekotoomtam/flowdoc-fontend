@@ -1,0 +1,25 @@
+.column-resize-feedback,.column-resize-travel {
+  position:fixed;
+  z-index:170;
+  pointer-events:none;
+}
+.column-resize-feedback {
+  padding:5px 9px;
+  max-width:calc(100vw - 12px);
+  border-radius:5px;
+  background:var(--surface);
+  color:var(--selection-text);
+  border:1px solid var(--selection-edge);
+  font:500 12px/1.45 var(--ui-font,system-ui,sans-serif);
+  white-space:pre-line;
+}
+.column-resize-feedback[data-at-limit] {background:var(--warning-bg);color:var(--warning);border-color:var(--warning-edge)}
+.column-resize-travel {
+  height:6px;
+  box-sizing:border-box;
+  border:solid var(--selection-edge);
+  border-width:0 2px;
+  background:linear-gradient(var(--selection-edge),var(--selection-edge)) center / 100% 2px no-repeat;
+}
+#paper .column-resize-edge[data-frame-owner][data-at-limit]::before {border-color:var(--warning-edge)}
+#paper .column-resize-edge[data-frame-owner][data-at-limit]::after {background:var(--warning-edge)}

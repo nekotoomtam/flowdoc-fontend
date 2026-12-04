@@ -61,9 +61,9 @@ export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,siz
   const content=parts.flatMap(part=>paragraphNode(part)??[]);
   editor.style.fontSize=baseSize+'pt';editor.style.fontWeight=baseBold?'bold':'normal';
   const state=EditorState.create({schema,doc:schema.node('doc',null,[schema.node('paragraph',null,content)]),plugins:[
-    new Plugin({appendTransaction(_transactions,_old,state){
+    new Plugin({appendTransaction(transactions,_old,state){
       const {empty,$from}=state.selection;
-      if(!empty||$from.nodeBefore?.type!==schema.nodes.field)return null;
+      if(!empty||$from.nodeBefore?.type!==schema.nodes.field||transactions.some(tr=>tr.storedMarksSet))return null;
       const following=$from.nodeAfter;
       const marks=following?.isText?following.marks:[];
       return state.storedMarks&&Mark.sameSet(state.storedMarks,marks)
@@ -75,6 +75,8 @@ export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,siz
     return selection instanceof NodeSelection&&selection.node.type===schema.nodes.field
       ?selection.node.attrs.part.id:undefined;
   }
+  let lastCaretStyle:InlineStyle|undefined;
+  let lastCaretEditable:boolean|undefined;
   const view=new EditorView(editor,{state,attributes:{'aria-label':'ข้อความในย่อหน้า',role:'textbox'},handleTextInput(v,from,to,text){
     if(v.composing||!text.endsWith('}'))return false;
     const before=v.state.doc.resolve(from).parent.textBetween(0,v.state.doc.resolve(from).parentOffset,'\n','\uFFFC');
@@ -101,17 +103,22 @@ export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,siz
   },dispatchTransaction(tr){
     const before=onFieldSelection?selectedField(view.state.selection):undefined;
     view.updateState(view.state.apply(tr));
-    sync();
+    sync(false);
     if(tr.docChanged)onChange?.();
     if(onFieldSelection&&!view.composing){
       const after=selectedField(view.state.selection);
       if(before!==after||(tr.docChanged&&after))onFieldSelection(after);
     }
   }});
-  function sync(){
+  function sync(force=true){
     const sel=view.state.selection;
     const sample=sel instanceof NodeSelection?sel.node:sel.$from.nodeAfter??sel.$from.nodeBefore;
-    const style=format.isInSet((sel.empty?view.state.storedMarks:null)??sample?.marks??[])?.attrs.style;
+    const activeMarks=sel.empty?(view.state.storedMarks??sel.$from.marks()):(sample?.marks??[]);
+    const style=format.isInSet(activeMarks)?.attrs.style;
+    if(!force&&sel.empty&&lastCaretEditable===view.editable&&lastCaretStyle===style)return;
+    // Typing within one run moves the caret without changing any formatting control.
+    lastCaretEditable=sel.empty?view.editable:undefined;
+    lastCaretStyle=style;
     bold.setAttribute('aria-pressed',String(style?.bold??baseBold));
     if(paint){
       const families=new Set<string>();
@@ -132,7 +139,7 @@ export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,siz
         const effective=new Set([...families].map(id=>id||paint.baseFamily));
         option.hidden=effective.size<=1;
         paint.family.value=effective.size>1?'~mixed':families.has('')?'':[...families][0]!;
-        paint.family.disabled=sel.empty||!view.editable;
+        paint.family.disabled=!view.editable;
         if(paint.supportsFace){
           for(const choice of paint.family.options){
             if(choice.value==='~mixed')continue;
@@ -147,15 +154,25 @@ export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,siz
       const underlineState=underlines.size>1?'mixed':String(underlines.has(true));
       paint.underline.setAttribute('aria-pressed',underlineState);
       paint.underline.title=underlineState==='mixed'?'ขีดเส้นใต้บางส่วน · กดเพื่อขีดทั้งช่วง':'ขีดเส้นใต้';
-      paint.color.disabled=paint.underline.disabled=sel.empty||!view.editable;
+      paint.color.disabled=paint.underline.disabled=!view.editable;
       paint.color.dispatchEvent(new Event('ink-sync'));
     }
     if(document.activeElement!==size)size.value=String(style?.fontSizePt??baseSize);
   }
   function setStyle(patch:InlineStyle){
     const {from,to,empty}=view.state.selection;
-    if(empty)return;
+    if(!view.editable)return;
     const tr=closeHistory(view.state.tr);
+    if(empty){
+      const current=view.state.storedMarks??view.state.selection.$from.marks();
+      const prior=format.isInSet(current);
+      const style={...prior?.attrs.style,...patch};
+      if(!style.familyStyleId)delete style.familyStyleId;
+      // Keep the existing document untouched until the next character is typed.
+      const next=format.create({id:crypto.randomUUID(),style});
+      view.dispatch(tr.setStoredMarks(next.addToSet(current)));view.focus();
+      return;
+    }
     view.state.doc.nodesBetween(from,to,(node,pos)=>{
       if(!node.isInline||node.type===schema.nodes.br)return;
       let a=Math.max(pos,from),b=Math.min(pos+node.nodeSize,to);
@@ -200,15 +217,27 @@ export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,siz
     view.dispatch(closeHistory(state.tr).replaceSelectionWith(atom,false).scrollIntoView());
     view.focus();
   }
+  // Styling part of a run can leave both sides with the same source ID.
+  // Keep each generated ID across both ProseMirror moves and in-place text changes.
+  const generatedRunIds=new WeakMap<PNode,string>();
+  let lastGenerated:(PNode|undefined)[]=[];
   return {view,sync,selectField,insertField,changed:()=>!view.state.doc.eq(state.doc),parts:()=>{
-      const seen=new Set<string>(),result:Inline[]=[];
-      view.state.doc.firstChild!.forEach(n=>{
+      const seen=new Set<string>(),result:Inline[]=[],generated:(PNode|undefined)[]=[];
+      view.state.doc.firstChild!.forEach((n,_offset,index)=>{
         const a=format.isInSet(n.marks)?.attrs;
         const part:Inline=n.type===schema.nodes.field?{...n.attrs.part}:n.type===schema.nodes.br?{id:n.attrs.id,type:'line-break'}:{id:a?.id,type:'text',text:n.text!};
-        if(!part.id||seen.has(part.id))part.id=crypto.randomUUID();seen.add(part.id);
+        if(!part.id||seen.has(part.id)){
+          const prior=lastGenerated[index];
+          const previous=generatedRunIds.get(n)??(prior?.sameMarkup(n)?generatedRunIds.get(prior):undefined);
+          part.id=previous&&!seen.has(previous)?previous:crypto.randomUUID();
+          generatedRunIds.set(n,part.id);
+          generated[index]=n;
+        }
+        seen.add(part.id);
         if(a?.style)part.styleOverride=a.style;else delete part.styleOverride;
         result.push(part);
       });
+      lastGenerated=generated;
       return result;
   }};
 }

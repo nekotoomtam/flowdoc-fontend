@@ -47,16 +47,17 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'paragraph-style';at:Ref;styleId:string}
   | {kind:'paragraph-parts';at:Ref;parts:Inline[]}
   | {kind:'inline-text';at:Ref;text:string}
-  | {kind:'column-boundary';at:Ref;left:number;fraction:number}
+  | {kind:'column-boundary';at:Ref;left:number;fraction:number;frameOwner?:true}
   | {kind:'layout-column';at:Ref;action:'add-before'|'add-after'|'remove'|'weight';weight?:number}
   | {kind:'column-content';at:Ref;type:'text-block'|'line';text?:string}
   | {kind:'spacer-height';at:Ref;length:Length}
   | {kind:'frame-geometry';at:Ref;geometry:FrameGeometry}
+  | {kind:'resize-outlined-frame';at:Ref;size:{width?:number;height?:number}}
   | {kind:'rule-geometry';at:Ref;width:Length;thickness:Length;align:'left'|'center'|'right'}
   | {kind:'line-spacing';at:Ref;side:'before'|'after';length:Length}
   | {kind:'paint';at:Ref;property:'color'|'borderColor'|'fillColor';value:string}
   | {kind:'row-break';at:Ref;allowBreak:boolean}
-  | {kind:'table-divider';at:Ref;header?:Ref;cell:Ref;left:number;fraction:number}
+  | {kind:'table-divider';at:Ref;header?:Ref;cell:Ref;left:number;fraction:number;frameOwner?:true}
   | {kind:'column-width';at:Ref;column:number;length:Length}
   | {kind:'horizontal-align';at:Ref;align:'left'|'center'|'right'}
   | {kind:'side-frame';at:Ref;enabled:boolean} | {kind:'to-band';at:Ref;band:'header'|'footer';prefix:string}
@@ -514,7 +515,7 @@ function ensureCellContentWidth(table:DocNode,fragment:Fragment){
     }
   }
 }
-function frameAvailableWidth(def:Definition,section:Section,band:Band,fragment:Fragment,id:string){
+export function frameAvailableWidth(def:Definition,section:Section,band:Band,fragment:Fragment,id:string){
   const parent=owner(fragment,id);
   if(parent?.type==='table-cell'){
     const row=owner(fragment,parent.id),table=row&&owner(fragment,row.id);
@@ -532,6 +533,229 @@ function frameAvailableWidth(def:Definition,section:Section,band:Band,fragment:F
   const gap=parent.props?.gap?lengthInPoints(parent.props.gap):0;
   const available=(page?.orientation==='landscape'?long:short)-(left?lengthInPoints(left):0)-(right?lengthInPoints(right):0)-gap*(columns.length-1);
   return available*(lane?.weight??1)/columns.reduce((sum,column)=>sum+(column.weight??1),0);
+}
+export function frameInsets(geometry:FrameGeometry){
+  const stroke=geometry.border?.width?lengthInPoints(geometry.border.width):.5;
+  const inset=(side:typeof paddingSides[number])=>stroke+(geometry.padding?.[side]?lengthInPoints(geometry.padding[side]!):0);
+  return {horizontal:inset('left')+inset('right'),vertical:inset('top')+inset('bottom')};
+}
+export type DividerLimits={min:number;max:number;minReason?:string;maxReason?:string};
+
+const editableWidthStep=.01;
+function widthPoints(length:Length|undefined,whenAbsent:number){
+  if(length===undefined)return whenAbsent;
+  return length && ['pt','mm'].includes(length.unit) && Number.isFinite(length.value) && length.value>=0
+    ?lengthInPoints(length):NaN;
+}
+
+type WidthContext={definition:Definition;at:Ref};
+type WidthStyle={fontSize?:Length;fontFamilyKey?:string;fontWeight?:string;fontStyle?:string;
+  font?:{releaseId?:string;weight?:number;style?:string}};
+const wordBreaks=new Intl.Segmenter('th',{granularity:'word'});
+const glyphBreaks=new Intl.Segmenter('th',{granularity:'grapheme'});
+let measureContext:CanvasRenderingContext2D|null|undefined;
+let widthCache=new WeakMap<Definition,Map<string,number>>();
+function measureWord(def:Definition,word:string,font:string,size:number){
+  if(measureContext===undefined&&typeof document!=='undefined'){
+    measureContext=document.createElement('canvas').getContext('2d');
+    document.fonts?.addEventListener('loadingdone',()=>{widthCache=new WeakMap();});
+  }
+  let cache=widthCache.get(def);
+  if(!cache){cache=new Map();widthCache.set(def,cache);}
+  const key=font+'\n'+word;
+  let units=cache.get(key);
+  if(units===undefined){
+    if(measureContext){
+      // A large reference em avoids hinting and fractional-pixel rounding at small paper sizes.
+      measureContext.font=font;
+      const measured=measureContext.measureText(word);
+      units=(Math.max(0,measured.actualBoundingBoxLeft)+Math.max(measured.width,measured.actualBoundingBoxRight))/100;
+    }else{
+      // Document-only consumers have no browser font service. Reserve one em per grapheme.
+      units=Array.from(glyphBreaks.segment(word)).length;
+    }
+    cache.set(key,units);
+  }
+  return units*size;
+}
+
+function paragraphContentWidth(ctx:WidthContext,node:DocNode){
+  const {definition:def,at}=ctx;
+  const {section,format}=resolve(def,at),band=at.band?section[at.band]:undefined;
+  const baseId=node.props?.textStyleId??band?.baseTextStyleId??'';
+  let widest=0;
+  for(const inline of node.children??[]){
+    if(inline.type==='line-break')continue;
+    const style=def.styles[inline.textStyleId??baseId] as WidthStyle|undefined;
+    const override=inline.styleOverride;
+    const size=override?.fontSizePt??widthPoints(style?.fontSize,0);
+    if(size<=0)continue;
+    const familyStyle=override?.familyStyleId?def.styles[override.familyStyleId] as WidthStyle|undefined:undefined;
+    const release=familyStyle?.font?.releaseId??style?.font?.releaseId;
+    const family=release&&typeof document!=='undefined'
+      ?document.documentElement.style.getPropertyValue('--release-'+CSS.escape(release)):'';
+    const weight=override?.bold===undefined?(style?.font?.weight??style?.fontWeight??'normal'):(override.bold?700:400);
+    const slant=override?.italic===undefined?(style?.font?.style??style?.fontStyle??'normal'):(override.italic?'italic':'normal');
+    const font=slant+' '+weight+' 100px '+(family?family+', ':'')+'FlowDocLab, sans-serif';
+    const consider=(word:string)=>{if(word.trim())widest=Math.max(widest,measureWord(def,word,font,size));};
+    let value=inline.text??'';
+    if(inline.type==='field-ref'&&inline.key){
+      // The Build tag is atomic. A supplied default is also representative of the printed value.
+      consider('{{'+inline.key+'}}');
+      const source=inline.scope==='global'?def.globalSchema:inline.scope==='section'?section.inputSchema:
+        inline.scope===at.band&&band?band.inputSchema:inline.scope==='local'?format?.inputSchema:undefined;
+      const sample=source?.fields[inline.key]?.default;
+      if(typeof sample==='string'||typeof sample==='number')value=String(sample);
+    }
+    for(const part of wordBreaks.segment(value))consider(part.segment);
+  }
+  return Math.ceil(widest*100)/100;
+}
+
+/** Minimum inner width for the current text and displayed bindings, in document points. */
+export function frameContentWidth(definition:Definition,at:Ref):number{
+  const {fragment,node,section}=resolve(definition,at);
+  const band=at.band?section[at.band]:undefined;
+  if(!band||!fragment||!node)return 0;
+  const ctx={definition,at};
+  const legacy=node.type==='text-block'&&node.props?.outline;
+  if(!legacy&&node.type!=='frame')return 0;
+  const paragraphs=legacy?[node]:(node.childIds??[]).map(id=>fragment.nodes[id]).filter(n=>n?.type==='text-block');
+  const minimum=paragraphs.reduce((max,p)=>Math.max(max,paragraphContentWidth(ctx,p)),0);
+  const inset=legacy?frameInsets(legacyFrameGeometry(node)).horizontal:frameInsets(node.props??{}).horizontal;
+  const current=widthPoints(node.props?.width,frameAvailableWidth(definition,section,band,fragment,node.id));
+  // A previously narrow frame can widen immediately without forcing older content to reflow first.
+  return Math.max(0,Math.min(minimum,current-inset));
+}
+
+// A cell or layout column stacks these children. Only the widest child sets its minimum.
+function contentMinimum(fragment:Fragment,ids:string[],existingWidth:number,ctx?:WidthContext){
+  let width=editableWidthStep,reason='พื้นที่สำหรับเนื้อหา';
+  for(const id of ids){
+    const child=fragment.nodes[id];
+    if(!child)return;
+    const props=child.props;
+    let required:number,label:string;
+    if(child.type==='frame'){
+      const border=widthPoints(props?.border?.width,.5);
+      const inset=2*border+widthPoints(props?.padding?.left,0)+widthPoints(props?.padding?.right,0);
+      const text=ctx?frameContentWidth(ctx.definition,{...ctx.at,nodeId:id,part:undefined}):0;
+      required=widthPoints(props?.width,inset+Math.max(editableWidthStep,text));
+      if(!Number.isFinite(inset)||required<=inset)return;
+      label=props?.width?'กรอบขนาดคงที่':text?'ข้อความในกรอบ':'ขอบในของกรอบ';
+    }else if(child.type==='text-block'){
+      const inset=props?.outline?frameInsets(legacyFrameGeometry(child)).horizontal:0;
+      const text=ctx?paragraphContentWidth(ctx,child):0;
+      required=Math.max(inset+editableWidthStep,Math.min(existingWidth,inset+text));
+      label=text?'ข้อความใน'+(props?.outline?'กรอบ':'ช่อง'):'ขอบในของกรอบข้อความ';
+    }else if(child.type==='line'||child.type==='image'){
+      required=widthPoints(props?.width,child.type==='line'?editableWidthStep:NaN);
+      label=child.type==='line'?'ความยาวเส้น':'ความกว้างภาพ';
+    }else return;
+    if(!Number.isFinite(required))return;
+    if(required>width){width=required;reason=label;}
+  }
+  return {width,reason};
+}
+
+/** The divider fraction is always the left track's share of its adjacent pair. */
+export function tableDividerLimits(table:DocNode,fragment:Fragment,left:number,ctx?:WidthContext):DividerLimits|undefined{
+  const widths=table.columns?.map(column=>widthPoints(column.width,NaN));
+  if(table.type!=='table'||!table.rowIds?.length||!widths?.every(w=>Number.isFinite(w)&&w>0)||
+     !Number.isInteger(left)||left<0||left+1>=widths.length)return;
+  const pair=widths[left]+widths[left+1];
+  let minWidth=editableWidthStep,rightMinWidth=editableWidthStep;
+  let minReason='ความกว้างขั้นต่ำของคอลัมน์ '+(left+1),maxReason='ความกว้างขั้นต่ำของคอลัมน์ '+(left+2);
+  const occupiedUntil=widths.map(()=>0);
+  for(const [rowIndex,rowId] of table.rowIds.entries()){
+    const row=fragment.nodes[rowId];
+    if(row?.type!=='table-row'||!row.cellIds)return;
+    for(const [index,cellId] of row.cellIds.entries()){
+      const cell=fragment.nodes[cellId];
+      if(cell?.type!=='table-cell'||!cell.childIds)return;
+      const start=cell.props?.columnIndex??index,span=cell.props?.colSpan??1,end=start+span;
+      const height=cell.props?.rowSpan??1;
+      if(!Number.isInteger(start)||!Number.isInteger(span)||start<0||span<1||end>widths.length||
+         !Number.isInteger(height)||height<1||rowIndex+height>table.rowIds.length)return;
+      for(let col=start;col<end;col++){
+        if(occupiedUntil[col]>rowIndex)return;
+        occupiedUntil[col]=rowIndex+height;
+      }
+      // A cell covering both tracks keeps its entire width.
+      if(end!==left+1&&start!==left+1)continue;
+      const pad=widthPoints(cell.props?.padding?.left,defaultCellPadding)+widthPoints(cell.props?.padding?.right,defaultCellPadding);
+      if(!Number.isFinite(pad))return;
+      const cellWidth=widths.slice(start,end).reduce((sum,w)=>sum+w,0);
+      const content=contentMinimum(fragment,cell.childIds,cellWidth-pad,ctx);
+      if(!content)return;
+      const isLeft=end===left+1;
+      const fixed=widths.slice(isLeft?start:start+1,isLeft?end-1:end).reduce((sum,w)=>sum+w,0);
+      const minimum=pad+content.width-fixed;
+      const reason=(pad>0?'ขอบในเซลล์และ':'')+content.reason+' · แถว '+(rowIndex+1);
+      if(isLeft&&minimum>minWidth){minWidth=minimum;minReason=reason;}
+      if(!isLeft&&minimum>rightMinWidth){rightMinWidth=minimum;maxReason=reason;}
+    }
+    if(occupiedUntil.some(end=>end<=rowIndex))return;
+  }
+  if(minWidth>widths[left]+1e-7||rightMinWidth>widths[left+1]+1e-7||pair-minWidth-rightMinWidth<1e-7)return;
+  return {min:Math.min(widths[left],minWidth)/pair,max:1-Math.min(widths[left+1],rightMinWidth)/pair,minReason,maxReason};
+}
+
+export function layoutDividerLimits(def:Definition,at:Ref,left:number):DividerLimits|undefined{
+  const {node,fragment,section}=resolve(def,at);
+  const band=at.band&&section[at.band],columns=node?.columns;
+  if(!band||node?.type!=='columns'||!fragment?.rootIds.includes(node.id)||!columns||
+     !Number.isInteger(left)||!columns[left]?.childIds||!columns[left+1]?.childIds)return;
+  const page=def.pageLayouts?.[section.pageLayoutId??def.book.defaultPageLayoutId]?.page;
+  const size=paperSizes[page?.size??'A4'];
+  if(!size)return;
+  const weights=columns.map(c=>c.weight??1);
+  if(!weights.every(w=>Number.isFinite(w)&&w>0))return;
+  const available=size[page?.orientation==='landscape'?1:0]
+    -widthPoints(band.placement?.left??page?.margin?.left,0)-widthPoints(band.placement?.right??page?.margin?.right,0)
+    -widthPoints(node.props?.gap,0)*(columns.length-1);
+  const unit=available/weights.reduce((sum,w)=>sum+w,0),pair=unit*(weights[left]+weights[left+1]);
+  const ctx={definition:def,at};
+  const first=contentMinimum(fragment,columns[left].childIds!,unit*weights[left],ctx);
+  const second=contentMinimum(fragment,columns[left+1].childIds!,unit*weights[left+1],ctx);
+  if(!Number.isFinite(pair)||pair<=0||!first||!second||first.width>unit*weights[left]+1e-7||
+     second.width>unit*weights[left+1]+1e-7||pair-first.width-second.width<1e-7)return;
+  return {min:Math.min(first.width,unit*weights[left])/pair,max:1-Math.min(second.width,unit*weights[left+1])/pair,
+    minReason:first.reason+' · คอลัมน์ '+(left+1),maxReason:second.reason+' · คอลัมน์ '+(left+2)};
+}
+
+function checkDividerLimits(limits:DividerLimits|undefined,fraction:number){
+  if(!limits||fraction<limits.min||fraction>limits.max)fail('ปรับได้ถึงพื้นที่ที่เหลือสำหรับขอบในและชิ้นงานของทั้งสองคอลัมน์');
+}
+
+function legacyFrameGeometry(node:DocNode,leading=0):FrameGeometry{
+  const inline=node.children??[];
+  const blank=inline.length===1&&inline[0].type==='text'&&inline[0].text==='\u00a0'&&
+    Object.keys(inline[0]).every(key=>['id','type','text'].includes(key));
+  return blank?{height:pt(leading)}:{padding:{left:pt(1.5),right:pt(1.5)}};
+}
+// Earlier header/footer forms drew boxes with an outlined paragraph filling its cell.
+// Only an isolated, ordinary paragraph is interchangeable with a frame in this position.
+export function legacyFrameInfo(def:Definition,at:Ref){
+  if(!at.band||!at.nodeId||at.part||at.formatId)return;
+  const section=def.sections.find(item=>item.id===at.sectionId),band=section?.[at.band];
+  if(!section||!band)return;
+  const fragment=band.fragment,node=fragment.nodes[at.nodeId];
+  if(node?.type!=='text-block'||node.role?.role!=='paragraph'||node.props?.outline!==true||
+    Object.keys(node.props).some(key=>!['outline','textStyleId','textAlign'].includes(key)))return;
+  const cell=owner(fragment,node.id);
+  if(cell?.type!=='table-cell'||cell.childIds?.length!==1||band.cellRepeats?.some(repeat=>repeat.cellId===cell.id))return;
+  const inline=node.children??[];
+  if(!inline.length||!inline.every(part=>['text','field-ref','line-break'].includes(part.type)))return;
+  const style=def.styles[node.props.textStyleId??band.baseTextStyleId??''] as {lineHeightPt?:number}|undefined;
+  const leading=style?.lineHeightPt;
+  if(typeof leading!=='number'||!Number.isFinite(leading)||leading<=0)return;
+  const geometry=legacyFrameGeometry(node,leading);
+  const inset=frameInsets(geometry),widthPt=frameAvailableWidth(def,section,band,fragment,node.id);
+  if(!Number.isFinite(widthPt)||widthPt<=inset.horizontal)return;
+  const heightPt=leading*(1+inline.filter(part=>part.type==='line-break').length);
+  return {geometry,content:!geometry.height,widthPt,heightPt,minWidthPt:inset.horizontal+Math.max(editableWidthStep,frameContentWidth(def,at)),
+    minHeightPt:inset.vertical,maxWidthPt:widthPt};
 }
 function moveToPageBand(def:Definition,change:Extract<Change,{kind:'to-band'}>):Ref{
   const {section,fragment:body,node}=resolve(def,change.at);
@@ -613,6 +837,24 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     ...(source.areaFormats?{areaFormats:Object.fromEntries(Object.entries(source.areaFormats).map(([id,format])=>
       [id,formats.has(id)?structuredClone(format):format]))}:{})};
 
+  if(change.kind==='resize-outlined-frame'){
+    const {at,size}=change,info=legacyFrameInfo(def,at);
+    if(!info)return fail('เลือกกรอบในหัวหรือท้ายกระดาษก่อน');
+    if(size.width===undefined&&size.height===undefined)return {definition:source,selection:at};
+    const {fragment,node}=resolve(def,at);
+    const cell=owner(fragment!,node!.id)!;
+    const frameId=info.content?uid():node!.id;
+    if(info.content){
+      delete node!.props!.outline;
+      cell.childIds![0]=frameId;
+    }
+    fragment!.nodes[frameId]={id:frameId,type:'frame',childIds:info.content?[node!.id]:[],props:info.geometry};
+    const geometry={...info.geometry};
+    if(size.width!==undefined)geometry.width=pt(size.width);
+    if(size.height!==undefined)geometry[info.content?'minHeight':'height']=pt(size.height);
+    change={kind:'frame-geometry',at:{...at,nodeId:frameId},geometry};
+  }
+
   let selection:Ref;
   if(change.kind==='section'){
     const label=change.label.trim(),id=uid();
@@ -657,6 +899,7 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     const {left,fraction}=change;
     if(!Number.isInteger(left)||!(left===index||left===index-1)||!columns[left]||!columns[left+1]||!(fraction>0&&fraction<1))
       return fail('เลือกขอบร่วมระหว่างสองคอลัมน์');
+    if(change.frameOwner)checkDividerLimits(layoutDividerLimits(def,change.at,left),fraction);
     const total=(columns[left].weight??1)+(columns[left+1].weight??1);
     columns[left].weight=total*fraction;columns[left+1].weight=total*(1-fraction);
     selection=change.at;
@@ -719,6 +962,7 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
       const {node,fragment}=resolve(def,ref);
       const first=node?.columns?.[left],second=node?.columns?.[left+1];
       if(node?.type!=='table'||!fragment||!first?.width||!second?.width)return fail('ไม่พบเส้นแบ่งคอลัมน์');
+      if(change.frameOwner)checkDividerLimits(tableDividerLimits(node,fragment,left,{definition:def,at:ref}),fraction);
       const total=lengthInPoints(first.width)+lengthInPoints(second.width);
       first.width=pt(total*fraction);second.width=pt(total*(1-fraction));
       ensureCellContentWidth(node,fragment);
@@ -840,10 +1084,11 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     if(stroke<.25||stroke>12||!Number.isInteger(stroke*8))return fail('ความหนาเส้นขอบตั้งแต่ 0.25 ถึง 12 pt เพิ่มทีละ 0.125 pt');
     if(border?.color!==undefined&&!/^[0-9a-f]{6}$/i.test(border.color))return fail('สีเส้นขอบต้องเป็นรหัสสี 6 หลัก');
     const available=frameAvailableWidth(def,section,band,fragment,node.id),extent=width?lengthInPoints(width):available;
-    const inset=(side:typeof paddingSides[number])=>padding?.[side]?lengthInPoints(padding[side]):0;
+    const inset=frameInsets(change.geometry);
     if(!Number.isFinite(available)||extent>available+1e-6)return fail('กรอบกว้างเกินพื้นที่คอลัมน์หรือเซลล์');
-    if(extent<=2*stroke+inset('left')+inset('right'))return fail('ความกว้างต้องเหลือพื้นที่ให้เนื้อหาหลังหักขอบในและเส้นขอบ');
-    if(height&&lengthInPoints(height)<2*stroke+inset('top')+inset('bottom'))return fail('ความสูงคงที่ต้องพอสำหรับขอบในและเส้นขอบ');
+    if(extent<=inset.horizontal)return fail('ความกว้างต้องเหลือพื้นที่ให้เนื้อหาหลังหักขอบในและเส้นขอบ');
+    if(extent-inset.horizontal+1e-6<frameContentWidth(def,change.at))return fail('พื้นที่ภายในกรอบแคบเกินไปสำหรับข้อความหรือตัวแปร');
+    if(height&&lengthInPoints(height)<inset.vertical)return fail('ความสูงคงที่ต้องพอสำหรับขอบในและเส้นขอบ');
     node.props={...change.geometry};
     selection=change.at;
   }else if(change.kind==='rule-geometry'){

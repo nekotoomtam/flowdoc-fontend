@@ -1,5 +1,6 @@
 export function mountPreviewWorkspace(panel: HTMLElement, paper: HTMLElement, currentPage: () => HTMLElement | null,
-  paperInput: HTMLTextAreaElement, updatePaper: () => void) {
+  paperInput: HTMLTextAreaElement, updatePaper: () => void,
+  sharedZoom?:{get:()=>number;set:(percent:number)=>void;fit:()=>void}) {
   const zoomOut = panel.querySelector<HTMLButtonElement>('#preview-zoom-out')!;
   const zoomIn = panel.querySelector<HTMLButtonElement>('#preview-zoom-in')!;
   const fit = panel.querySelector<HTMLButtonElement>('#preview-zoom-fit')!;
@@ -39,9 +40,10 @@ export function mountPreviewWorkspace(panel: HTMLElement, paper: HTMLElement, cu
       if (document.activeElement === paperInput) event.preventDefault();
     });
   }
-  zoomOut.onclick = () => setZoom(zoom - .25);
-  zoomIn.onclick = () => setZoom(zoom + .25);
-  fit.onclick = () => setZoom(1);
+  zoomOut.onclick = () => sharedZoom?updateViewport(()=>sharedZoom.set((Math.ceil(sharedZoom.get()/25)-1)*25)):setZoom(zoom - .25);
+  zoomIn.onclick = () => sharedZoom?updateViewport(()=>sharedZoom.set((Math.floor(sharedZoom.get()/25)+1)*25)):setZoom(zoom + .25);
+  fit.onclick = () => sharedZoom?updateViewport(sharedZoom.fit):setZoom(1);
+  if(sharedZoom)zoomLabel.setAttribute('aria-label','ซูมกระดาษ');
 
   dataToggle.onclick = () => updateViewport(() => {
     const collapsed = panel.toggleAttribute('data-data-collapsed');

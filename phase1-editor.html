@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="th">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>โครงเอกสาร · FlowDoc</title><link rel="stylesheet" href="/ui-colors.css"><link rel="stylesheet" href="/src/phase1-editor.css"></head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>โครงเอกสาร · FlowDoc</title><link rel="stylesheet" href="/ui-colors.css"><link rel="stylesheet" href="/src/phase1-editor.css"><link rel="stylesheet" href="/src/workbench-paper-view.css"></head>
 <body>
 <main>
   <header class="editor-title">
@@ -39,14 +39,13 @@
   </section>
 <section id="new-document" class="panel new-document" hidden>
   <p id="new-document-scope" class="selection-kicker"></p>
-  <h2>ข้อมูลโครงเอกสาร</h2>
-  <p>ตั้งชื่อ รหัสโครง และ Section แรก ก่อนวางองค์ประกอบบนกระดาษ</p>
+  <h2>สร้างโครงเอกสาร</h2>
   <div class="new-paper-workspace">
   <form id="new-document-form">
     <label>ชื่อโครงเอกสาร <input name="name" maxlength="128" required></label>
-    <label>รหัสโครง <input name="key" maxlength="42" pattern="[a-z0-9\-]+" placeholder="เช่น uat-v1" required></label>
-    <label>ชื่อ Section แรก <input name="section" maxlength="128" required></label>
-    <details id="new-paper-options"><summary>ตัวเลือกกระดาษเพิ่มเติม</summary>
+    <details id="new-paper-options"><summary>ตั้งค่ากระดาษ ส่วนแรก และรหัสโครง</summary>
+    <label>ชื่อส่วนแรก <input name="section" value="เนื้อหาเอกสาร" maxlength="128" required></label>
+    <label>รหัสโครงสำหรับระบบที่เชื่อมต่อ <input name="key" maxlength="42" pattern="[a-z0-9\-]+" required></label>
     <fieldset><legend>กระดาษของ Section แรก</legend>
       <label>ขนาดกระดาษ <select name="size"><option>A4</option><option>Letter</option></select></label>
       <label>แนวกระดาษ <select name="orientation"><option value="portrait">แนวตั้ง</option><option value="landscape">แนวนอน</option></select></label>
@@ -64,7 +63,7 @@
   <figure class="new-paper-stage"><div id="new-sheet"><i></i></div><figcaption id="new-sheet-label"></figcaption></figure>
   </div>
 </section>
-<div class="creation-steps" id="creation-steps" hidden><strong>ขั้นที่ 2 · วางองค์ประกอบ</strong><span>เลือก Section เพื่อเพิ่มหัว–ท้ายและ Area จากนั้นเลือก Format เพื่อวาง node</span><span>ขั้นที่ 3 · ตรวจและบันทึกโครง</span></div>
+<div class="creation-steps" id="creation-steps" hidden><span>เพิ่มส่วนแรกบนกระดาษ แล้วกดบันทึกร่างเพื่อกลับมาแก้ต่อ</span></div>
 
   <button hidden id="retry-draft" type="button">ลองเปิดร่างอีกครั้ง</button>
   <nav id="build-panels" class="workbench-panels" aria-label="แผงแก้โครง">
@@ -77,6 +76,7 @@
     <section id="editor-paper-panel" class="panel workspace" aria-label="กระดาษนิยาม"><div class="paper-toolbar"><div><h2>กระดาษนิยาม</h2></div><div class="paper-controls"><button id="zoom-fit" type="button" aria-pressed="false">พอดีหน้า</button><button id="zoom-width" type="button" aria-pressed="false" title="ขยายกระดาษให้เต็มความกว้างของพื้นที่แก้โครง">พอดีกว้าง</button><button id="zoom-out" type="button" aria-label="ย่อกระดาษ">−</button><span id="paper-zoom" title="Ctrl + ล้อเมาส์เพื่อซูมกระดาษ">75%</span><button id="zoom-in" type="button" aria-label="ขยายกระดาษ">+</button><button id="zoom-selection" type="button" disabled>ขยายจุดที่เลือก</button><button id="show-guides" type="button" aria-pressed="true">เส้นช่วยดูโครง</button><details class="paper-view-options"><summary>มุมมอง</summary><div class="paper-view-menu"><button id="show-handles" type="button" aria-pressed="false">แสดงจุดเลือก</button><p id="paper-zoom-help">Ctrl + ล้อเมาส์ ซูมตรงจุดที่ชี้<br>เมื่อโฟกัสกระดาษ Ctrl +/− ซูม · Ctrl 0 กลับ 100%</p><p id="guide-legend"><i class="legend-grid" aria-hidden="true"></i> ตาราง <i class="legend-spacing" aria-hidden="true"></i> ระยะเว้น</p></div></details></div></div>
 
       <div id="tag-tools" class="tag-tools" role="group" aria-label="เครื่องมือข้อความ" hidden>
+        <span id="tag-field-name" hidden></span>
         <button id="word-open" type="button" disabled>แก้ย่อหน้า</button>
         <select id="format-field-picker" aria-label="แทรกตัวแปรตรงเคอร์เซอร์" hidden disabled><option value="">แทรกตัวแปร…</option></select>
         <button id="insert-at" type="button" disabled>แทรกตัวแปร</button>
@@ -85,6 +85,9 @@
         <span class="ink-tool"><button hidden id="tag-ink" type="button" aria-label="สีข้อความที่เลือก" title="สีข้อความที่เลือก" popovertarget="tag-palette">Aa</button><span id="tag-palette" class="ink-palette" popover><input id="tag-color" type="color" aria-label="สีอื่นสำหรับสีข้อความที่เลือก" title="เลือกสีอื่น"></span></span>
         <label id="tag-family-label" hidden>ฟอนต์ <select id="tag-family"></select></label>
         <label>ขนาด <input id="tag-size" type="number" min="0.5" max="819" step="0.5" aria-label="ขนาดแท็ก" disabled> pt</label>
+        <button id="tag-change-binding" type="button" hidden>เปลี่ยนตัวแปร</button>
+        <button id="tag-inspect-binding" type="button" aria-label="ดูตัวแปรในคุณสมบัติ" title="ดูตัวแปรในคุณสมบัติ" hidden>คุณสมบัติ</button>
+        <button id="tag-tools-close" type="button" aria-label="ปิดเครื่องมือข้อความ" title="ปิดเครื่องมือข้อความ" hidden>×</button>
         <button id="tag-view" type="button" aria-pressed="false">ค่าตัวอย่าง</button>
       </div>
       <div id="row-measure-tools" class="tag-tools" hidden><output id="row-measure-result"></output><button id="row-measure-edit" type="button">ปรับระยะใต้ข้อความ</button><button id="row-append" type="button" hidden>เพิ่มแถวท้ายตาราง</button><button id="table-append-column" type="button" hidden>เพิ่มคอลัมน์ขวา</button><button id="set-row-repeat" type="button" hidden>ใช้แถวนี้เป็นรายการ</button></div>

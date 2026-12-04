@@ -1035,7 +1035,19 @@ function validateGraph(input, ctx, path = "fragment") {
         else for (const [side, v] of Object.entries(padding)) if (!object(v) || !keys(v, ["value", "unit"]) || !["pt", "mm"].includes(v.unit) || typeof v.value !== "number" || !Number.isFinite(v.value) || v.value < 0 || !Number.isFinite(toPt(v))) fail(p + ".props.padding." + side);
       }
       children = refs(n.childIds, p + ".childIds");
-      for (const cid of children) if (!own(nodes, cid) || !["text-block", ...ctx.cellContent ? ["image", "line"] : [], ...ctx.areas && !ctx.resolved ? ["area"] : []].includes(nodes[cid]?.type)) fail(p + ".childIds");
+      for (const cid of children) if (!own(nodes, cid) || !["text-block", ...ctx.cellContent ? ["image", "line"] : [], ...ctx.areas && !ctx.resolved ? ["area"] : [], ...ctx.bandText && children.length === 1 ? ["frame"] : []].includes(nodes[cid]?.type)) fail(p + ".childIds");
+    } else if (n.type === "frame") {
+      const props = n.props;
+      if (!ctx.bandText || !keys(n, ["id", "type", "props", "childIds"]) || !object(props) || !keys(props, ["width", "height", "minHeight", "padding", "border"])) {
+        fail(p);
+        continue;
+      }
+      children = refs(n.childIds, p + ".childIds");
+      if (children.some((cid) => !own(nodes, cid) || nodes[cid]?.type !== "text-block") || children.length === 0 !== own(props, "height") || own(props, "height") && own(props, "minHeight")) fail(p + ".childIds");
+      const length = (v, minimum) => object(v) && keys(v, ["unit", "value"]) && ["pt", "mm"].includes(v.unit) && typeof v.value === "number" && Number.isFinite(toPt(v)) && v.value >= minimum;
+      for (const key of ["width", "height", "minHeight"]) if (own(props, key) && (!length(props[key], 0) || props[key].value === 0)) fail(p + ".props." + key);
+      if (own(props, "padding") && (!object(props.padding) || !keys(props.padding, ["top", "right", "bottom", "left"]) || Object.values(props.padding).some((value) => !length(value, 0)))) fail(p + ".props.padding");
+      if (own(props, "border") && (!object(props.border) || !keys(props.border, ["width", "color"]) || own(props.border, "width") && !portableStrokeWidth(props.border.width, "single") || own(props.border, "color") && (typeof props.border.color !== "string" || !/^[0-9a-fA-F]{6}$/.test(props.border.color)))) fail(p + ".props.border");
     } else fail(p + ".type");
     edges.set(id, children);
     for (const cid of children) {
@@ -1072,7 +1084,7 @@ function validateGraph(input, ctx, path = "fragment") {
   if (!roots.length && !ctx.allowEmptyRoots) fail(path + ".rootIds");
   for (const id of roots) {
     parents.set(id, (parents.get(id) ?? 0) + 1);
-    if (!own(nodes, id) || !["text-block", "table", ...ctx.pageBreaks ? ["page-break"] : [], ...ctx.heightModes ? ["line"] : [], ...ctx.images ? ["image"] : [], ...ctx.contents ? ["table-of-contents"] : [], ...ctx.areas && !ctx.resolved ? ["area"] : []].includes(nodes[id]?.type)) fail(path + ".rootIds");
+    if (!own(nodes, id) || !["text-block", "table", ...ctx.bandText ? ["frame"] : [], ...ctx.pageBreaks ? ["page-break"] : [], ...ctx.heightModes ? ["line"] : [], ...ctx.images ? ["image"] : [], ...ctx.contents ? ["table-of-contents"] : [], ...ctx.areas && !ctx.resolved ? ["area"] : []].includes(nodes[id]?.type)) fail(path + ".rootIds");
   }
   for (const id of Object.keys(nodes)) if (parents.get(id) !== 1) fail(path + ".nodes." + id + ".parent", id);
   const active = /* @__PURE__ */ new Set(), visited = /* @__PURE__ */ new Set();
@@ -1178,7 +1190,7 @@ function validatePageBand(b, styles, path, resolved = false, scopeSchemas, sourc
   }
   if (own(b, "firstPageOnly") && (!Array.isArray(b.firstPageOnly) || new Set(b.firstPageOnly).size !== b.firstPageOnly.length || b.firstPageOnly.some((id) => typeof id !== "string" || !f.rootIds.includes(id)))) fail(path + ".firstPageOnly");
   const referenced = /* @__PURE__ */ new Set(), cellChildren = /* @__PURE__ */ new Set();
-  for (const n of Object.values(f.nodes)) if (object(n) && n.type === "table-cell" && Array.isArray(n.childIds)) for (const id of n.childIds) cellChildren.add(id);
+  for (const n of Object.values(f.nodes)) if (object(n) && ["table-cell", "frame"].includes(n.type) && Array.isArray(n.childIds)) for (const id of n.childIds) cellChildren.add(id);
   for (const [id, n] of Object.entries(f.nodes)) {
     if (!object(n) || n.id !== id || !name(id)) {
       fail(path + ".nodes." + id);
@@ -1195,14 +1207,15 @@ function validatePageBand(b, styles, path, resolved = false, scopeSchemas, sourc
           continue;
         }
         for (const child of c.childIds) {
-          if (!["text-block", "image", "line"].includes(f.nodes[child]?.type) || referenced.has(child) || f.rootIds.includes(child)) fail(path + ".nodes." + id);
+          if (!["text-block", "image", "line", "frame"].includes(f.nodes[child]?.type) || referenced.has(child) || f.rootIds.includes(child)) fail(path + ".nodes." + id);
           referenced.add(child);
         }
       }
-    } else if (!["text-block", "image", "line", "table", "table-row", "table-cell"].includes(n.type)) fail(path + ".nodes." + id);
+    } else if (!["text-block", "image", "line", "table", "table-row", "table-cell", "frame"].includes(n.type)) fail(path + ".nodes." + id);
     if (n.type === "text-block" && cellChildren.has(id) && Array.isArray(n.children) && n.children.some((c) => object(c) && c.type === "system-page-field")) fail(path + ".nodes." + id + ".children");
     if (n.type === "text-block" && object(n.props) && (own(n.props, "toc") || own(n.props, "anchorId") || n.props.heightMode === "fixed")) fail(path + ".nodes." + id + ".props");
   }
+  if (f.rootIds.some((id) => f.nodes[id]?.type === "frame")) fail(path + ".rootIds");
   if (new Set(f.rootIds).size !== f.rootIds.length) fail(path + ".rootIds");
   if (issues.length) return issues;
   const flat = flatBandFragment({ fragment: f });
@@ -1435,6 +1448,29 @@ async function measureStyledCell(node, styles, width, runtime) {
   return result;
 }
 
+// src/composition/frame.ts
+function frameBox(frame, availableWidth) {
+  const p = frame.props, width = p.width ? toPt(p.width) : availableWidth;
+  const stroke = { style: "single", widthPt: p.border?.width ? toPt(p.border.width) : 0.5, color: p.border?.color?.toUpperCase() ?? "000000" };
+  const inset = (side) => stroke.widthPt + (p.padding?.[side] ? toPt(p.padding[side]) : 0);
+  const left = inset("left"), right = inset("right"), top = inset("top"), bottom = inset("bottom");
+  const innerWidth = width - left - right;
+  const fixedHeight = p.height ? toPt(p.height) : void 0;
+  const minHeight = Math.max(top + bottom, p.minHeight ? toPt(p.minHeight) : 0);
+  return {
+    width,
+    innerWidth,
+    left,
+    right,
+    top,
+    bottom,
+    stroke,
+    fixedHeight,
+    minHeight,
+    fits: width <= availableWidth + 1e-6 && innerWidth > 0 && (fixedHeight === void 0 || fixedHeight >= minHeight)
+  };
+}
+
 // src/layout/measureCellContent.ts
 function resolveCellPadding(padding) {
   const side = (key) => padding?.[key] === void 0 ? 4 : toPt(padding[key]);
@@ -1465,7 +1501,13 @@ async function measureCellContent(d, childIds, contentWidth, runtime) {
       const frameWidth = toPt(n.props.width), heightPt = toPt(n.props.height);
       if (frameWidth > contentWidth + 1e-6) throw new LayoutError(id, "Image frame exceeds cell content width");
       items.push({ kind: "image-frame", nodeId: id, heightPt, frameWidth, align: n.props.align ?? "left", resourceId: n.props.resourceId });
-    } else throw new LayoutError(id, "Expected TextBlock or Image");
+    } else if (n?.type === "frame") {
+      const box = frameBox(n, contentWidth);
+      if (!box.fits) throw new LayoutError(id, "Frame exceeds available width or fixed height");
+      const children = await measureCellContent(d, n.childIds, box.innerWidth, runtime);
+      const heightPt = box.fixedHeight ?? Math.max(box.minHeight, box.top + box.bottom + children.reduce((sum, line) => sum + line.heightPt, 0));
+      items.push({ kind: "frame", nodeId: id, heightPt, box, items: children });
+    } else throw new LayoutError(id, "Unsupported cell content");
   }
   return items;
 }
@@ -1901,12 +1943,46 @@ function selectPageBands(modes, role, index) {
 async function measurePageBand(b, styles, widthPt2, runtime, images, pageHeightPt = 842) {
   const out = { fills: [], borders: [], heightPt: 0, commands: [], images: [], pageFields: [], pageTexts: [], numberBlocks: /* @__PURE__ */ new Set() };
   let serial = 0;
+  const contentDocument = { nodes: b.nodes, styles, sourceMap: b.sourceMap };
   function emitImage(nodeId, resourceId, align, fw, fh, x, y, width) {
     const image = Object.hasOwn(images, resourceId) ? images[resourceId] : void 0;
     if (!image) return;
     const scale = Math.min(fw / image.width, fh / image.height), w = image.width * scale, h = image.height * scale;
     const dx = align === "right" ? width - fw : align === "center" ? (width - fw) / 2 : 0;
     out.images.push({ nodeId, resourceId, xPt: x + dx + (fw - w) / 2, yPt: y + (fh - h) / 2, widthPt: w, heightPt: h });
+  }
+  function emitItem(item, left, y, available, outlines) {
+    if (item.kind === "frame") {
+      const { box } = item, half = box.stroke.widthPt / 2;
+      const x1 = left + half, x2 = left + box.width - half, y1 = y + half, y2 = y + item.heightPt - half;
+      for (const [x1Pt, y1Pt, x2Pt, y2Pt] of [[x1, y1, x2, y1], [x2, y1, x2, y2], [x1, y2, x2, y2], [x1, y1, x1, y2]])
+        out.borders.push({ nodeId: item.nodeId, x1Pt, y1Pt, x2Pt, y2Pt, ...strokePaintProps(box.stroke) });
+      let childY = y + box.top;
+      for (const child of item.items) {
+        emitItem(child, left + box.left, childY, box.innerWidth, outlines);
+        childY += child.heightPt;
+      }
+      return;
+    }
+    if (item.kind === "text-line") {
+      const node = b.nodes[item.nodeId];
+      if (node?.type === "text-block" && node.props.outline) {
+        const box = outlines.get(node.id), bottom = y + item.heightPt - 0.25;
+        if (box) box.bottom = bottom;
+        else outlines.set(node.id, { left: left + 0.25, right: left + available - 0.25, top: y + 0.25, bottom });
+      }
+      const run = item.line.run;
+      if (run) out.commands.push({ ...run, id: `band-run-${serial++}`, bounds: { ...run.bounds, xPt: left + run.bounds.xPt, yPt: y } });
+    } else if (item.kind === "rule") {
+      const border = ruleBorder(item.nodeId, item.rule, left, y);
+      if (border) out.borders.push(border);
+    } else emitImage(item.nodeId, item.resourceId, item.align, item.frameWidth, item.heightPt, left, y, available);
+  }
+  function emitOutlines(outlines) {
+    for (const [nodeId, { left, right, top, bottom }] of outlines) {
+      for (const [x1Pt, y1Pt, x2Pt, y2Pt] of [[left, top, right, top], [right, top, right, bottom], [left, bottom, right, bottom], [left, top, left, bottom]])
+        out.borders.push({ nodeId, x1Pt, y1Pt, x2Pt, y2Pt, ...strokePaintProps({ style: "single", widthPt: 0.5, color: "000000" }) });
+    }
   }
   const stack = async (ids, x, y, width) => {
     let at = y;
@@ -1946,11 +2022,15 @@ async function measurePageBand(b, styles, widthPt2, runtime, images, pageHeightP
           if (line.run) out.commands.push({ ...line.run, id: `band-run-${serial++}`, bounds: { ...line.run.bounds, xPt: x + line.run.bounds.xPt + (n.props.textAlign === "center" ? (width - (line.occupiedWidthPt ?? 0)) / 2 : n.props.textAlign === "right" ? width - (line.occupiedWidthPt ?? 0) : 0), yPt: at } });
           at += line.heightPt;
         }
+      } else if (n.type === "frame") {
+        const [item] = await measureCellContent(contentDocument, [id], width, runtime), outlines = /* @__PURE__ */ new Map();
+        emitItem(item, x, at, width, outlines);
+        emitOutlines(outlines);
+        at += item.heightPt;
       } else if (n.type === "table") {
-        const tableDocument = { nodes: b.nodes, styles, sourceMap: b.sourceMap };
         const start = at;
         const outlines = /* @__PURE__ */ new Map();
-        await cellTableFlow(tableDocument, n, runtime, {
+        await cellTableFlow(contentDocument, n, runtime, {
           top: start,
           bottom: pageHeightPt,
           left: x,
@@ -1970,26 +2050,11 @@ async function measurePageBand(b, styles, widthPt2, runtime, images, pageHeightP
           border(x1Pt, y1Pt, x2Pt, y2Pt, nodeId, stroke) {
             if (stroke) out.borders.push({ x1Pt, y1Pt, x2Pt, y2Pt, nodeId, ...strokePaintProps(stroke) });
           },
-          emitItem(item, left, y2, available) {
-            if (item.kind === "text-line") {
-              const node = b.nodes[item.nodeId];
-              if (node?.type === "text-block" && node.props.outline) {
-                const box = outlines.get(node.id), bottom = y2 + item.heightPt - 0.25;
-                if (box) box.bottom = bottom;
-                else outlines.set(node.id, { left: left + 0.25, right: left + available - 0.25, top: y2 + 0.25, bottom });
-              }
-              const run = item.line.run;
-              if (run) out.commands.push({ ...run, id: `band-run-${serial++}`, bounds: { ...run.bounds, xPt: left + run.bounds.xPt, yPt: y2 } });
-            } else if (item.kind === "rule") {
-              const border = ruleBorder(item.nodeId, item.rule, left, y2);
-              if (border) out.borders.push(border);
-            } else emitImage(item.nodeId, item.resourceId, item.align, item.frameWidth, item.heightPt, left, y2, available);
+          emitItem(item, left, y2, width2) {
+            emitItem(item, left, y2, width2, outlines);
           }
         });
-        for (const [nodeId, { left, right, top, bottom }] of outlines) {
-          for (const [x1Pt, y1Pt, x2Pt, y2Pt] of [[left, top, right, top], [right, top, right, bottom], [left, bottom, right, bottom], [left, top, left, bottom]])
-            out.borders.push({ nodeId, x1Pt, y1Pt, x2Pt, y2Pt, ...strokePaintProps({ style: "single", widthPt: 0.5, color: "000000" }) });
-        }
+        emitOutlines(outlines);
       } else if (n.type === "image") {
         const fw = toPt(n.props.width), fh = toPt(n.props.height);
         if (fw > width + 1e-6) throw new LayoutError(id, "Image frame exceeds page band width");
@@ -2264,6 +2329,7 @@ async function documentFlow(d, runtime, images = {}, bounds) {
               if (border) (current.borders ??= []).push(border);
               return;
             }
+            if (item.kind === "frame") throw new LayoutError(item.nodeId, "Frame requires a page band cell");
             const image = Object.hasOwn(images, item.resourceId) ? images[item.resourceId] : void 0;
             if (!image)
               return;

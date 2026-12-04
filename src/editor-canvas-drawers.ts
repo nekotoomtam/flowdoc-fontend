@@ -1,0 +1,110 @@
+import './editor-canvas-drawers.css';
+
+type DrawerKey = 'tree'|'properties'|'data';
+type Drawer = {key:DrawerKey; panel:HTMLElement; toggle:HTMLButtonElement};
+type Dock = {paper:HTMLElement; capturePosition:()=>()=>void};
+
+/** Keep the editing surface mounted when opening or closing its tools. */
+export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTMLElement, stateOwner:HTMLElement=stage, dock?:Dock) {
+  const fold = nav.querySelector<HTMLButtonElement>('[data-panel="paper"]')!;
+  const narrow = matchMedia('(max-width:800px)');
+  const order:DrawerKey[] = [];
+  const drawers:Drawer[] = Array.from(nav.querySelectorAll<HTMLButtonElement>('button[data-panel]:not([data-panel="paper"])'), toggle => {
+    const key = toggle.dataset.panel as DrawerKey;
+    const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    panel.dataset.drawerSide = key === 'properties' ? 'end' : 'start';
+    panel.classList.add('canvas-tool-drawer');
+    panel.tabIndex = -1;
+    toggle.dataset.label = toggle.textContent!.trim();
+    const icon = document.createElement('span');
+    icon.className = 'drawer-glyph'; icon.setAttribute('aria-hidden','true');
+    toggle.prepend(icon);
+    return {key,panel,toggle};
+  });
+  stage.classList.add('canvas-drawer-stage');
+  nav.classList.add('canvas-drawer-controls');
+  if(dock){
+    stage.classList.add('canvas-docked-stage');
+    stage.prepend(ruler);
+    ruler.prepend(nav);
+  }else stage.prepend(nav);
+  fold.textContent = dock ? 'กระดาษ' : '×';
+  const multiple = drawers.length > 1;
+  fold.setAttribute('aria-controls',drawers.map(d => d.panel.id).join(' '));
+  const setTop = () => {
+    const bounds = ruler.getBoundingClientRect();
+    if(bounds.height) stage.style.setProperty('--flow-drawer-top', (bounds.bottom - stage.getBoundingClientRect().top) + 'px');
+  };
+  if(!dock){new ResizeObserver(setTop).observe(ruler);setTop();}
+
+  function paint(initial=false) {
+    const restore=initial ? undefined : dock?.capturePosition();
+    const last = order.at(-1);
+    stateOwner.dataset.panel = last ?? 'paper';
+    if(dock)dock.paper.inert=Boolean(last)&&narrow.matches;
+    for(const {key,panel,toggle} of drawers) {
+      const open = order.includes(key);
+      panel.inert = !open;
+      panel.toggleAttribute('data-drawer-open',open);
+      const label = (open ? 'พับ' : 'เปิด') + 'แผง' + toggle.dataset.label;
+      toggle.setAttribute('aria-label',label);
+      toggle.title = label;
+      toggle.setAttribute('aria-pressed',String(open));
+      toggle.setAttribute('aria-expanded',String(open));
+    }
+    const closeLabel = order.length > 1 ? 'พับแผงทั้งหมด' : 'พับแผงและกลับไปที่กระดาษ';
+    nav.toggleAttribute('data-has-open',Boolean(last));
+    nav.dataset.closeSide = (last === 'properties' && order.length === 1) ? 'end' : 'start';
+    fold.setAttribute('aria-label',closeLabel);
+    fold.setAttribute('title',closeLabel);
+    fold.setAttribute('aria-pressed',String(!last));
+    restore?.();
+  }
+  function close(key:DrawerKey, restore=false) {
+    const entry = drawers.find(d=>d.key===key);
+    const i = order.indexOf(key);
+    if(!entry || i<0) return;
+    const focusInside = entry.panel.contains(document.activeElement);
+    order.splice(i,1);
+    paint();
+    if(restore || focusInside) entry.toggle.focus({preventScroll:true});
+  }
+  function open(key:DrawerKey, keyboard=false) {
+    const entry = drawers.find(d=>d.key===key);
+    if(!entry || entry.panel.hidden) return;
+    if(narrow.matches) order.splice(0);
+    const i=order.indexOf(key);
+    if(i>=0)order.splice(i,1);
+    order.push(key);paint();
+    if(keyboard) entry.panel.focus({preventScroll:true});
+  }
+  function closeAll(restore=false) {
+    const last=order.at(-1);
+    const focusInDrawer=drawers.some(d=>d.panel.contains(document.activeElement));
+    order.splice(0);paint();
+    if(last && (restore || focusInDrawer)) drawers.find(d=>d.key===last)?.toggle.focus({preventScroll:true});
+  }
+  for(const {key,toggle} of drawers) {
+    toggle.onclick = event => {
+      if(order.includes(key))close(key);
+      else open(key,event.detail===0);
+    };
+  }
+  fold.onclick = () => closeAll(true);
+  if(multiple)narrow.addEventListener('change',() => {
+    if(!narrow.matches || order.length<2){paint();return;}
+    const active=drawers.find(d=>d.panel.contains(document.activeElement));
+    open(active?.key ?? order[order.length-1]);
+  });
+  document.addEventListener('keydown',event => {
+    if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||!order.length||!stage.getClientRects().length)return;
+    const target=event.target instanceof Element?event.target:null;
+    if(target?.closest('input,textarea,select,[contenteditable=true],dialog,[role=menu],details[open] > summary') ||
+      document.querySelector('dialog[open],[data-paper-context]:not([hidden]),.paper-literal-actions:not([hidden])'))return;
+    const active=drawers.find(d=>d.panel.contains(target)||d.toggle===target);
+    close(active&&order.includes(active.key)?active.key:order[order.length-1],true);
+    event.preventDefault();
+  });
+  paint(true);
+  return {open,closeAll};
+}

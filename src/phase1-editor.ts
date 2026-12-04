@@ -5,6 +5,7 @@ import {installTemplateStyles} from './template-styles';
 import {TextSelection} from 'prosemirror-state';
 import {displayParagraphPart,mountWordParagraph} from './editor-word-paragraph';
 import {mountColumnEdges} from './editor-column-edges';
+import {mountFrameResize,paperFrameSelector} from './editor-frame-resize';
 import {treeIcon} from './editor-tree-icon';
 import {addBand,addVariable,sumSources,applyPart,canEditSectionContent,changePage,newDefinition,partValue,settings} from './editor-creation';
 import type {Part} from './editor-creation';
@@ -14,13 +15,16 @@ import {issuePanel, type IssueContext} from './editor-api-issue';
 import {installTrialExport} from './editor-trial-export';
 import {installPreviewShare} from './editor-preview-share';
 import {mountPreviewWorkspace} from './editor-preview-workspace';
+import {paperAnchor,restorePaperAnchor} from './workbench-paper-view';
+import {mountPaperTextToolbar} from './paper-text-toolbar';
+import {mountCanvasDrawers} from './editor-canvas-drawers';
 import {draftSaveRequest,draftChangedAfterRequest,draftSaveNeedsRetry} from './editor-draft-save';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 import type {Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
 
 import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
-import {paperSizes,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
+import {frameAvailableWidth,frameContentWidth,frameInsets,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
 type Draft = {excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
@@ -57,6 +61,9 @@ const company=editorQuery.get('company');
 const editorView=editorQuery.get('view');
 const paperOnly=!sharedPreview&&editorView==='paper';
 const readPreviewRequested=!sharedPreview&&Boolean(company)&&editorView==='preview';
+const paperAuthoring=!sharedPreview&&!paperOnly&&!readPreviewRequested;
+const unifiedPaper=paperAuthoring||readPreviewRequested;
+if(unifiedPaper)document.body.classList.add('unified-paper-view');
 const paperVersion=paperOnly?new URLSearchParams(location.search).get('version'):null;
 const paperCover=paperOnly&&new URLSearchParams(location.search).get('cover')==='1';
 if(paperOnly)document.body.classList.add('library-paper');
@@ -77,20 +84,59 @@ const editorLibraryLink=q<HTMLAnchorElement>('editor-library-link');
 const compactWorkbench=matchMedia('(max-width:800px)');
 const buildPanels=q('build-panels').querySelectorAll<HTMLButtonElement>('button[data-panel]');
 const previewPanels=q('preview-panels').querySelectorAll<HTMLButtonElement>('button[data-panel]');
+if(paperAuthoring){
+  document.body.classList.add('paper-authoring');
+  const header=document.querySelector<HTMLElement>('.editor-title')!;
+  const revisionRow=header.querySelector<HTMLElement>('.editor-revision-row')!;
+  const notices=document.querySelector<HTMLElement>('.editor-notices')!;
+  const placeNotices=()=>{
+    if(!editor.hidden || !previewPanel.hidden) {
+      if(notices.parentElement!==revisionRow) revisionRow.append(notices);
+    }
+    else if(notices.parentElement===revisionRow) header.after(notices);
+  };
+  const modeVisibility=new MutationObserver(placeNotices);
+  for(const modePanel of [editor,previewPanel]) modeVisibility.observe(modePanel,{attributeFilter:['hidden']});
+  placeNotices();
+  q('show-handles').parentElement?.prepend(q('tag-view'));
+  paper.classList.remove('show-guides');
+  q('show-guides').setAttribute('aria-pressed','false');
+  q('guide-legend').hidden=true;
+}
+const buildRuler=editor.querySelector<HTMLElement>('.paper-toolbar')!;
+const buildDrawers=paperAuthoring?mountCanvasDrawers(editor,q('build-panels'),buildRuler,editor,{
+  paper:q('editor-paper-panel'),
+  capturePosition(){
+    const anchor=paperAnchor(paperViewport,buildSheets());
+    return ()=>{
+      fitPaper();
+      if(anchor)restorePaperAnchor(paperViewport,buildSheets(),anchor);
+    };
+  }
+}):undefined;
+const previewDrawers=(paperAuthoring||readPreviewRequested)?mountCanvasDrawers(previewPanel.querySelector<HTMLElement>('.trial-layout')!,q('preview-panels'),q('trial-paper-tools'),previewPanel):undefined;
 function setWorkbenchPanel(container:HTMLElement,buttons:NodeListOf<HTMLButtonElement>,panel:string){
+  const drawers=container===editor?buildDrawers:previewDrawers;
+  if(drawers){
+    if(panel==='paper')drawers.closeAll();
+    else if(panel==='tree'||panel==='properties'||panel==='data')drawers.open(panel);
+    return;
+  }
   container.dataset.panel=panel;
   for(const control of buttons)control.setAttribute('aria-pressed',String(control.dataset.panel===panel));
 }
 function showBuildPaper(){
-  if(!compactWorkbench.matches)return;
+  if(!paperAuthoring&&!compactWorkbench.matches)return;
   setWorkbenchPanel(editor,buildPanels,'paper');
-  fitPaper();
+  if(!buildDrawers)fitPaper();
 }
-for(const control of buildPanels)control.onclick=()=>{
-  setWorkbenchPanel(editor,buildPanels,control.dataset.panel!);
+if(!buildDrawers)for(const control of buildPanels)control.onclick=()=>{
+  const requested=control.dataset.panel!;
+  const panel=paperAuthoring&&editor.dataset.panel===requested?'paper':requested;
+  setWorkbenchPanel(editor,buildPanels,panel);
   if(control.dataset.panel==='paper')fitPaper();
 };
-for(const control of previewPanels)control.onclick=()=>{
+if(!previewDrawers)for(const control of previewPanels)control.onclick=()=>{
   const panel=control.dataset.panel!;
   if(panel==='data'&&paperEdit)closePaperEdit();
   setWorkbenchPanel(previewPanel,previewPanels,panel);
@@ -174,8 +220,10 @@ const paperNodes = new Map<Outline, HTMLElement>();
 let savedDefinition:Definition|undefined;
 let draft: Draft, selection: Outline | undefined;
 const sectionSheets=new Map<Outline,HTMLElement>();
-const activeFormats=new Map<string,Format>();
+const activeFormats=new Map<string,string>();
 let roots:Outline[] = [], outlines=new Map<string,Outline>();
+// These outline instances reflect edits since their section was last fully rendered.
+const editedOutlineSections=new Set<string>();
 const expanded=new Map<string,boolean>();
 const history:{definition:Definition;selection:Ref}[]=[];
 let previewInputsPending=false;
@@ -492,7 +540,19 @@ formatPicker.onchange=()=>{
 };
 let editingTransaction=false;
 let restoreTools:(()=>void)|undefined;
+let liveParagraphCopies:Outline[]|undefined;
+const liveTextControls=new Map<Outline,HTMLElement[]>();
+const typedAriaLabels=new Map<HTMLElement,string>(),typedTitles=new Map<HTMLElement,string>();
+let typedLabelTimer:number|undefined;
+function flushTypedLabels(){
+  clearTimeout(typedLabelTimer);
+  for(const [el,label] of typedAriaLabels)if(el.isConnected&&el.getAttribute('aria-label')!==label)el.setAttribute('aria-label',label);
+  for(const [el,title] of typedTitles)if(el.isConnected&&el.title!==title)el.title=title;
+  typedAriaLabels.clear();typedTitles.clear();
+}
+function clearParagraphCopies(){flushTypedLabels();liveParagraphCopies=undefined;liveTextControls.clear();}
 function closePaperParagraph(){
+  clearParagraphCopies();
   const block=liveHost?.parentElement;
   liveLine?.view.destroy();liveHost?.remove();
   liveLine=undefined;liveRef=undefined;liveHost=undefined;
@@ -533,26 +593,39 @@ function paragraphFamilies(){
 }
 // Read access can disappear while typing. Recover from local input events only;
 // inferring additions from a reordered or edited document can expose saved text.
-const localParagraphInput=new Map<string,{ref:Ref;text:string;next:number}[]>();
-function trackParagraphInput(host:HTMLElement,ref:Ref){
+type LocalTextChunk={ref:Ref;text:string;next:number};
+const localParagraphInput=new Map<string,LocalTextChunk[]>();
+function trackParagraphInput(host:HTMLElement,ref:Ref,literal?:{chunks:LocalTextChunk[];signal:AbortSignal}){
   if(!company)return;
   const key=refKey(ref);
   function remember(value:string|null,join:boolean){
     if(!value)return;
-    const chunks=localParagraphInput.get(key)??[];
-    const pos=liveLine?.view.state.selection.from??-1;
+    const chunks=literal?.chunks??localParagraphInput.get(key)??[];
+    const cursor=literal?window.getSelection():null;
+    let pos=liveLine?.view.state.selection.from??-1;
+    if(cursor?.focusNode&&host.contains(cursor.focusNode)){
+      if(cursor.focusNode===host.firstChild)pos=cursor.focusOffset;
+      else{
+        const range=document.createRange();range.selectNodeContents(host);range.setEnd(cursor.focusNode,cursor.focusOffset);
+        pos=range.toString().length;
+      }
+    }
+    join=join&&pos>=0;
     const previous=chunks[chunks.length-1];
     if(join&&previous?.next===pos){previous.text+=value;previous.next=pos+value.length;}
     else chunks.push({ref,text:value,next:join?pos+value.length:-1});
-    localParagraphInput.set(key,chunks);
+    if(!literal)localParagraphInput.set(key,chunks);
   }
+  const options={capture:true,signal:literal?.signal};
   host.addEventListener('beforeinput',event=>{
     if(event.isTrusted&&!event.isComposing&&['insertText','insertReplacementText'].includes(event.inputType))remember(event.data,true);
-  },true);
+  },options);
   host.addEventListener('paste',event=>{
-    if(event.isTrusted)remember(event.clipboardData?.getData('text/plain')??null,false);
-  },true);
-  host.addEventListener('compositionend',event=>{if(event.isTrusted)remember(event.data,false);},true);
+    if(!event.isTrusted)return;
+    const value=event.clipboardData?.getData('text/plain')??null;
+    remember(literal&&value?value.replace(/\r?\n/g,' '):value,false);
+  },options);
+  host.addEventListener('compositionend',event=>{if(event.isTrusted)remember(event.data,false);},options);
 }
 function activateParagraph(item:Outline,block:HTMLElement){
   if(isSaving||hasConflict||draft.readOnly||sampleView)return;
@@ -611,9 +684,13 @@ function activateParagraph(item:Outline,block:HTMLElement){
     mapLiveParagraph(paragraph);
     select(target,false);
   }
-  liveLine=mountWordParagraph(host,bold,tagSize,item.node!.children!,fields,(style?.font?.weight??0)>=700||style?.fontWeight==='bold',style?.fontSize?lengthInPoints(style.fontSize):16,()=>{
-    const result=applyStructureChange(draft.definition,{kind:'paragraph-parts',at:item.ref,parts:liveLine!.parts()});
-    const view=liveLine!.view;
+  function stageParagraph(){
+    const view=line.view;
+    if(liveHost!==host||view.composing||view.state.doc.eq(stagedDoc))return;
+    stagedDoc=view.state.doc;
+    const parts=line.parts();
+    if(stageTypedRuns(item.ref,parts))return;
+    const result=applyStructureChange(draft.definition,{kind:'paragraph-parts',at:item.ref,parts});
     const selectionBeforeRender=view.state.selection;
     editingTransaction=true;
     try{stageDefinition(result.definition,item.ref,'paragraph-parts');}finally{editingTransaction=false;}
@@ -621,7 +698,8 @@ function activateParagraph(item:Outline,block:HTMLElement){
       const anchor=view.domAtPos(selectionBeforeRender.anchor),head=view.domAtPos(selectionBeforeRender.head);
       window.getSelection()?.setBaseAndExtent(anchor.node,anchor.offset,head.node,head.offset);
     }
-  },{color,underline,family,supportsFace:(key,inline)=>{
+  }
+  const line=mountWordParagraph(host,bold,tagSize,item.node!.children!,fields,(style?.font?.weight??0)>=700||style?.fontWeight==='bold',style?.fontSize?lengthInPoints(style.fontSize):16,stageParagraph,{color,underline,family,supportsFace:(key,inline)=>{
     if(!key)return true;
     const release=(draft.definition.styles[key] as FamilyStyle|undefined)?.font?.releaseId;
     const available=release&&faces.get(release);
@@ -631,6 +709,10 @@ function activateParagraph(item:Outline,block:HTMLElement){
     const slant=inline.italic===undefined?(base?.font?.style??'normal'):inline.italic?'italic':'normal';
     return available.some(face=>face.weight===weight&&face.style===slant);
   },baseFamily:familyKey(item.node!.props?.textStyleId),baseColor:style?.color,baseUnderline:style?.underline},syncFieldSelection);
+  liveLine=line;
+  let stagedDoc=line.view.state.doc;
+  // Keep the native composition range attached until the editor has received the committed word.
+  host.addEventListener('compositionend',()=>queueMicrotask(stageParagraph));
   host.addEventListener('mousedown',event=>{
     if(event.button!==0||event.shiftKey||event.altKey||event.ctrlKey||event.metaKey||
       !liveLine||!liveLine.view.editable||liveLine.view.composing)return;
@@ -643,27 +725,137 @@ function activateParagraph(item:Outline,block:HTMLElement){
 }
 function editableParagraph(item?:Outline){
   const parent=item?.inline?item.parent:item;
-  if(parent?.type==='text-block'&&parent.node?.props?.heightMode!=='fixed'&&parent.node?.children?.every(p=>['text','line-break','field-ref'].includes(p.type)&&!p.textStyleId))return parent;
+  if(parent?.type!=='text-block'||!parent.node?.children)return;
+  const {children,props}=parent.node;
+  if(props?.heightMode==='fixed'&&(!paperAuthoring||!children.some(p=>p.type==='text')))return;
+  if(children.every(p=>['text','line-break','field-ref'].includes(p.type)&&!p.textStyleId))return parent;
+}
+function runStylesLocked(item:Outline){
+  return !!item.ref.band||(item.inline?item.parent:item)?.node?.props?.heightMode==='fixed';
+}
+function paragraphPartPosition(paragraph:Outline,index:number,offset:number){
+  let position=1;
+  for(const child of paragraph.children.slice(0,index)){
+    position+=child.inline?.type==='text'?(child.inline.text?.length??0):1;
+  }
+  return position+Math.min(offset,paragraph.children[index]?.inline?.text?.length??0);
+}
+function printedCaretAt(x:number,y:number){
+  const doc=document as Document & {
+    caretRangeFromPoint?:(x:number,y:number)=>Range|null;
+    caretPositionFromPoint?:(x:number,y:number)=>{offsetNode:Node;offset:number}|null;
+  };
+  const direct=doc.caretRangeFromPoint?.(x,y);
+  if(direct)return direct;
+  const point=doc.caretPositionFromPoint?.(x,y);
+  if(!point)return;
+  const range=doc.createRange();
+  range.setStart(point.offsetNode,point.offset);
+  range.collapse(true);
+  return range;
+}
+function caretInPrintedText(control:Element,range:Range|null|undefined){
+  if(!range||!control.contains(range.startContainer))return;
+  const prefix=document.createRange();
+  prefix.selectNodeContents(control);
+  prefix.setEnd(range.startContainer,range.startOffset);
+  return prefix.toString().length;
 }
 async function openWordParagraph(item:Outline){
   if(!creationMode()||draft.readOnly||isSaving||hasConflict)return;
   const parent=editableParagraph(item);
-  if(!parent)return;
+  if(!parent||runStylesLocked(parent))return;
   const {editParagraph}=await import('./editor-word-paragraph');
   const fields=variableScopes(parent).flatMap(s=>Object.entries(s.schema.fields).filter(([,f])=>['string','number'].includes(f.type)).map(([key])=>({key,scope:s.scope})));
   const style=draft.definition.styles[parent.node!.props?.textStyleId??''] as {fontSize?:Length;fontWeight?:string;font?:{weight:number}}|undefined;
   editParagraph(parent.node!.children!,fields,(style?.font?.weight??0)>=700||style?.fontWeight==='bold',style?.fontSize?lengthInPoints(style.fontSize):16,children=>stage({kind:'paragraph-parts',at:parent.ref,parts:children}));
 }
 q('word-open').onclick=()=>{if(selection)void openWordParagraph(selection);};
+const textTools=q('tag-tools');
+function textToolsAnchor(){
+  if(!selection)return;
+  const control=paperNodes.get(selection);
+  if(selection.inline?.type==='field-ref')return control;
+  return liveLine?.view.dom??control?.closest<HTMLElement>('.definition-text')??control;
+}
+const floatingTextTools=paperAuthoring?mountPaperTextToolbar(textTools,paper.parentElement!,textToolsAnchor):undefined;
+let textToolsTarget='';
+function setTextToolsOpen(open:boolean){
+  textTools.toggleAttribute('data-expanded',open);
+  tagToolsToggle.setAttribute('aria-expanded',String(open));
+  if(floatingTextTools)positionNodeTools();
+  floatingTextTools?.refresh();
+}
+const tagToolsToggle=button('เครื่องมือข้อความ',()=>{
+  const menu=tagToolsToggle.closest('details');
+  if(menu)menu.open=false;
+  setTextToolsOpen(!textTools.hasAttribute('data-expanded'));
+});
+tagToolsToggle.hidden=true;
+tagToolsToggle.setAttribute('aria-controls','tag-tools');
+tagToolsToggle.setAttribute('aria-expanded','false');
+if(paperAuthoring){
+  q('show-handles').before(tagToolsToggle);
+  q('tag-tools-close').hidden=false;
+}
+function closeTextTools(){
+  const returnFocus=textTools.contains(document.activeElement);
+  setTextToolsOpen(false);
+  if(returnFocus)textToolsAnchor()?.focus({preventScroll:true});
+}
+q('tag-tools-close').onclick=closeTextTools;
+q('tag-change-binding').onclick=()=>{
+  if(selection?.inline?.type==='field-ref'&&canUsePaperCommands())askBinding(selection);
+};
+q('tag-inspect-binding').onclick=()=>{
+  q('item-view').click();
+  setWorkbenchPanel(editor,buildPanels,'properties');
+  setTextToolsOpen(false);
+  (selection?.inline?.type==='field-ref'?q('binding-name'):layerChoice).focus({preventScroll:true});
+};
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||event.isComposing||event.defaultPrevented||!paperAuthoring||editor.hidden||
+    !textTools.hasAttribute('data-expanded')||document.querySelector('dialog[open],:popover-open'))return;
+  if(textTools.contains(event.target as Node)||paper.contains(event.target as Node)){
+    closeTextTools();event.preventDefault();
+  }
+});
 function updateTagTools(item:Outline){
   formatPicker.hidden=!creationMode();
   formatPicker.disabled=!liveLine||!liveRef||isSaving||hasConflict||!!draft.readOnly||sampleView||formatPicker.options.length<2;
   q('insert-at').hidden=!!liveLine;
-  q('tag-tools').hidden=!creationMode()||!!draft.readOnly;
+  q('tag-tools').hidden=(!creationMode()&&!(paperAuthoring&&liveLine))||!!draft.readOnly;
   const editable=!isSaving&&!hasConflict&&!draft.readOnly;
-  q<HTMLButtonElement>('word-open').disabled=!editable||!editableParagraph(item);
+  q<HTMLButtonElement>('word-open').disabled=!editable||!editableParagraph(item)||runStylesLocked(item);
   const field=item.inline;
   const styled=editable&&field?.type==='field-ref'&&!field.textStyleId&&!item.ref.band&&item.parent?.node?.props?.heightMode!=='fixed'&&item.parent?.node?.children?.every(c=>['text','field-ref','line-break'].includes(c.type));
+  if(paperAuthoring){
+    const fieldSelected=field?.type==='field-ref';
+    const fieldTools=fieldSelected&&canUsePaperCommands();
+    const kind=fieldSelected?'field':liveLine?'paragraph':'text';
+    tagToolsToggle.hidden=!(fieldTools||(!textTools.hidden&&(editableParagraph(item)||liveLine||caret?.item===item)));
+    textTools.hidden=tagToolsToggle.hidden;
+    textTools.dataset.textContext=kind;
+    textTools.toggleAttribute('data-plain-paragraph',!!liveLine&&runStylesLocked(item));
+    q('tag-field-name').hidden=q('tag-change-binding').hidden=!fieldTools;
+    const inspect=q('tag-inspect-binding');
+    inspect.hidden=!fieldTools&&!liveLine;
+    inspect.textContent=fieldSelected?'คุณสมบัติ':'จัดกล่อง';
+    inspect.title=fieldSelected?'ดูตัวแปรในคุณสมบัติ':'จัดกล่องข้อความในคุณสมบัติ';
+    inspect.setAttribute('aria-label',inspect.title);
+    if(fieldTools){
+      const definition=variableScopes(item).find(scope=>scope.scope===field.scope)?.schema.fields[field.key!];
+      q('tag-field-name').textContent=definition?.label||field.key||item.label;
+      q('tag-field-name').title=field.key??'';
+    }
+    const showFieldStyle=creationMode()&&(!!styled||!!liveLine);
+    if(!liveLine)q('tag-bold').hidden=fieldSelected&&!showFieldStyle;
+    q('tag-size').closest('label')!.hidden=fieldSelected&&!showFieldStyle;
+    const target=kind+':'+refKey(item.ref);
+    if(tagToolsToggle.hidden||target!==textToolsTarget)setTextToolsOpen(!tagToolsToggle.hidden&&(fieldTools||!!liveLine));
+    textToolsTarget=target;
+    floatingTextTools?.refresh();
+  }
   const base=draft.definition.styles[item.parent?.node?.props?.textStyleId??''] as {font?:{weight:number};fontWeight?:string;fontSize?:Length}|undefined;
   const bold=q<HTMLButtonElement>('tag-bold'),size=q<HTMLInputElement>('tag-size');
   bold.disabled=size.disabled=!styled;
@@ -696,7 +888,7 @@ q('tag-view').onclick=()=>{
 };
 function areaCaption(item:Outline){return 'Area '+item.label+' · '+item.children.length+' Format';}
 function openArea(item:Outline){
-  const format=item.children.find(f=>f.format===activeFormats.get(refKey(item.ref)))??item.children[0];
+  const format=item.children.find(f=>f.ref.formatId===activeFormats.get(refKey(item.ref)))??item.children[0];
   if(format)switchFormatWorkspace(format);
   else askFormat(item);
 }
@@ -713,6 +905,41 @@ function visibleTreeRoots(){
   const focused=formatWorkspace&&outlines.get(refKey(formatWorkspace));
   return focused?[focused]:roots;
 }
+function canUsePaperCommands(){
+  return !paperOnly&&!showingPreview&&!draft.readOnly&&!isSaving&&!hasConflict&&!accessLost;
+}
+function pickPaperItem(item:Outline,control:HTMLElement,point?:MouseEvent){
+  if(literalEdit?.control===control)return;
+  if(literalEdit){
+    const target=refKey(item.ref);
+    if(!finishPaperLiteral(true))return;
+    item=outlines.get(target)??item;
+    control=paperNodes.get(item)??control;
+  }
+  if(item.ref.band)paperNodes.set(item,control);
+  if(!paperAuthoring){select(item,false);return;}
+  if(compactWorkbench.matches&&editor.dataset.panel!=='paper')showBuildPaper();
+  if(item.inline?.type==='text'&&canUsePaperCommands()){
+    openInlineEditor(item,control,point);return;
+  }
+  select(item,false);
+  if(canUsePaperCommands()&&!['line-break','system-page-field'].includes(item.type))
+    openPaperContext(item,paperNodes.get(item)??control);
+}
+function connectPaperLiteral(item:Outline,control:HTMLElement){
+  control.dataset.kind=item.type;
+  control.dataset.authorInline='text';
+  control.tabIndex=0;
+  control.setAttribute('role','button');
+  control.setAttribute('aria-label','แก้ข้อความ '+(item.inline?.text??item.label));
+  control.addEventListener('click',event=>{
+    event.stopPropagation();pickPaperItem(item,control,event);
+  });
+  control.addEventListener('keydown',event=>{
+    if(literalEdit?.control===control||event.key!=='Enter'&&event.key!==' ')return;
+    event.preventDefault();pickPaperItem(item,control);
+  });
+}
 function drawSectionPaper(root: Outline, preferred?: Format) {
   const sheet=element('div');sheet.className='definition-sheet';sheet.dataset.sectionId=root.id;
   setSheetBackground(sheet,root.section.id);
@@ -726,10 +953,14 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   const hex=(value?:string)=>value&&/^[0-9a-f]{6}$/i.test(value)?'#'+value:'';
   let registerControl=true;
   const choose=(item:Outline,label=item.label,className='definition-control')=>{
-    const control=button(label,()=>{if(item.ref.band)paperNodes.set(item,control);select(item,false);});control.className=className;
+    const inPlace=paperAuthoring&&item.inline?.type==='text'&&!draft.readOnly;
+    const control=inPlace?element('span',label):button(label,()=>pickPaperItem(item,control));
+    control.className=className;
     control.dataset.paperRef=refKey(item.ref);
     control.dataset.kind=item.type;
-    if(item.inline?.type==='text')control.addEventListener('dblclick',()=>{if(creationMode()&&editableParagraph(item))void openWordParagraph(item);else openInlineEditor(item);});
+    if(inPlace)connectPaperLiteral(item,control);
+    if(item.inline?.type==='text'||item.inline?.type==='field-ref')control.dataset.authorInline=item.inline.type;
+    if(!paperAuthoring&&item.inline?.type==='text')control.addEventListener('dblclick',()=>{if(creationMode()&&editableParagraph(item))void openWordParagraph(item);else openInlineEditor(item);});
     if(registerControl)paperNodes.set(item,control);
     return control;
   };
@@ -741,8 +972,8 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const areaControl=choose(item,'Area '+item.label,'definition-area-control');
       if(!draft.readOnly&&!paperOnly){
         areaControl.classList.add('area-picker');areaControl.textContent=areaCaption(item)+(props?.verticalAlign==='bottom'?' · ชิดล่าง':'');
-        areaControl.title='เปิด Format ใน Area '+item.label;
-        areaControl.addEventListener('click',()=>openArea(item));
+        areaControl.title='เลือก Format ใน Area '+item.label;
+        if(!paperAuthoring)areaControl.addEventListener('click',()=>openArea(item));
         block.append(areaControl);return block;
       }
       areaControl.title='เลือกพื้นที่ '+item.label;
@@ -751,8 +982,8 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       block.append(tools);
       const areaKey=refKey(item.ref);
       const active=item.children.find(child=>child.format===preferred)
-        ??item.children.find(child=>child.format===activeFormats.get(areaKey))??item.children[0];
-      if(active?.format)activeFormats.set(areaKey,active.format);
+        ??item.children.find(child=>child.ref.formatId===activeFormats.get(areaKey))??item.children[0];
+      if(active?.ref.formatId)activeFormats.set(areaKey,active.ref.formatId);
       if(active&&item.children.length===1){
         const current=button('Format '+active.label,()=>select(active,false));
         current.className='definition-current-format';
@@ -796,7 +1027,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         block.append(size);
       }
       block.append(tableHandle,table);table.append(columns,body);
-      block.addEventListener('click',event=>{if(event.target===block||event.target===table)select(item,false);});
+      block.addEventListener('click',event=>{if(event.target===block||event.target===table) tableHandle.click();});
       const metadata=item.children.filter(child=>child.type!=='table-row');
       if(metadata.length){const controls=element('div');controls.className='definition-meta';
         controls.append(...metadata.map(item=>choose(item,item.label,'definition-marker')));block.append(controls);}
@@ -845,26 +1076,23 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       }
     }else if(item.type==='text-block'){
       block.classList.add('definition-text');
-      const direct=creationMode()&&!draft.readOnly&&editableParagraph(item);
+      const direct=(paperAuthoring||creationMode())&&!draft.readOnly&&editableParagraph(item);
       if(direct){
         block.addEventListener('mousedown',event=>{
           if(event.button!==0||isSaving||hasConflict||sampleView||liveHost?.contains(event.target as Node))return;
+          if(paperAuthoring&&(!canUsePaperCommands()||(event.target as Element).closest('button,[data-author-inline="field-ref"]')))return;
           const guard=new AbortController();
           document.addEventListener('click',e=>{e.stopImmediatePropagation();guard.abort();},{capture:true,once:true,signal:guard.signal});
           document.addEventListener('pointerdown',()=>guard.abort(),{capture:true,once:true,signal:guard.signal});
           const chip=(event.target as Element).closest<HTMLElement>('[data-field-id]')?.dataset.fieldId;
-          const pointerRange=(document as Document & {caretRangeFromPoint?:(x:number,y:number)=>Range|null}).caretRangeFromPoint?.(event.clientX,event.clientY);
+          const range=printedCaretAt(event.clientX,event.clientY);
           const displayed=block.querySelector('.paper-paragraph-display p');
           let clickedPos:number|undefined;
-          if(displayed&&pointerRange?.startContainer.nodeType===Node.TEXT_NODE){
-            let start=1;
-            for(const [index,span] of Array.from(displayed.children).entries()){
-              const part=item.children[index]?.inline;
-              if(!part)break;
-              if(part.type==='text'&&span.contains(pointerRange.startContainer)){
-                clickedPos=start+pointerRange.startOffset;break;
-              }
-              start+=part.type==='text'?(part.text?.length??0):1;
+          if(displayed&&range){
+            const index=Array.from(displayed.children).findIndex(span=>span.contains(range.startContainer));
+            if(index>=0&&item.children[index]?.inline?.type==='text'){
+              const offset=caretInPrintedText(displayed.children[index],range);
+              if(offset!==undefined)clickedPos=paragraphPartPosition(item,index,offset);
             }
           }
           activateParagraph(item,block);
@@ -890,6 +1118,12 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       }
       const spacer=props?.heightMode==='fixed'&&props.height&&!item.children.length;
       const blockControl=choose(item,spacer?item.label:'ข้อความ','definition-marker'+(spacer?' fixed-spacer':''));
+      if(paperAuthoring && !draft.readOnly && props?.outline && legacyFrameInfo(draft.definition,item.ref)){
+        block.classList.add('definition-outlined-frame');
+        blockControl.classList.add('definition-frame-hit');
+        blockControl.title='คลิกเพื่อเลือกกรอบ · ดับเบิลคลิกขอบกรอบเพื่อปรับขนาด';
+        blockControl.setAttribute('aria-label',blockControl.title);
+      }
       block.append(blockControl);
       block.addEventListener('click',event=>{
         if(event.target===block){event.stopPropagation();blockControl.click();}
@@ -926,6 +1160,20 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           const span=displayParagraphPart(part.inline!);
           const control=span.querySelector<HTMLElement>('[data-field-id]')??span;
           control.dataset.paperRef=refKey(part.ref);
+          if(paperAuthoring&&part.inline?.type==='text')connectPaperLiteral(part,control);
+          if(paperAuthoring&&part.inline?.type==='field-ref'){
+            control.dataset.kind=part.type;
+            control.dataset.authorInline=part.inline.type;
+            control.tabIndex=0;
+            if(!control.matches('button'))control.setAttribute('role','button');
+            control.addEventListener('click',event=>{
+              event.stopPropagation();pickPaperItem(part,control);
+            });
+            if(!control.matches('button'))control.addEventListener('keydown',event=>{
+              if(event.key!=='Enter'&&event.key!==' ')return;
+              event.preventDefault();pickPaperItem(part,control);
+            });
+          }
           if(part.type==='field-ref'){
             control.classList.add('definition-token');
             control.textContent=tagLabel(part);
@@ -947,7 +1195,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           const sample=tag?tagLabel(part):undefined;
           const control=choose(part,sample??part.label,'definition-inline'+(tag?' definition-token':''));
           if(tag)control.title=part.label;
-          if(part.type==='text')control.addEventListener('click',event=>{
+          if(!paperAuthoring&&part.type==='text')control.addEventListener('click',event=>{
             const doc=document as Document & {caretRangeFromPoint?:(x:number,y:number)=>Range|null};
             const range=doc.caretRangeFromPoint?.(event.clientX,event.clientY);
             const text=part.inline?.text??'';
@@ -1009,6 +1257,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       for(const side of paddingSides)block.style.setProperty('padding-'+side,length(props?.padding?.[side]));
       const hit=choose(item,'','definition-frame-hit');
       hit.setAttribute('aria-label',props?.height?'เลือกกรอบขนาดคงที่':'เลือกกรอบข้อความ');
+      if(paperAuthoring && editableBandFrame(item))hit.title='คลิกเพื่อเลือกกรอบ · ดับเบิลคลิกขอบกรอบเพื่อปรับขนาด';
       block.addEventListener('click',event=>{if(event.target===block)hit.click();});
       block.append(hit,...item.children.map(contents));
     }else if(item.type==='columns'){
@@ -1031,6 +1280,8 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     return block;
   }
   sheet.dataset.widthPt=String(width);sheet.dataset.heightPt=String(height);
+  sheet.dataset.sectionLabel=root.section.label||root.section.sectionKey;
+  sheet.dataset.documentSection=root.section.id;
   sheet.style.width='calc('+width+' * var(--sheet-pt))';
   sheet.style.minHeight=unit(height);
   if(paperCover)sheet.style.height=unit(height);
@@ -1274,6 +1525,7 @@ function boundSource(item:Outline){
 function focusPaper(item:Outline){
   showBuildPaper();
   select(item,true);
+  if(paperAuthoring&&item.inline?.type==='field-ref'&&!textTools.hidden)setTextToolsOpen(true);
   const target=paperNodes.get(item);
   if(!target)return;
   if(liveLine&&item.type==='field-ref'&&liveRef&&item.parent&&refKey(item.parent.ref)===refKey(liveRef)&&liveLine.selectField(item.inline!.id!)){target.scrollIntoView({block:'nearest'});return;}
@@ -1387,6 +1639,12 @@ function measureSelectedStructure(item:Outline){
   stopStructureRuler=()=>{observer.disconnect();selected.classList.remove('ruler-target');ruler.remove();};
 }
 function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
+  if(literalEdit&&literalEdit.item!==item){
+    const target=refKey(item.ref);
+    if(!finishPaperLiteral(true))return;
+    item=outlines.get(target)??item;
+  }
+  closePaperContext();
   if(!formatWorkspace&&item.ref.formatId&&!paperOnly&&!draft.readOnly){
     let owner:Outline|undefined=item;
     while(owner&&owner.type!=='format')owner=owner.parent;
@@ -1423,7 +1681,7 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
   const preferred=item.format;
   if(preferred){
     let area=item.parent;while(area&&area.type!=='area')area=area.parent;
-    if(area)activeFormats.set(refKey(area.ref),preferred);
+    if(area&&item.ref.formatId)activeFormats.set(refKey(area.ref),item.ref.formatId);
   }
   const currentSheet=sectionSheets.get(root);
   const control=paperNodes.get(item);
@@ -1519,9 +1777,8 @@ function updatePreviewAvailability(dirty=isDirty()||!!pendingSave){
     invalidInspector?'แก้ค่ารูปแบบที่ไม่ถูกต้องก่อนลองข้อมูล':
     previewTab.disabled?'บันทึกโครงก่อนลองข้อมูล':workingPreview()?'ดูโครงที่แก้ก่อนบันทึก':'ลองค่าตัวแปรบนกระดาษเสมือน';
 }
-function refreshButtons(){
+function refreshDraftControls(){
   const dirty=isDirty()||!!pendingSave;
-  if(liveLine)liveLine.view.setProps({editable:()=>!isSaving&&!hasConflict&&!draft.readOnly});
   updateDraftHeader();
   if(dirty)window.addEventListener('beforeunload',confirmNavigation);
   else window.removeEventListener('beforeunload',confirmNavigation);
@@ -1531,11 +1788,28 @@ function refreshButtons(){
   updatePreviewAvailability(dirty);
   save.disabled=dirty||isSaving||hasConflict||!templateId||!!draft.readOnly;
   input.readOnly=dirty||isSaving||!!draft.readOnly;
+}
+function refreshButtons(){
+  refreshDraftControls();
+  if(isSaving||hasConflict||draft.readOnly||accessLost){
+    frameResize?.close();
+    if(frameParentLayer){
+      clearColumnEdges?.();clearColumnEdges=undefined;frameParentLayer=undefined;
+      backToFrame.hidden=true;layerTools.removeAttribute('data-frame-parent-tools');
+    }
+  }
+  if(liveLine)liveLine.view.setProps({editable:()=>!isSaving&&!hasConflict&&!draft.readOnly});
   if(selection){showActions(selection);refreshStylePanel();}
   for(const control of variables.querySelectorAll<HTMLButtonElement>('[data-schema-action]'))control.disabled=isSaving||hasConflict;
 }
 const measuredPaper=installMeasuredPaper(paper,ref=>{const item=outlines.get(refKey(ref));if(item)select(item,false);});
+let typedMeasurementTimer:number|undefined;
+function updateMeasuredDraft(data:Draft){
+  measuredPaper.update(data.definition,data.tableMeasurement && templateId && !paperVersion && !paperOnly ? endpoint+(company?'/measurements':'/measured-paper') : '',data.revision);
+}
 function showDraft(data: Draft, keep?: Ref) {
+  clearParagraphCopies();
+  clearTimeout(typedMeasurementTimer);
   draft=data;
   title.textContent=data.name;
   q('revision').textContent=data.revision?'Model 20 · Revision '+data.revision:'Model 20 · ฉบับร่างใหม่';
@@ -1550,7 +1824,8 @@ function showDraft(data: Draft, keep?: Ref) {
     return;
   }
   editor.inert=false;
-  const prior=new Map(roots.map(root=>[root.section,root]));
+  const prior=new Map(roots.filter(root=>!editedOutlineSections.has(root.section.id)).map(root=>[root.section,root]));
+  editedOutlineSections.clear();
   roots=data.definition.sections.map(section=>prior.get(section)??outline(section));
   outlines=new Map();
   const index=(item:Outline)=>{outlines.set(refKey(item.ref),item);item.children.forEach(index);};
@@ -1560,8 +1835,7 @@ function showDraft(data: Draft, keep?: Ref) {
   const focused=formatWorkspace&&outlines.get(refKey(formatWorkspace));
   const requested=keep&&outlines.get(refKey(keep));
   const selected=focused&&requested?.ref.formatId!==focused.ref.formatId?focused:requested??roots[0];
-  const availableFormats=new Set(data.definition.areaFormats?Object.values(data.definition.areaFormats):[]);
-  for(const [key,format] of activeFormats)if(!availableFormats.has(format))activeFormats.delete(key);
+  for(const [key,id] of activeFormats)if(!data.definition.areaFormats?.[id])activeFormats.delete(key);
   reveal(treeItem(selected));
   const scroll=tree.scrollTop;
   if(selection){
@@ -1575,7 +1849,7 @@ function showDraft(data: Draft, keep?: Ref) {
   showSpacingColumns.hidden=!treeRoots.some(hasSpacingColumns);
   tree.replaceChildren(drawBranch(treeRoots));
   tree.scrollTop=scroll;
-  const viewport=paper.parentElement!,paperScroll=viewport.scrollTop;
+  const viewport=paper.parentElement!,paperScroll=viewport.scrollTop,paperScrollLeft=viewport.scrollLeft;
   for(const [root] of sectionSheets)if(!roots.includes(root))sectionSheets.delete(root);
   for(const [item] of paperNodes)if(outlines.get(refKey(item.ref))!==item)paperNodes.delete(item);
   {
@@ -1589,13 +1863,21 @@ function showDraft(data: Draft, keep?: Ref) {
       const active=outlines.get(refKey(liveRef));
       const block=active&&paperNodes.get(active)?.closest<HTMLElement>('.definition-text');
       const oldSheets=[...paper.children];
-      for(const sheet of sheets)if(!sheet.isConnected)paper.append(sheet);
+      const hadEditorFocus=liveHost.contains(document.activeElement);
+      // Typing replaces a section in place. Keep its old sheet connected until the caret moves across.
+      sheets.forEach((sheet,index)=>{
+        if(sheet.parentElement!==paper)paper.insertBefore(sheet,oldSheets[index]??null);
+      });
       if(active&&block&&liveHost.parentElement!==block){
         for(const child of block.children)(child as HTMLElement).hidden=true;
         if('moveBefore' in Element.prototype)(block as HTMLElement & {moveBefore:(n:Node,b:Node|null)=>void}).moveBefore(liveHost,null);
-        else{block.append(liveHost);liveLine?.view.focus();}
+        else{
+          block.append(liveHost);
+          if(hadEditorFocus)liveLine?.view.focus();
+        }
       }
       for(const sheet of oldSheets)if(!sheets.includes(sheet as HTMLElement))sheet.remove();
+      viewport.scrollLeft=paperScrollLeft;
       if(active)mapLiveParagraph(active);
     }else paper.replaceChildren(...sheets);
     viewport.scrollTop=paperScroll;
@@ -1604,7 +1886,7 @@ function showDraft(data: Draft, keep?: Ref) {
   select(selected,false);
   refreshButtons();
   editor.hidden=showingPreview;
-  measuredPaper.update(data.definition,data.tableMeasurement && templateId && !paperVersion && !paperOnly ? endpoint+(company?'/measurements':'/measured-paper') : '',data.revision);
+  updateMeasuredDraft(data);
   document.body.dataset.revision=String(data.revision);
 }
 reviewButton.onclick=async()=>{
@@ -1670,13 +1952,128 @@ function stage(change:Change,recordUndo=true){
   }
   stageDefinition(result.definition,result.selection,change.kind,recordUndo);
 }
+function rememberStructureEdit(){
+  history.push({definition:draft.definition,selection:selection!.ref});
+  if(history.length>20)history.shift();
+}
+function stageTypedRuns(ref:Ref,parts:Inline[]){
+  if(isSaving||hasConflict||draft.readOnly)return false;
+  const paragraph=outlines.get(refKey(ref));
+  const section=draft.definition.sections.find(candidate=>candidate.id===ref.sectionId);
+  const format=ref.formatId?draft.definition.areaFormats?.[ref.formatId]:undefined;
+  const band=ref.band?section?.[ref.band]:undefined;
+  const fragment=(format??band??section?.source)?.fragment;
+  const node=fragment&&ref.nodeId&&fragment.nodes[ref.nodeId];
+  if(!paragraph||!section||!fragment||!node||node.type!=='text-block')return false;
+  let emptyTransition:HTMLElement|null=null;
+  if(paragraph.children.length!==parts.length){
+    const singleLiteral=parts.length===0&&paragraph.children.length===1&&paragraph.children[0].type==='text'||
+      paragraph.children.length===0&&parts.length===1&&parts[0].type==='text';
+    if(!singleLiteral||selection!==paragraph||format||band||node.props?.heightMode==='fixed')return false;
+    emptyTransition=liveHost?.parentElement?.querySelector('.paper-paragraph-display p')??null;
+    if(!emptyTransition)return false;
+  }
+  const changed:number[]=[];
+  if(!emptyTransition)for(const [i,part] of parts.entries()){
+    const item=paragraph.children[i],old=item.inline;
+    if(!old||part.type!==old.type||part.id!==old.id)return false;
+    // Only literal text can take this route. New runs, bindings and formatting use the full projection.
+    if(JSON.stringify({...old,text:undefined})!==JSON.stringify({...part,text:undefined}))return false;
+    if(old.text===part.text)continue;
+    if(part.type!=='text')return false;
+    changed.push(i);
+  }
+  if(!changed.length&&!emptyTransition)return false;
+  const wasDirty=isDirty(),first=!editedOutlineSections.size;
+  rememberStructureEdit();
+  // Old definitions are undo and save snapshots. Copy the path to this node only.
+  const nextNode={...node,children:parts};
+  const nextFragment={...fragment,nodes:{...fragment.nodes,[node.id]:nextNode}};
+  if(format&&ref.formatId){
+    const areaFormats={...draft.definition.areaFormats,[ref.formatId]:{...format,fragment:nextFragment}};
+    draft={...draft,definition:{...draft.definition,areaFormats}};
+  }else{
+    const nextSection=band&&ref.band?{...section,[ref.band]:{...band,fragment:nextFragment}}:
+      {...section,source:{...section.source,fragment:nextFragment}};
+    draft={...draft,definition:{...draft.definition,sections:draft.definition.sections.map(s=>s===section?nextSection:s)}};
+  }
+  if(first||preview||trialBase||pendingPreview||authoritativePreview)cancelPreview();
+  if(emptyTransition){
+    // Literal children are represented by their paragraph in the tree. Its paper copy
+    // just needs the same single span or empty-line break as drawSectionPaper.
+    const old=paragraph.children[0];
+    if(old){outlines.delete(refKey(old.ref));paperNodes.delete(old);liveTextControls.delete(old);}
+    paragraph.children=[];
+    const part=parts[0];
+    if(part){
+      const id='inline:'+part.id;
+      const item:Outline={id,ref:{...paragraph.ref,part:id},type:part.type,label:inlineText(part),inline:part,section:paragraph.section,parent:paragraph,children:[]};
+      paragraph.children.push(item);
+      const control=displayParagraphPart(part);
+      control.dataset.paperRef=refKey(item.ref);
+      if(paperAuthoring)connectPaperLiteral(item,control);
+      outlines.set(refKey(item.ref),item);paperNodes.set(item,control);
+      emptyTransition.replaceChildren(control);
+    }else emptyTransition.replaceChildren(element('br'));
+  }
+  const label=parts.map(inlineText).join('');
+  // A format may appear in several sections. A band can appear on every authored page.
+  liveParagraphCopies??=format?[...outlines.values()].filter(p=>p.type==='text-block'&&p.ref.formatId===ref.formatId&&p.ref.nodeId===node.id):[paragraph];
+  for(const copy of liveParagraphCopies){
+    editedOutlineSections.add(copy.ref.sectionId);
+    copy.node=nextNode;copy.label=label.trim()?label:label?'เว้นวรรค':kinds['text-block'];
+    for(const index of changed){
+      const item=copy.children[index],part=parts[index];
+      item.inline=part;item.label=inlineText(part);
+      let controls=liveTextControls.get(item);
+      if(!controls){
+        const mapped=paperNodes.get(item);
+        controls=band||format?[...paper.querySelectorAll<HTMLElement>('[data-paper-ref="'+CSS.escape(refKey(item.ref))+'"]')]:mapped?[mapped]:[];
+        liveTextControls.set(item,controls);
+      }
+      for(const control of controls){
+        updatePlainText(control,part.text??'');
+        if(control.dataset.authorInline==='text')typedAriaLabels.set(control,'แก้ข้อความ '+part.text);
+      }
+      updateTextCaption(item);
+    }
+    for(let item:Outline|undefined=copy;item;item=item.parent)updateTextCaption(item);
+  }
+  if(selection&&(selection===paragraph||selection.parent===paragraph)){
+    updatePlainText(q('selection'),selection.label);
+    updatePlainText(q('path'),outlinePath(selection));
+  }
+  clearTimeout(typedLabelTimer);
+  typedLabelTimer=window.setTimeout(flushTypedLabels,180);
+  if(draft.tableMeasurement){
+    clearTimeout(typedMeasurementTimer);
+    typedMeasurementTimer=window.setTimeout(()=>updateMeasuredDraft(draft),150);
+  }
+  if(first||!wasDirty){
+    refreshDraftControls();
+    status.textContent=workingPreview()?'แก้บนกระดาษแล้ว · เปิด Preview ได้ก่อนบันทึก':'แก้บนกระดาษแล้ว · กดบันทึกร่างก่อนเปิด Preview';
+  }
+  return true;
+}
+function updateTextCaption(item:Outline){
+  const button=treeNodes.get(item),caption=button?.children[1];
+  if(!button||!caption)return;
+  const label=treeCaption(item);
+  updatePlainText(caption,label);
+  const kind=button.getAttribute('aria-description')??item.type;
+  typedTitles.set(button,label!==item.label&&!item.inline?label:item.label===kind?kind:item.label+' · '+kind);
+}
+// Replacing children while typing invalidates styles for the entire expanded tree.
+function updatePlainText(el:Element,text:string){
+  const child=el.firstChild;
+  if(child instanceof Text&&!child.nextSibling){
+    if(child.data!==text)child.data=text;
+  }else if(el.textContent!==text)el.textContent=text;
+}
 function stageDefinition(definition:Definition,keep:Ref,action:string,recordUndo=true){
   if(isSaving||hasConflict||draft.readOnly)return;
   const started=performance.now();
-  if(recordUndo){
-    history.push({definition:draft.definition,selection:selection!.ref});
-    if(history.length>20)history.shift();
-  }
+  if(recordUndo)rememberStructureEdit();
   cancelPreview();
   showDraft({...draft,definition},keep);
   status.textContent=workingPreview()?'แก้บนกระดาษแล้ว · เปิด Preview ได้ก่อนบันทึก':'แก้บนกระดาษแล้ว · กดบันทึกร่างก่อนเปิด Preview';
@@ -1913,7 +2310,10 @@ function chooseNode(item:Outline,options:[string,string][],position?:{anchor:str
 }
 function askBinding(item:Outline){
   const choices=new Map(variableScopes(item).flatMap(({scope,label,schema})=>Object.entries(schema.fields)
-    .filter(([,f])=>['string','number','link'].includes(f.type)).map(([key,field])=>[scope+':'+key,{field,label:label+' › '+key}] as const)));
+    .filter(([,f])=>['string','number','link'].includes(f.type)).map(([key,field])=>{
+      const caption=field.label&&field.label!==key?field.label+' ('+key+')':key;
+      return [scope+':'+key,{field,label:label+' › '+caption}] as const;
+    })));
   const options=[...choices].map(([key,value]):[string,string]=>[key,value.label]);
   if(!options.length){status.textContent='ประกาศตัวแปรข้อความ ตัวเลข หรือลิงก์ในขอบเขตนี้ก่อน';return;}
   const prior=item.inline?.type==='field-ref'?item.inline:undefined;
@@ -1932,6 +2332,120 @@ function askBinding(item:Outline){
 }
 function displayLength(value:Length){return new Intl.NumberFormat('th-TH',{maximumFractionDigits:3}).format(value.value)+' '+value.unit;}
 const frameInspector=q<HTMLFormElement>('frame-inspector');
+function editableBandFrame(item:Outline){
+  return item.type==='frame'&&Boolean(item.ref.band)&&creationMode()&&!draft.readOnly;
+}
+function editableFrameSource(frame:HTMLElement){
+  const control=frame.querySelector<HTMLElement>(':scope > .definition-frame-hit');
+  const key=control?.dataset.paperRef;
+  const item=key?outlines.get(key):undefined;
+  if(!control||!item||!canUsePaperCommands()||!paper.contains(frame))return;
+  const legacy=item.node?.props?.outline && item.type==='text-block'?legacyFrameInfo(draft.definition,item.ref):undefined;
+  if(!legacy&&!editableBandFrame(item))return;
+  return {control,item,legacy};
+}
+// Keep the selected occurrence: a repeated header can have several on-paper controls for one ref.
+let frameParentLayer:{ownerKey:string;frameKey:string;sheetIndex:number;label:string}|undefined;
+function controlInFrameSheet(key:string){
+  if(!frameParentLayer)return;
+  const sheet=paper.querySelectorAll('.definition-sheet')[frameParentLayer.sheetIndex];
+  return sheet?.querySelector<HTMLElement>('[data-paper-ref="'+CSS.escape(key)+'"]');
+}
+function frameBandLimits(item:Outline,frame:HTMLElement,band:Band){
+  const sizing=band.sizing;
+  const limit=sizing?.mode==='fixed'?sizing.height:sizing?.maxHeight;
+  const sheet=frame.closest<HTMLElement>('.definition-sheet');
+  const layoutId=item.section.pageLayoutId??draft.definition.book.defaultPageLayoutId;
+  const margin=draft.definition.pageLayouts?.[layoutId]?.page.margin;
+  // The Core combined-band rule only applies on pages whose bands contain no table.
+  const hasTable=sheet?.querySelector('.definition-band-content > .definition-table');
+  const combinedBandLimitPt=sheet&&margin?.top&&margin.bottom&&!hasTable
+    ? 0.4*(Number(sheet.dataset.heightPt)-lengthInPoints(margin.top)-lengthInPoints(margin.bottom))
+    : undefined;
+  return {bandHeightLimitPt:limit?lengthInPoints(limit):undefined,combinedBandLimitPt};
+}
+function frameParentTools(item:Outline,frame:HTMLElement){
+  const owner=item.parent;
+  if(!owner)return {};
+  let label:string,canAdjust:boolean;
+  if(owner.type==='table-cell'){
+    const row=owner.parent,table=row?.parent,fragment=item.band?.fragment;
+    if(!row||!table?.node||!fragment)return {};
+    const start=owner.node?.props?.columnIndex??row.children.indexOf(owner);
+    const span=owner.node?.props?.colSpan??1;
+    label=span>1?'คอลัมน์ '+(start+1)+'–'+(start+span):'คอลัมน์ '+(start+1);
+    canAdjust=[start-1,start+span-1].some(left=>!!tableDividerLimits(table.node!,fragment,left,{definition:draft.definition,at:table.ref}));
+  }else if(owner.type==='column'){
+    const start=Number(owner.ref.part?.slice(7));
+    label=owner.label;
+    canAdjust=[start-1,start].some(left=>!!layoutDividerLimits(draft.definition,owner.ref,left));
+  }else return {};
+  const parentAction=canAdjust?{label:'ปรับเส้นแบ่งคอลัมน์',run(){
+    if(!canUsePaperCommands()||!frame.isConnected||outlines.get(refKey(owner.ref))!==owner)return;
+    const sheet=frame.closest<HTMLElement>('.definition-sheet');
+    if(!sheet)return;
+    const ownerKey=refKey(owner.ref);
+    frameParentLayer={ownerKey,frameKey:refKey(item.ref),sheetIndex:[...paper.querySelectorAll('.definition-sheet')].indexOf(sheet),label};
+    const control=controlInFrameSheet(ownerKey);
+    if(!control){frameParentLayer=undefined;return;}
+    frameResize?.close();
+    paperNodes.set(owner,control);
+    select(owner,false);
+    paperFrame(control).querySelector<HTMLElement>(':scope>.column-resize-edge[data-edge=right],:scope>.column-resize-edge[data-edge=left]')?.focus({preventScroll:true});
+  }}:undefined;
+  return {parentLabel:label,parentAction};
+}
+const frameResize=paperAuthoring?mountFrameResize(paper,{
+  select(frame){
+    const source=editableFrameSource(frame);
+    if(!source)return;
+    if(liveHost && frame.contains(liveHost))closePaperParagraph();
+    if(compactWorkbench.matches&&editor.dataset.panel!=='paper')showBuildPaper();
+    paperNodes.set(source.item,source.control);
+    if(selection!==source.item)select(source.item,false);
+    closePaperContext();
+  },
+  target(frame){
+    const source=editableFrameSource(frame);
+    if(!source)return;
+    const {control,item,legacy}=source;
+    const band=item.ref.band&&item.section[item.ref.band];
+    const props=item.node?.props;
+    if(!band||!props||!item.node)return;
+    const maxWidthPt=legacy?.maxWidthPt??frameAvailableWidth(draft.definition,item.section,band,band.fragment,item.node.id);
+    const insets=frameInsets(legacy?.geometry??props);
+    if(!Number.isFinite(maxWidthPt)||maxWidthPt<insets.horizontal+.01)return;
+    const usableWidth=legacy?.minWidthPt??(insets.horizontal+Math.max(.01,frameContentWidth(draft.definition,item.ref)));
+    // Existing narrow columns can still be selected and widened using the parent control.
+    const minWidthPt=Math.min(usableWidth,maxWidthPt);
+    const content=legacy?.content??Boolean(item.node.childIds?.length);
+    const height=content?props.minHeight:props.height;
+    return {
+      ...frameParentTools(item,frame),
+      ...frameBandLimits(item,frame,band),
+      widthPt:legacy?.widthPt??(props.width?lengthInPoints(props.width):maxWidthPt),
+      heightPt:legacy?.heightPt??(height?lengthInPoints(height):insets.vertical),
+      minWidthPt,minHeightPt:legacy?.minHeightPt??insets.vertical,maxWidthPt,content,
+      commit(size){
+        if(selection!==item||editableFrameSource(frame)?.item!==item)return;
+        const geometry={...props};
+        if(size.width!==undefined)geometry.width={unit:'pt',value:size.width};
+        if(size.height!==undefined)geometry[content?'minHeight':'height']={unit:'pt',value:size.height};
+        const key=CSS.escape(control.dataset.paperRef!);
+        const selector='.definition-frame-hit[data-paper-ref="'+key+'"]';
+        const occurrence=Array.from(paper.querySelectorAll(selector)).indexOf(control);
+        try{
+          if(legacy)stage({kind:'resize-outlined-frame',at:item.ref,size});
+          else stage({kind:'frame-geometry',at:item.ref,geometry});
+        }
+        catch(error){status.textContent=error instanceof Error?error.message:'ปรับขนาดกรอบไม่สำเร็จ';return frame;}
+        const nextKey=CSS.escape(refKey(selection.ref));
+        const next=paper.querySelectorAll('.definition-frame-hit[data-paper-ref="'+nextKey+'"]')[occurrence];
+        return next?.closest<HTMLElement>(paperFrameSelector)??undefined;
+      }
+    };
+  }
+}):undefined;
 let inspectedFrame:Outline|undefined;
 let applyingFrameInput=false;
 function setInspectorInputInvalid(inspector:'frame'|'cell',invalid:boolean){
@@ -1942,7 +2456,7 @@ function setInspectorInputInvalid(inspector:'frame'|'cell',invalid:boolean){
   updatePreviewAvailability();
 }
 function showFrameInspector(item:Outline){
-  const editable=item.type==='frame'&&Boolean(item.ref.band)&&creationMode()&&!draft.readOnly;
+  const editable=editableBandFrame(item);
   frameInspector.hidden=!editable;
   if(!editable){
     inspectedFrame=undefined;
@@ -2060,7 +2574,7 @@ function showFrameInspector(item:Outline){
 }
 function focusFrameInspector(){
   q('item-view').click();
-  if(compactWorkbench.matches)setWorkbenchPanel(editor,buildPanels,'properties');
+  if(paperAuthoring||compactWorkbench.matches)setWorkbenchPanel(editor,buildPanels,'properties');
   frameInspector.querySelector('input')?.focus();
 }
 function editLineSpacing(item:Outline,side:'before'|'after'){
@@ -2664,7 +3178,7 @@ function showActions(item:Outline){
     addInlineContentEditor();
     finish();return;
   }
-  if(item.inline?.type==='field-ref'&&creationMode()){
+  if(item.inline?.type==='field-ref'&&(paperAuthoring||creationMode())){
     add('เปลี่ยนตัวแปรที่ผูก',()=>askBinding(item));
     add('ลบแท็กนี้',()=>stage({kind:'remove-tag',at:item.ref}),'more');
     addInlineContentEditor();
@@ -2832,15 +3346,266 @@ function showActions(item:Outline){
 finish();
 }
 const inlineEditor=q<HTMLFormElement>('inline-editor'), inlineInput=q<HTMLInputElement>('inline-value');
+const paperContext=element('section');
+paperContext.className='paper-pick-context';
+paperContext.dataset.paperContext='';
+paperContext.setAttribute('aria-label','คำสั่งตรงตำแหน่งที่เลือก');
+paperContext.hidden=true;
+q('editor-paper-panel').append(paperContext);
+let paperContextAnchor:HTMLElement|undefined;
+function closePaperContext(restoreFocus=false){
+  if(paperContext.hidden)return;
+  paperContext.hidden=true;
+  if(restoreFocus)paperContextAnchor?.focus({preventScroll:true});
+  paperContextAnchor=undefined;
+}
+function positionPaperContext(){
+  if(paperContext.hidden||!paperContextAnchor?.isConnected)return;
+  const marker=paperContextAnchor.getBoundingClientRect(),page=paper.parentElement!.getBoundingClientRect();
+  if(marker.bottom<page.top||marker.top>page.bottom||marker.right<page.left||marker.left>page.right){
+    closePaperContext();return;
+  }
+  const width=paperContext.offsetWidth,height=paperContext.offsetHeight;
+  const left=Math.max(page.left+6,Math.min(marker.left,page.right-width-6));
+  const below=marker.bottom+6;
+  const top=below+height<=page.bottom?below:Math.max(page.top+6,marker.top-height-6);
+  paperContext.style.left=left+'px';paperContext.style.top=top+'px';
+}
+function openPaperContext(item:Outline,control:HTMLElement){
+  if(!canUsePaperCommands()||!control.isConnected)return;
+  if(paperAuthoring&&item.inline?.type==='field-ref'&&!textTools.hidden){
+    setTextToolsOpen(true);
+    return;
+  }
+  const caption=element('div');
+  caption.className='paper-context-caption';
+  const wording=element('div',item.inline?.type==='field-ref'?'ช่องข้อมูลที่เลือก':itemType(item));
+  if(item.inline?.type==='field-ref')wording.append(element('code',item.inline.key??''));
+  const close=button('×',()=>closePaperContext(true));
+  close.setAttribute('aria-label','ปิดคำสั่งบนกระดาษ');
+  caption.append(wording,close);
+  const list=element('div');list.className='paper-context-options';
+  const labels=new Set<string>();
+  const commands=(selector:string)=>Array.from(document.querySelectorAll<HTMLButtonElement>(selector));
+  function appendControls(controls:HTMLButtonElement[]){
+    for(const source of controls){
+      const label=source.textContent?.trim();
+      if(!label||source.disabled||source.hidden||labels.has(label))continue;
+      labels.add(label);
+      const action=button(label,()=>{closePaperContext();source.click();});
+      action.dataset.contextAction='';action.title=source.title;
+      list.append(action);
+    }
+  }
+  if(item.type==='area'){
+    for(const format of item.children.filter(child=>child.format?.ownerAreaId===item.node?.props?.areaId)){
+      const enter=button(format.label,()=>{closePaperContext();switchFormatWorkspace(format);});
+      enter.dataset.contextAction='';enter.dataset.contextFormat=format.ref.formatId;
+      list.append(enter);
+    }
+    appendControls(commands('#paper-actions details:first-of-type .paper-command-list button'));
+  }else if(item.inline?.type==='field-ref'){
+    appendControls(commands('#paper-actions .paper-quick-action button'));
+    const details=button('ดูตัวแปรในคุณสมบัติ',()=>{
+      closePaperContext();
+      q('item-view').click();
+      setWorkbenchPanel(editor,buildPanels,'properties');
+      q('binding-name').focus({preventScroll:true});
+    });
+    details.dataset.contextAction='';list.append(details);
+  }else{
+    appendControls(commands('#paper-actions .paper-quick-action button'));
+    appendControls(commands('#paper-order button'));
+    appendControls(commands('#paper-actions details:first-of-type .paper-command-list button'));
+    if(item.type==='column'&&!columnEdit.hidden)appendControls([columnEdit]);
+    if(!list.childElementCount)appendControls(commands('#paper-actions details:nth-of-type(2) .paper-command-list button'));
+    if(item.type==='frame'&&!list.childElementCount&&!frameInspector.hidden){
+      const frame=button('แก้รูปแบบกรอบ',()=>{closePaperContext();focusFrameInspector();});
+      frame.dataset.contextAction='';list.append(frame);
+    }
+    const frame=item.type==='frame'||(item.type==='text-block'&&item.node?.props?.outline)
+      ?control.closest<HTMLElement>(paperFrameSelector):null;
+    if(frameResize&&frame&&editableFrameSource(frame)){
+      const resize=button('ปรับขนาดบนกระดาษ',()=>{closePaperContext();frameResize.open(frame);});
+      resize.dataset.contextAction='';list.prepend(resize);
+    }
+  }
+  if(!list.childElementCount)return;
+  paperContext.replaceChildren(caption,list);
+  paperContextAnchor=control;
+  paperContext.hidden=false;
+  positionPaperContext();
+  if(!paperContext.hidden)list.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true});
+}
+document.addEventListener('pointerdown',event=>{
+  if(!paperContext.hidden&&event.target instanceof Node&&!paperContext.contains(event.target))closePaperContext();
+});
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&!paperContext.hidden){event.preventDefault();closePaperContext(true);}
+});
+paper.parentElement!.addEventListener('scroll',positionPaperContext,{passive:true});
+window.addEventListener('resize',positionPaperContext);
+type PaperLiteralEdit={
+  item:Outline;control:HTMLElement;original:Node[];label:string|null;
+  listeners:AbortController;composing:boolean;pointerOutside:boolean;typed:LocalTextChunk[];
+};
+let literalEdit:PaperLiteralEdit|undefined;
+const literalActions=element('div');
+literalActions.className='paper-literal-actions';
+literalActions.setAttribute('role','group');
+literalActions.setAttribute('aria-label','แก้ข้อความบนกระดาษ');
+literalActions.hidden=true;
+const applyLiteral=button('ใช้ข้อความ',()=>finishPaperLiteral(true,true));
+applyLiteral.dataset.literalApply='';
+const cancelLiteral=button('ยกเลิก',()=>finishPaperLiteral(false,true));
+cancelLiteral.dataset.literalCancel='';
+literalActions.append(applyLiteral,cancelLiteral);
+literalActions.addEventListener('pointerdown',event=>event.preventDefault());
+q('editor-paper-panel').append(literalActions);
+function positionLiteralActions(){
+  if(!literalEdit?.control.isConnected)return;
+  const ink=literalEdit.control.getBoundingClientRect(),workspace=paper.parentElement!.getBoundingClientRect();
+  const width=literalActions.offsetWidth,height=literalActions.offsetHeight;
+  const below=ink.bottom+5;
+  literalActions.style.left=Math.min(workspace.right-width-5,Math.max(workspace.left+5,ink.left))+'px';
+  literalActions.style.top=(below+height<=workspace.bottom?below:Math.max(workspace.top+4,ink.top-height-5))+'px';
+}
+paper.parentElement!.addEventListener('scroll',positionLiteralActions,{passive:true});
+window.addEventListener('resize',positionLiteralActions);
+function pendingLiteralText(){
+  if(!literalEdit)return;
+  const text=literalEdit.control.textContent??'';
+  return text===literalEdit.item.inline?.text?undefined:text;
+}
+function confirmLiteralNavigation(event:BeforeUnloadEvent){
+  if(pendingLiteralText()!==undefined){
+    event.preventDefault();event.returnValue='';
+  }
+}
+function finishPaperLiteral(apply:boolean,focus=false){
+  const current=literalEdit;
+  if(!current)return true;
+  const {item,control,original,label,listeners}=current;
+  let change:ReturnType<typeof applyStructureChange>|undefined;
+  const text=control.textContent??'';
+  if(apply&&text!==item.inline?.text){
+    if(current.composing||!canUsePaperCommands())return false;
+    try{change=applyStructureChange(draft.definition,{kind:'inline-text',at:item.ref,text});}
+    catch(error){
+      status.textContent=error instanceof Error?error.message:'แก้ข้อความไม่สำเร็จ';
+      if(focus)control.focus({preventScroll:true});
+      return false;
+    }
+  }
+  literalEdit=undefined;
+  listeners.abort();
+  window.removeEventListener('beforeunload',confirmLiteralNavigation);
+  literalActions.hidden=true;
+  control.removeAttribute('contenteditable');
+  control.removeAttribute('data-paper-literal-edit');
+  control.setAttribute('role','button');
+  if(label)control.setAttribute('aria-label',label);
+  else control.removeAttribute('aria-label');
+  control.replaceChildren(...original);
+  if(change){
+    if(current.typed.length){
+      const key=refKey(item.ref);
+      localParagraphInput.set(key,[...(localParagraphInput.get(key)??[]),...current.typed]);
+    }
+    stageDefinition(change.definition,change.selection,'inline-text');
+  }
+  if(focus){
+    const selected=outlines.get(refKey(item.ref));
+    (selected&&paperNodes.get(selected)||control).focus({preventScroll:true});
+  }
+  return true;
+}
+function beginPaperLiteral(item:Outline,control:HTMLElement,point?:MouseEvent){
+  if(control.matches('button')||control.dataset.authorInline!=='text'||!control.isConnected)return false;
+  if(literalEdit?.control===control)return true;
+  const rangeAtPoint=(document as Document & {caretRangeFromPoint?:(x:number,y:number)=>Range|null}).caretRangeFromPoint;
+  const clicked=point&&point.detail>0?rangeAtPoint?.call(document,point.clientX,point.clientY):null;
+  const cursor=clicked&&control.contains(clicked.startContainer)?clicked:null;
+  const edit:PaperLiteralEdit={
+    item,control,original:Array.from(control.childNodes,node=>node.cloneNode(true)),
+    label:control.getAttribute('aria-label'),listeners:new AbortController(),composing:false,pointerOutside:false,typed:[],
+  };
+  literalEdit=edit;
+  const {signal}=edit.listeners;
+  trackParagraphInput(control,item.ref,{chunks:edit.typed,signal});
+  control.dataset.paperLiteralEdit='';
+  control.setAttribute('contenteditable','plaintext-only');
+  control.setAttribute('role','textbox');
+  control.setAttribute('aria-label','ข้อความบนกระดาษ');
+  literalActions.hidden=false;
+  control.focus({preventScroll:true});
+  const activeRange=cursor??document.createRange();
+  if(!cursor){activeRange.selectNodeContents(control);activeRange.collapse(false);}
+  const wordSelection=window.getSelection();
+  wordSelection?.removeAllRanges();wordSelection?.addRange(activeRange);
+  positionLiteralActions();
+  window.addEventListener('beforeunload',confirmLiteralNavigation);
+  control.addEventListener('input',positionLiteralActions,{signal});
+  control.addEventListener('compositionstart',()=>{edit.composing=true;},{signal});
+  control.addEventListener('compositionend',()=>{edit.composing=false;positionLiteralActions();},{signal});
+  control.addEventListener('keydown',event=>{
+    if(event.isComposing||edit.composing||event.keyCode===229)return;
+    if(event.key==='Enter'||event.key==='Escape'){
+      event.preventDefault();event.stopPropagation();finishPaperLiteral(event.key==='Enter',true);
+    }
+  },{signal});
+  control.addEventListener('beforeinput',event=>{
+    if(!edit.composing&&(event.inputType==='insertParagraph'||event.inputType==='insertLineBreak'))event.preventDefault();
+  },{signal});
+  control.addEventListener('paste',event=>{
+    event.preventDefault();
+    const selection=window.getSelection(),range=selection?.rangeCount?selection.getRangeAt(0):undefined;
+    if(!range||!control.contains(range.commonAncestorContainer))return;
+    const text=event.clipboardData?.getData('text/plain').replace(/\r?\n/g,' ')??'';
+    if(!text)return;
+    const node=document.createTextNode(text);
+    range.deleteContents();range.insertNode(node);range.setStartAfter(node);range.collapse(true);
+    selection?.removeAllRanges();selection?.addRange(range);positionLiteralActions();
+  },{signal});
+  document.addEventListener('pointerdown',event=>{
+    edit.pointerOutside=event.target instanceof Node&&!control.contains(event.target)&&!literalActions.contains(event.target);
+  },{signal,capture:true});
+  control.addEventListener('blur',()=>{
+    const complete=()=>setTimeout(()=>{
+      if(literalEdit!==edit||edit.composing||control.contains(document.activeElement)||literalActions.contains(document.activeElement))return;
+      finishPaperLiteral(true);
+    },0);
+    if(edit.pointerOutside)document.addEventListener('pointerup',complete,{signal,once:true,capture:true});
+    else complete();
+  },{signal});
+  return true;
+}
 let inlineTarget:Outline|undefined;
 function closeInlineEditor(){
   inlineTarget=undefined;inlineEditor.hidden=true;q('inline-error').textContent='';
 }
-function openInlineEditor(item:Outline){
+function openInlineEditor(item:Outline,source?:HTMLElement,point?:MouseEvent){
   if(item.inline?.type!=='text'||isSaving||hasConflict||draft.readOnly)return;
-  select(item,true);
-  const anchor=paperNodes.get(item);
+  const parent=editableParagraph(item);
+  const printed=source??paperNodes.get(item);
+  const block=printed?.closest<HTMLElement>('.definition-text');
+  if(paperAuthoring&&canUsePaperCommands()&&!sampleView&&parent&&printed&&block?.querySelector('.paper-paragraph-display')){
+    const index=parent.children.indexOf(item);
+    if(index<0)return;
+    const offset=point?.detail?caretInPrintedText(printed,printedCaretAt(point.clientX,point.clientY)):0;
+    activateParagraph(parent,block);
+    if(!liveLine)return;
+    const view=liveLine.view;
+    const pos=paragraphPartPosition(parent,index,offset??0);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,pos)));
+    view.focus();
+    setTextToolsOpen(true);
+    return;
+  }
+  select(item,!source);
+  const anchor=source&&paper.contains(source)?source:paperNodes.get(item);
   if(!anchor||!paper.contains(anchor))return;
+  if(paperAuthoring&&canUsePaperCommands()&&beginPaperLiteral(item,anchor,point))return;
   inlineTarget=item;
   const at=anchor.getBoundingClientRect();
   const width=Math.min(320,window.innerWidth-24);
@@ -2868,12 +3633,22 @@ inlineEditor.addEventListener('keydown',event=>{
 });
 q('inline-cancel').addEventListener('click',closeInlineEditor);
 let paperZoom=75;
-let fitMode:'page'|'width'|'manual'='manual';
+let fitMode:'page'|'width'|'manual'=unifiedPaper?'width':'manual';
 const paperViewport=paper.parentElement!;
+let pendingPaperAnchor:ReturnType<typeof paperAnchor>;
+const buildSheets=()=>Array.from(paper.querySelectorAll<HTMLElement>('.definition-sheet'));
+const previewSheets=()=>Array.from(previewPaper.querySelectorAll<HTMLElement>('.preview-page-sheet'));
 function setPaperZoom(value:number){
   measuredPaper.zoom(String(4/3*value/100)+'px');
   paperZoom=value;
   paper.style.setProperty('--sheet-pt',String(4/3*value/100)+'px');
+  if(unifiedPaper){
+    previewPanel.style.setProperty('--preview-point',String(4/3*value/100)+'px');
+    q('preview-zoom-level').textContent=Math.round(value)+'%';
+    q<HTMLButtonElement>('preview-zoom-out').disabled=value<=20;
+    q<HTMLButtonElement>('preview-zoom-in').disabled=value>=250;
+    q('preview-zoom-fit').setAttribute('aria-pressed',String(fitMode==='width'));
+  }
   q('paper-zoom').textContent=Math.round(value)+'%';
   q('zoom-fit').setAttribute('aria-pressed',String(fitMode==='page'));
   q('zoom-width').setAttribute('aria-pressed',String(fitMode==='width'));
@@ -2881,20 +3656,25 @@ function setPaperZoom(value:number){
   q<HTMLButtonElement>('zoom-in').disabled=value>=250;
 }
 function fitPaper(){
-  if(fitMode==='manual'||!paperViewport.clientWidth)return;
-  const sheet=(selection&&paperNodes.get(selection)?.closest<HTMLElement>('.definition-sheet'))??
+  const previewActive=unifiedPaper&&showingPreview;
+  const viewport=previewActive?previewPaper:paperViewport;
+  if(fitMode==='manual'||!viewport.clientWidth)return;
+  const sheet=previewActive?(previewSheets()[pageIndex]??previewSheets()[0]):
+    (selection&&paperNodes.get(selection)?.closest<HTMLElement>('.definition-sheet'))??
     (selection&&sectionSheets.get(roots.find(root=>root.section===selection!.section)!)?.querySelector<HTMLElement>('.definition-sheet'))??
     paper.querySelector<HTMLElement>('.definition-sheet');
   if(!sheet)return;
-  const tools=sheet.parentElement?.querySelector<HTMLElement>('.definition-section-tools');
+  const tools=sheet.parentElement?.querySelector<HTMLElement>('.definition-section-tools,.preview-page-label');
   const width=Number(sheet.dataset.widthPt)*4/3,height=Number(sheet.dataset.heightPt)*4/3;
-  const viewportStyle=getComputedStyle(paperViewport);
+  if(!Number.isFinite(width)||width<=0||!Number.isFinite(height)||height<=0)return;
+  const viewportStyle=getComputedStyle(viewport);
   const horizontal=parseFloat(viewportStyle.paddingLeft)+parseFloat(viewportStyle.paddingRight);
   const vertical=parseFloat(viewportStyle.paddingTop)+parseFloat(viewportStyle.paddingBottom);
   const toolStyle=tools&&getComputedStyle(tools);
   const toolbar=tools&&toolStyle?tools.offsetHeight+parseFloat(toolStyle.marginTop)+parseFloat(toolStyle.marginBottom):0;
-  const byWidth=(paperViewport.clientWidth-horizontal-8)/width*100;
-  const byHeight=(paperViewport.clientHeight-vertical-toolbar-6)/height*100;
+  const comfortableWidth=unifiedPaper&&window.innerWidth>=1000?Math.min(viewport.clientWidth,window.innerWidth>=1600?1216:996):viewport.clientWidth;
+  const byWidth=(comfortableWidth-horizontal-8)/width*100;
+  const byHeight=(viewport.clientHeight-vertical-toolbar-6)/height*100;
   setPaperZoom(Math.min(250,fitMode==='width'?byWidth:Math.min(byWidth,byHeight)));
 }
 setPaperZoom(paperZoom);
@@ -2968,13 +3748,19 @@ const layerChoice=button('▱ ชั้น',()=>{
 layerChoice.setAttribute('aria-expanded','false');
 const movementRole=element('small');movementRole.className='node-movement-role';
 const nodeCaption=element('span');nodeCaption.className='node-caption';
+const backToFrame=button('กลับไปเลือกกรอบ',()=>{
+  if(!frameParentLayer)return;
+  const frame=controlInFrameSheet(frameParentLayer.frameKey)?.closest<HTMLElement>(paperFrameSelector);
+  if(frame)frameResize?.choose(frame);
+});
+backToFrame.dataset.frameReturn='';backToFrame.hidden=true;
 const columnMenu=element('div');columnMenu.className='node-layer-menu column-menu';columnMenu.hidden=true;
 const columnEdit=button('แก้คอลัมน์',()=>{
   columnMenu.hidden=!columnMenu.hidden;layerMenu.hidden=true;
   columnEdit.setAttribute('aria-expanded',String(!columnMenu.hidden));
   layerChoice.setAttribute('aria-expanded','false');
 });
-layerTools.append(grip,nodeCaption,movementRole,columnEdit,layerChoice,layerMenu,columnMenu);workspace.append(layerTools);
+layerTools.append(grip,nodeCaption,movementRole,backToFrame,columnEdit,layerChoice,layerMenu,columnMenu);workspace.append(layerTools);
 let hitStack:Outline[]=[];
 let dragBox:Outline|undefined;
 let anchor:HTMLElement|undefined;
@@ -3029,7 +3815,10 @@ function paperFrame(control:HTMLElement){
 function positionNodeTools(){
   if(!anchor?.isConnected||!workspace.offsetWidth){layerTools.hidden=true;return;}
   // In a table, the space beside a paragraph belongs to another cell or row.
-  const docked=selection?.type==='area'||(!!anchor.closest('td')&&!!editableParagraph(selection));
+  const compactSection=selection?.type==='section'&&!!anchor.closest('.canvas-drawer-stage')&&window.matchMedia('(max-width:800px)').matches;
+  const inspectingText=paperAuthoring&&!textTools.hidden&&
+    (textTools.hasAttribute('data-expanded')||q('editor-properties-panel').hasAttribute('data-drawer-open'));
+  const docked=inspectingText||compactSection||selection?.type==='area'||(!!anchor.closest('td')&&!!editableParagraph(selection));
   const parent=docked?q('paper-edit-tools'):workspace;
   if(layerTools.parentElement!==parent)parent.append(layerTools);
   layerTools.classList.toggle('docked',docked);
@@ -3139,17 +3928,36 @@ function editColumn(item:Outline){
     item.children.length?'ลบเนื้อหาภายใน '+item.children.length+' รายการด้วย':'คอลัมน์นี้ว่าง'));
   del.disabled=columns.length<=1;columnMenu.append(del);
 }
-function mountTableDivider(selected:Outline){
+function mountTableDivider(selected:Outline,frameOwner=false){
   let cell:Outline|undefined=selected;
   while(cell&&cell.type!=='table-cell')cell=cell.parent;
   const table=cell?.parent?.parent;
   if(!cell||table?.type!=='table')return;
   const control=paperNodes.get(cell),td=control?.closest('td');
-  if(!td||td.colSpan!==1)return;
+  if(!td||(!frameOwner&&td.colSpan!==1))return;
   const widths=(table.node?.columns??[]).map(c=>c.width?lengthInPoints(c.width):0);
   if(widths.length<2||widths.some(w=>w<=0))return;
   const cols=(el:Element)=>Array.from(el.querySelectorAll<HTMLTableColElement>(':scope > colgroup > col'));
   const groups=[cols(td.closest('table')!)];
+  const column=Number(td.dataset.authoredColumn)-1,cellRef=cell.ref;
+  if(frameOwner){
+    const fragment=table.band?.fragment;
+    if(!table.node||!fragment||groups[0].length!==widths.length)return;
+    const boundaryEnd=column+td.colSpan;
+    const affected=[...td.closest('table')!.querySelectorAll<HTMLTableCellElement>(':scope > tbody > tr > td[data-authored-column]')].filter(cell=>{
+      const start=Number(cell.dataset.authoredColumn)-1;
+      return start>=column&&start+cell.colSpan<=boundaryEnd;
+    });
+    for(const cell of affected)cell.dataset.frameOwnerColumn='';
+    const clear=mountColumnEdges(td,widths,column,(left,fraction)=>tryStage({
+      kind:'table-divider',at:table.ref,cell:cellRef,left,fraction,frameOwner:true
+    }),{columns:groups,linked:false,colSpan:td.colSpan,
+      limits:left=>tableDividerLimits(table.node!,fragment,left,{definition:draft.definition,at:table.ref})});
+    return ()=>{
+      clear();
+      for(const cell of affected)delete cell.dataset.frameOwnerColumn;
+    };
+  }
   // Delivery Order headings live in the page header, separately from each cargo line.
   // Verify the labels, bindings and geometry before treating two tables as a pair.
   if(table.format?.key!=='cargo'&&table.ref.band!=='header')return;
@@ -3167,26 +3975,37 @@ function mountTableDivider(selected:Outline){
   const header=headers[0],body=cargo[0];
   if(table!==header.h&&table!==body.h)return;
   groups.push(cols(table===body.h?header.el:body.el));
-  const column=Number(td.dataset.authoredColumn)-1,cellRef=cell.ref;
   return mountColumnEdges(td,widths,column,(left,fraction)=>tryStage({
     kind:'table-divider',at:body.h.ref,header:header.h.ref,cell:cellRef,left,fraction
   }),{columns:groups,linked:true});
 }
 let clearColumnEdges:(()=>void)|undefined;
 function updatePaperTools(item:Outline){
+  if(frameParentLayer?.ownerKey!==refKey(item.ref) || !canUsePaperCommands())frameParentLayer=undefined;
+  backToFrame.hidden=!frameParentLayer;
+  layerTools.toggleAttribute('data-frame-parent-tools',!!frameParentLayer);
+  frameResize?.refresh();
   clearColumnEdges?.();clearColumnEdges=undefined;
   stopPaperMove();layerMenu.hidden=true;layerChoice.setAttribute('aria-expanded','false');
   editColumn(item);
-  const control=paperNodes.get(item);
+  const control=(frameParentLayer&&controlInFrameSheet(frameParentLayer.ownerKey))||paperNodes.get(item);
+  if(control&&frameParentLayer)paperNodes.set(item,control);
   anchor?.classList.remove('node-selected-frame');
   anchor=control?paperFrame(control):undefined;
   anchor?.classList.add('node-selected-frame');
   if(anchor&&item.type==='column'&&item.ref.band&&!draft.readOnly&&!isSaving&&!hasConflict){
     const weights=item.parent!.node!.columns!.map(c=>c.weight??1);
+    const lanes=anchor.parentElement?.children;
+    const sheet=anchor.closest<HTMLElement>('.definition-sheet');
+    const bounds=frameParentLayer&&lanes&&sheet?{
+      limits:(left:number)=>layoutDividerLimits(draft.definition,item.ref,left),
+      pairPoints:(left:number)=>(lanes[left].getBoundingClientRect().width+lanes[left+1].getBoundingClientRect().width)*
+        Number(sheet.dataset.widthPt)/sheet.getBoundingClientRect().width
+    }:undefined;
     clearColumnEdges=mountColumnEdges(anchor,weights,Number(item.ref.part!.slice(7)),(left,fraction)=>
-      tryStage({kind:'column-boundary',at:item.ref,left,fraction}));
+      tryStage({kind:'column-boundary',at:item.ref,left,fraction,frameOwner:bounds?true:undefined}),undefined,bounds);
   }
-  if(!clearColumnEdges&&!draft.readOnly&&!isSaving&&!hasConflict)clearColumnEdges=mountTableDivider(item);
+  if(!clearColumnEdges&&!draft.readOnly&&!isSaving&&!hasConflict)clearColumnEdges=mountTableDivider(item,!!frameParentLayer);
   dragBox=item.inline?item.parent:item;
   const options=dragBox&&!draft.readOnly&&!isSaving&&!hasConflict?paperDrops(dragBox):[];
   if(!options.length)dragBox=undefined;
@@ -3202,6 +4021,11 @@ function updatePaperTools(item:Outline){
   if(dragBox){
     const name='ย้าย'+itemType(dragBox);
     grip.textContent='⠿ '+caption;grip.setAttribute('aria-label',name);grip.title=name+' · '+dragBox.label;
+  }
+  if(frameParentLayer){
+    dragBox=undefined;grip.hidden=true;nodeCaption.hidden=false;nodeCaption.textContent=frameParentLayer.label;
+    nodeCaption.title=frameParentLayer.label;columnEdit.hidden=true;
+    movementRole.textContent=item.type==='table-cell'?'ลากเส้นแบ่งร่วม · มีผลทุกแถวในตาราง':'ลากเส้นแบ่ง · แบ่งพื้นที่กับคอลัมน์ข้างเคียง';
   }
   hitStack=[...new Set([item,...pointHits])];
   for(let parent=item.parent;parent;parent=parent.parent)if(!hitStack.includes(parent))hitStack.push(parent);
@@ -3316,7 +4140,7 @@ function sizeWorkspace(){
   editor.style.setProperty('--workbench-top',top+'px');
 }
 const chromeSize=new ResizeObserver(sizeWorkspace);
-for(const part of [editorTitle,status,q('structure-pending'),workspace.querySelector('.paper-toolbar')!])chromeSize.observe(part);
+for(const part of [editorTitle,status,q('structure-pending'),buildRuler])chromeSize.observe(part);
 window.addEventListener('resize',sizeWorkspace);
 new ResizeObserver(()=>fitPaper()).observe(paperViewport);
 q('zoom-in').addEventListener('click',()=>zoomPaper(25));
@@ -3365,14 +4189,24 @@ function paragraphTexts(definition:Definition){
   }
   visit(definition.sections,'sections');visit(definition.areaFormats,'formats');return texts;
 }
+let stoppedLiteralInput:string[]=[];
+function localLiteralInput(text:string|undefined){
+  if(text===undefined)return [];
+  return (literalEdit?.typed??[]).filter(chunk=>text.includes(chunk.text)).map(chunk=>chunk.text);
+}
 function stopCompanyEditing(){
   if(accessLost)return;
+  const pending=pendingLiteralText();
+  stoppedLiteralInput=localLiteralInput(pending);
+  finishPaperLiteral(false);
   accessLost=true;hasConflict=true;
   const previous=savedDefinition?paragraphTexts(savedDefinition):new Map<string,string>();
   const changed=[...paragraphTexts(draft.definition)].filter(([key,value])=>value&&value!==previous.get(key));
   const recovered=q<HTMLTextAreaElement>('recovery-text');
-  recovered.value=changed.map(([,value])=>value).join('\n\n');
-  q('draft-recovery').hidden=false;q('recovery-label').hidden=!changed.length;q('copy-recovery').hidden=!changed.length;
+  const recoveryTexts=changed.map(([,value])=>value);
+  if(pending)recoveryTexts.push(pending);
+  recovered.value=recoveryTexts.join('\n\n');
+  q('draft-recovery').hidden=false;q('recovery-label').hidden=!recoveryTexts.length;q('copy-recovery').hidden=!recoveryTexts.length;
   status.textContent='บันทึกไม่ได้แล้ว · การแก้ไขยังไม่ถูกบันทึกในบริษัท';
   refreshButtons();
 }
@@ -3386,10 +4220,11 @@ function closeRevokedDraft(){
   if(readLost)return;
   readLost=true;
   const recovery=q('draft-recovery');
-  const changed:string[]=[];
+  const changed=[...stoppedLiteralInput,...localLiteralInput(pendingLiteralText())];
+  finishPaperLiteral(false);stoppedLiteralInput=[];
   for(const chunks of localParagraphInput.values()){
-    const node=outlines.get(refKey(chunks[0].ref))?.node;
-    const value=node?.children?.map(part=>part.type==='line-break'?'\n':part.type==='field-ref'?'{{'+part.key+'}}':part.text??'').join('');
+    const item=outlines.get(refKey(chunks[0].ref));
+    const value=item?.inline?.text??item?.node?.children?.map(part=>part.type==='line-break'?'\n':part.type==='field-ref'?'{{'+part.key+'}}':part.text??'').join('');
     if(value)for(const chunk of chunks)if(value.includes(chunk.text))changed.push(chunk.text);
   }
   localParagraphInput.clear();
@@ -3416,15 +4251,16 @@ async function checkEditingAccess(){
     if(!denied&&!response.ok)return;
     const rights:{canRead:boolean;reviewBlocked?:boolean;canReview:boolean;readOnly:boolean}|undefined=denied?undefined:await response.json();
     if(checkedDraft!==draft||isSaving)return;
+    const unsaved=isDirty()||pendingLiteralText()!==undefined;
     if(!rights?.canRead){
-      if(isDirty()||accessLost)closeRevokedDraft();
+      if(unsaved||accessLost)closeRevokedDraft();
       else location.replace('/library.html?'+new URLSearchParams({phase1:'1',company}));
       return;
     }
     if(hasConflict)return;
     if(rights.readOnly!==!!draft.readOnly){
-      if(isDirty()&&rights.readOnly)stopCompanyEditing();
-      else if(!isDirty())location.reload();
+      if(unsaved&&rights.readOnly)stopCompanyEditing();
+      else if(!unsaved)location.reload();
       return;
     }
     if(rights.canReview!==!!draft.canReview||!!rights.reviewBlocked!==!!draft.reviewBlocked){
@@ -3514,6 +4350,7 @@ sessionForm.addEventListener('submit',async event=>{
   finally{signingIn=false;submit.disabled=false;}
 });
 async function saveStructure(){
+  if(literalEdit&&!finishPaperLiteral(true))return;
   if((!isDirty()&&!pendingSave)||isSaving||hasConflict||draft.readOnly||!!invalidInspector)return;
   const started=performance.now(), keep=selection?.ref;
   isSaving=true;refreshButtons();
@@ -3577,6 +4414,7 @@ async function readDraft() {
   return reply.value;
 }
 function cancelPreview() {
+  layoutRecoveryButton.hidden=true;
   stopScheduledServicePreview();
   setWaitingPaperField();
   authoritativePreview=undefined;authoritativeTrial=undefined;nextServicePreview=undefined;disposePreviewWorker();clearEditingPages();renderedTrial=undefined;
@@ -4261,6 +5099,7 @@ function paintPaperInk(layer:SVGElement,page:DrawPage,index:number,previous:Glyp
 }
 function showPage(page:DrawPage,index:number) {
   if(!preview)return;
+  if(page.sectionDefinitionId)pageSlots[index].dataset.documentSection=page.sectionDefinitionId;
   const focused=document.activeElement&&trialHits.get(document.activeElement);
   const sheet=svg('svg',{viewBox:'0 0 '+page.widthPt+' '+page.heightPt,role:preview.previewId?'group':'img','aria-label':'กระดาษ Engine หน้า '+(index+1)});
   const background=sectionBackgroundImage(page.sectionDefinitionId);
@@ -4527,6 +5366,9 @@ function mountPreview(result:Preview,focusPage?:number){
     }
     page.setAttribute('aria-label',label);page.firstElementChild!.textContent=label;
     sheet.style.aspectRatio=data[0]+'/'+data[1];
+    sheet.dataset.widthPt=String(data[0]);sheet.dataset.heightPt=String(data[1]);
+    sheet.dataset.sectionLabel=data[2]||'';
+    page.style.setProperty('--page-width-pt',String(data[0]));
   }
   previewPaper.append(additions);
   previewPaper.dataset.revision=String(result.revision);
@@ -4557,6 +5399,12 @@ function mountPreview(result:Preview,focusPage?:number){
   }
   for(const slot of pageSlots.slice(firstNew))pageObserver.observe(slot);
   pumpPages();
+  if(unifiedPaper&&showingPreview){
+    // Refit when opening the document or rebuilding the page shells. Field
+    // edits that only replace ink on an existing page leave the zoom alone.
+    if(firstNew===0)fitPaper();
+    if(pendingPaperAnchor&&restorePaperAnchor(previewPaper,pageSlots,pendingPaperAnchor))pendingPaperAnchor=undefined;
+  }
 }
 async function goPage(index:number,stillCurrent=()=>true){
   const result=preview,slot=pageSlots[index];
@@ -4582,6 +5430,10 @@ function trackVisiblePage(){
   });
 }
 window.addEventListener('scroll',trackVisiblePage,{passive:true});
+if(unifiedPaper){
+  previewPaper.addEventListener('scroll',trackVisiblePage,{passive:true});
+  new ResizeObserver(()=>{if(showingPreview)fitPaper();}).observe(previewPaper);
+}
 
 const previewTools=q('trial-paper-tools');
 const previewToolsSize=new ResizeObserver(()=>{
@@ -4591,7 +5443,11 @@ previewToolsSize.observe(previewTools);
 mountPreviewWorkspace(previewPanel,previewPaper,()=>pageSlots[pageIndex]?.parentElement??null,trialPaperValue,()=>{
   schedulePaperPosition();
   pumpPages();
-});
+},unifiedPaper?{
+  get:()=>paperZoom,
+  set:value=>{fitMode='manual';setPaperZoom(Math.max(20,Math.min(250,value)));},
+  fit:()=>{fitMode='width';fitPaper();},
+}:undefined);
 
 let workerActive=false,rejectedWorker='',verifiedFonts:WorkerFont[]=[];
 let probing:{revision:number;id:number;hash:string;timeout:number}|undefined;
@@ -4718,6 +5574,52 @@ let warmLayoutRunning:number|undefined,warmLayoutPending:WorkerLayout|undefined;
 let overflowTrial:Trial|undefined;
 const legacyWorker=()=>verifiedFonts.every(f=>'id' in f);
 const previewOverflowMessage='ข้อมูลยาวจนหัวหรือท้ายกระดาษกินพื้นที่เนื้อหา · ลองย่อข้อความเพื่อจัดหน้าใหม่';
+const layoutRecoveryButton=button('กลับไปแก้โครง',()=>void returnFromLayoutFailure());
+layoutRecoveryButton.id='preview-layout-recovery';
+layoutRecoveryButton.hidden=true;
+previewStatus.after(layoutRecoveryButton);
+let previewBuildOrigin:{ref?:Ref;top:number;left:number}|undefined;
+let layoutRecoveryTrial:{
+  template:string|null;inputs:string;sample:import('./editor-trial').ImportedSample;images:import('./editor-trial').ImportImages;
+}|undefined;
+function previewInputShape(definition:Definition){
+  return JSON.stringify([
+    definition.globalSchema,
+    definition.sections.map(section=>[
+      section.id,section.sectionKey,section.inputSchema,section.header?.inputSchema,section.footer?.inputSchema,
+    ]),
+    Object.entries(definition.areaFormats??{}).map(([id,format])=>[id,format.ownerAreaId,format.key,format.inputSchema]),
+  ]);
+}
+async function returnFromLayoutFailure(){
+  if(!showingPreview||directPreview||sharedPreview||draft.readOnly)return;
+  const template=templateId, origin=previewBuildOrigin;
+  let valuesKept=false;
+  layoutRecoveryTrial=undefined;
+  layoutRecoveryButton.disabled=true;
+  try{
+    if(trialForm){
+      const inputs=previewInputShape(draft.definition);
+      const {sample,images}=await currentWorkbook();
+      if(showingPreview&&templateId===template){
+        layoutRecoveryTrial={template,inputs,sample,images};valuesKept=true;
+      }
+    }
+  }catch{/* Return to Build even if the current Preview inputs cannot be captured. */}
+  finally{layoutRecoveryButton.disabled=false;}
+  if(templateId!==template||!showingPreview)return;
+  changeMode('define');
+  showBuildPaper();
+  requestAnimationFrame(()=>{
+    const selected=origin?.ref&&outlines.get(refKey(origin.ref));
+    if(selected){
+      select(selected,false);
+      paperNodes.get(selected)?.focus({preventScroll:true});
+    }
+    if(origin){paperViewport.scrollTop=origin.top;paperViewport.scrollLeft=origin.left;}
+    status.textContent=valuesKept?'กลับมาแก้โครงแล้ว · เก็บข้อมูลทดลองไว้สำหรับโครงที่ใช้ช่องข้อมูลชุดเดิม':'กลับมาแก้โครงแล้ว';
+  });
+}
 function canPaintPendingTail(task:WorkerLayout){
   const focus=task.trial.focus;
   if(focus?(focus.occurrence!==paperEdit?.occurrence||focus.key!==paperEdit?.key):paperEdit)return false;
@@ -4893,6 +5795,7 @@ function queueWorkerPreview(trial:Trial,current:()=>boolean,usable:()=>boolean,p
 }
 async function loadPreview(trial?:Trial,current=()=>true,usable=current,structure=0,fields?:ReadonlyMap<string,HTMLTextAreaElement>) {
   if(!draft||pendingPreview||!showingPreview||(isDirty()&&!workingPreview()))return;
+  layoutRecoveryButton.hidden=true;
   const started=performance.now(), revision=draft.revision, fingerprint=draft.fingerprint;
   const readerPreview=readPreviewRequested&&draft.readOnly&&!draft.canReview;
   clearPreviewIssue();issuePreviewId=undefined;
@@ -4918,7 +5821,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     if(workspaceRenderer&&[401,403,404].includes(response.status)){
       cancelPreview();closeRevokedDraft();return;
     }
-    let data=await response.json() as Preview & {error?:string;issues?:{code:string;path?:string;message?:string}[]};
+    let data=await response.json() as Preview & {error?:string;issues?:{code:string;path?:string;message?:string;reason?:string}[]};
     if(patch&&response.status===409&&data.error==='trial_base_unavailable'){
       if(!usable()||pendingPreview!==request)return;
       trialBase=undefined;
@@ -4936,8 +5839,10 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     }
     if(!response.ok){
       if(current()&&!trial?.focus)setWaitingPaperField();
-      const layoutFailed=workerActive&&legacyWorker()&&response.status===422&&data.issues?.some(issue=>issue.code==='LAYOUT_FAILED');
-      if(!layoutFailed&&(workerActive||probing))disableWorker();
+      const layoutIssue=data.issues?.find(issue=>issue.code==='LAYOUT_FAILED');
+      const legacyLayoutFailure=Boolean(layoutIssue&&workerActive&&legacyWorker()&&response.status===422);
+      const knownBandOverflow=legacyLayoutFailure&&trial===overflowTrial;
+      if(!legacyLayoutFailure&&(workerActive||probing))disableWorker();
       const detail=data.issues?.slice(0,4).map(issue=>{
         const message=issue.message??'';
         const label=message.startsWith('Duplicate Lookup name:')?'ชื่อซ้ำในชุดอ้างอิง':
@@ -4951,8 +5856,12 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
           data.error==='resume_preview_disabled'?'แล็บนี้ยังไม่ได้เปิดการจัดหน้าต่อจากจุดพัก':
           data.error==='font_not_ready'?'ฟอนต์ของโครงยังใช้จัดหน้าไม่ได้':
           readerPreview&&response.status>=500?'ระบบจัดหน้า Preview ยังไม่พร้อม กรุณาลองจัดหน้าใหม่':
-          layoutFailed&&trial===overflowTrial?previewOverflowMessage:
+          knownBandOverflow?previewOverflowMessage:
+          layoutIssue?.reason==='group-label-does-not-fit'?'ป้ายหัวกลุ่มข้อมูลวางในพื้นที่ที่กำหนดไม่พอ · ตรวจขนาดป้ายและพื้นที่ของกลุ่ม':
+          layoutIssue?.reason==='omitted-destination'?'จัดหน้าตัวอย่างไม่ได้เพราะจุดอ้างอิงที่ผูกไว้ไม่อยู่ในผลจัดหน้า · ตรวจตำแหน่งอ้างอิงในโครง':
+          layoutIssue?'จัดหน้าตัวอย่างจากโครงและข้อมูลชุดนี้ไม่ได้ · ตรวจขนาดข้อความ พื้นที่ และระยะเว้นในโครง':
           detail?'ตรวจค่าตัวแปร · '+detail:'จัดหน้าทดลองไม่สำเร็จ';
+        layoutRecoveryButton.hidden=!layoutIssue||directPreview||sharedPreview||!!draft.readOnly;
         if(readerPreview&&(response.status===429||response.status>=500))refreshPreview.hidden=false;
       }
       return;
@@ -5171,8 +6080,10 @@ clearExcelDialog.addEventListener('close',async()=>{
   if(clearExcelDialog.returnValue!=='clear'||excelClear.disabled)return;
   excelClear.disabled=true;
   try{
-    const res=await fetch(endpoint+'/temporary-data',{method:'DELETE'});
-    if(!res.ok)throw Error('temporary_data_clear_failed');
+    if(draft.excelPreview){
+      const res=await fetch(endpoint+'/temporary-data',{method:'DELETE'});
+      if(!res.ok)throw Error('temporary_data_clear_failed');
+    }
     delete draft.importSample;delete draft.importImages;cancelPreview();trialDefinition=undefined;recordIndex=0;pageIndex=0;openPreview();
     workbookStatus.textContent='ล้างข้อมูลชั่วคราวแล้ว';
   }catch{workbookStatus.textContent='ล้างข้อมูลไม่สำเร็จ ลองอีกครั้ง';}
@@ -5192,10 +6103,16 @@ function openPreview(){
   const page=draft.definition.pageLayouts?.[draft.definition.sections[0]?.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
   const [short,long]=paperSizes[page?.size??'A4']??paperSizes.A4;
   blankSheet.querySelector<HTMLElement>('.preview-page-sheet')!.style.aspectRatio=page?.orientation==='landscape'?long+'/'+short:short+'/'+long;
+  blankSheet.style.setProperty('--page-width-pt',String(page?.orientation==='landscape'?long:short));
   refreshPreview.hidden=custom;
   if(!custom){if(!preview)void loadPreview();return;}
-  const sample=draft.importSample;
-  q('preview-excel').hidden=!draft.excelPreview;
+  const version=templateId+'/'+draft.revision+'/'+draft.fingerprint;
+  const reuseCurrentTrial=trialVersion===version&&trialDefinition===draft.definition;
+  const recoveryTrial=layoutRecoveryTrial?.template===templateId&&layoutRecoveryTrial.inputs===previewInputShape(draft.definition)
+    ?layoutRecoveryTrial:undefined;
+  if(!reuseCurrentTrial)layoutRecoveryTrial=undefined;
+  const sample=recoveryTrial?.sample??draft.importSample;
+  q('preview-excel').hidden=!draft.excelPreview&&(!company||sharedPreview||draft.readOnly===true||draft.revision<1);
   q<HTMLButtonElement>('excel-download').disabled=false;
   const records=sample?.sections??[];
   const hasRecords=draft.definition.sections.length===1 && records.length>0 &&
@@ -5206,15 +6123,18 @@ function openPreview(){
     if(recordIndex>=records.length)recordIndex=0;
     recordPicker.value=String(recordIndex);
   }
-  const version=templateId+'/'+draft.revision+'/'+draft.fingerprint;
-  if(trialVersion===version&&trialDefinition===draft.definition){if((!preview||!issuePreviewId)&&!pendingPreview)trialForm?.refresh();return;}
+  if(reuseCurrentTrial){if((!preview||!issuePreviewId)&&!pendingPreview)trialForm?.refresh();return;}
   disposePreviewWorker();clearEditingPages();renderedTrial=undefined;trialStructureHasFormulas=requiresServiceFields(draft.definition);
   trialVersion=version;trialDefinition=draft.definition;trialBase=undefined;
   formSelection=undefined;q('trial-location').textContent='';
   printAccurate=false;updatePreviewView(false);
   trialForm?.dispose();paperDraft=undefined;closePaperEdit();
   previewStatus.textContent='กำลังเปิดกระดาษจากโครง · Revision '+draft.revision;
-  const starter=new Map([...activeFormats.values()].map(format=>[format.ownerAreaId,format.key]));
+  const starter=new Map<string,string>();
+  for(const id of activeFormats.values()){
+    const format=draft.definition.areaFormats?.[id];
+    if(format)starter.set(format.ownerAreaId,format.key);
+  }
   trialForm=mountTrial(q<HTMLFormElement>('trial-form'),q<HTMLInputElement>('trial-search'),draft.definition,starter,(structural,key,waitingOnForm)=>{
     clearPreviewIssue();issuePreviewId=undefined;
     stopScheduledServicePreview();
@@ -5254,7 +6174,7 @@ function openPreview(){
         else await loadPreview(snapshot,current,usable,structure,fields);
       }
     }
-  },(key,label)=>{void locateFormField(key,label);},sample?{data:sample.data,sections:hasRecords?[records[recordIndex]]:records,images:draft.importImages}:undefined,
+  },(key,label)=>{void locateFormField(key,label);},sample?{data:sample.data,sections:hasRecords?[records[recordIndex]]:records,images:recoveryTrial?.images??draft.importImages}:undefined,
   ()=>workerActive&&legacyWorker()?0:80,()=>workerActive&&legacyWorker()&&!printAccurate);
 }
 let previewIssueRequest:AbortController|undefined;
@@ -5283,14 +6203,35 @@ function showPreviewIssue(){
 function changeMode(mode:'define'|'preview') {
   const toPreview=mode==='preview';
   if(directPreview&&!toPreview)return;
+  if(toPreview&&literalEdit&&(!finishPaperLiteral(true)||previewTab.disabled))return;
+  if(toPreview){
+    frameResize?.close();
+    if(frameParentLayer){clearColumnEdges?.();clearColumnEdges=undefined;}
+  }
+  closePaperContext();closeInlineEditor();
+  if(toPreview&&!showingPreview)previewBuildOrigin={ref:selection?.ref,top:paperViewport.scrollTop,left:paperViewport.scrollLeft};
+  if(!toPreview)layoutRecoveryButton.hidden=true;
   const imported=!!draft.importSourcePages&&!draft.excelPreview&&!workingPreview();
+  const switching=unifiedPaper&&!imported&&toPreview!==showingPreview;
+  if(switching){
+    if(toPreview)pendingPaperAnchor=paperAnchor(paperViewport,buildSheets());
+    else pendingPaperAnchor=paperAnchor(previewPaper,previewSheets())??pendingPaperAnchor;
+  }
   showingPreview=toPreview;previewPanel.hidden=!toPreview||imported;editor.hidden=mode!=='define';
   q('maersk-import-preview').hidden=!toPreview||!imported;
   defineTab.setAttribute('aria-pressed',String(mode==='define'));previewTab.setAttribute('aria-pressed',String(toPreview));
   updateDraftHeader();
   if(toPreview){openPreview();if(!imported){positionPaperEditor();pumpPages();showPreviewIssue();}}
   else {clearPreviewIssue();if(imported)stopImportedPreview();}
-  if(!toPreview){measuredPaper.showStructure();closePaperEdit();}
+  if(!toPreview){
+    measuredPaper.showStructure();closePaperEdit();
+    if(frameParentLayer&&selection)updatePaperTools(selection);
+  }
+  if(switching&&pendingPaperAnchor){
+    const target=toPreview?previewPaper:paperViewport;
+    const sheets=toPreview?previewSheets():buildSheets();
+    if(restorePaperAnchor(target,sheets,pendingPaperAnchor))pendingPaperAnchor=undefined;
+  }
   if(!toPreview&&(pendingPreview||previewWorker)){
     cancelPreview();refreshPreview.disabled=false;
     if(!benchmark)previewStatus.textContent='กำลังรอเปิดกระดาษทดลอง';
@@ -5360,6 +6301,8 @@ if(sharedPreview){
   q('title').textContent='สร้างโครงเอกสาร';q('new-document').hidden=false;
   q('new-document-scope').textContent=workspaceName+' · ยังไม่ได้บันทึกร่าง';
   const newForm=q<HTMLFormElement>('new-document-form');
+  const keyInput=newForm.elements.namedItem('key') as HTMLInputElement;
+  if(!keyInput.value)keyInput.value='doc-'+crypto.randomUUID().replaceAll('-','');
   const paperOptions=q<HTMLDetailsElement>('new-paper-options');
   newForm.addEventListener('invalid',event=>{
     if(event.target instanceof Element&&paperOptions.contains(event.target))paperOptions.open=true;

@@ -59,6 +59,25 @@ export function paperFieldBox(boxes,neighbors){
   return {xPt,yPt,widthPt:xEnd-xPt,heightPt:yEnd-yPt};
 }
 
+// Reserve room for live input, starting at its measured text position.
+export function paperFieldRoom(field,frame,obstacles,pageHeightPt){
+  const right=field.xPt+field.widthPt,bottom=field.yPt+field.heightPt;
+  const framed=frame&&field.xPt>=frame.xPt&&field.yPt>=frame.yPt&&
+    right<=frame.xPt+frame.widthPt+.01&&bottom<=frame.yPt+frame.heightPt+.01;
+  let xEnd=framed?frame.xPt+frame.widthPt-1:right;
+  let yEnd=framed?frame.yPt+frame.heightPt-1:pageHeightPt;
+  for(const other of obstacles){
+    if(other.xPt>=right-.01&&other.yPt<bottom&&other.yPt+other.heightPt>field.yPt)
+      xEnd=Math.min(xEnd,other.xPt-.5);
+  }
+  xEnd=Math.max(right,xEnd);
+  for(const other of obstacles){
+    if(other.yPt+other.heightPt>bottom+.01&&other.xPt<xEnd&&other.xPt+other.widthPt>field.xPt)
+      yEnd=Math.min(yEnd,other.yPt-.5);
+  }
+  return {widthPt:xEnd-field.xPt,heightPt:Math.max(bottom,yEnd)-field.yPt};
+}
+
 // Build one contour from measured line spans. Draw only exposed edges at the
 // join so wrapped lines keep their actual widths without a border between them.
 export function paperFieldShape(boxes){

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {paperOffsetMap,paperCaretStops,paperCaretLine,recordPaperEdit,advancesPaperEdit,paperFieldShape,paperFieldBox} from '../src/paper-selection.mjs';
+import {paperOffsetMap,paperCaretStops,paperCaretLine,recordPaperEdit,advancesPaperEdit,paperFieldShape,paperFieldBox,paperFieldRoom} from '../src/paper-selection.mjs';
 
 test('pending Thai insertions keep their caret at the visible insertion point',()=>{
   const map=paperOffsetMap('ก่อนหลัง','ก่อนก้ก้หลัง');
@@ -69,4 +69,19 @@ test('a rectangular frame never covers adjacent content or jumps across rows',()
   const first={xPt:18,yPt:10,widthPt:20,heightPt:10},next={xPt:10,yPt:22,widthPt:12,heightPt:10};
   assert.equal(paperFieldBox([first,next],[{xPt:4,yPt:10,widthPt:12,heightPt:10}]),undefined);
   assert.equal(paperFieldBox([first,{...next,yPt:49}],[]),undefined);
+});
+
+test('a live field uses the empty space inside its measured frame',()=>{
+  const field={xPt:12,yPt:24,widthPt:16,heightPt:9};
+  const frame={xPt:8,yPt:4,widthPt:100,heightPt:75};
+  assert.deepEqual(paperFieldRoom(field,frame,[],99),{widthPt:95,heightPt:54});
+});
+
+test('live text stays clear of other ink and images',()=>{
+  const field={xPt:12,yPt:24,widthPt:18,heightPt:9};
+  const frame={xPt:8,yPt:4,widthPt:100,heightPt:75};
+  const right={xPt:50,yPt:25,widthPt:16,heightPt:9};
+  const below={xPt:15,yPt:45,widthPt:10,heightPt:5};
+  assert.deepEqual(paperFieldRoom(field,frame,[right,below],99),{widthPt:37.5,heightPt:20.5});
+  assert.deepEqual(paperFieldRoom(field,undefined,[right,below],99),{widthPt:18,heightPt:20.5});
 });

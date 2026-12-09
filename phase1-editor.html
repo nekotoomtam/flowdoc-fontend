@@ -73,7 +73,29 @@
   </nav>
   <div class="grid" id="editor" data-panel="paper" inert hidden>
     <section id="editor-tree-panel" class="panel" aria-label="โครงสร้างเอกสาร"><h2>โครงสร้างเอกสาร</h2><div class="structure-tools"><button id="add-section" type="button">+ เพิ่ม Section</button><button id="show-spacing-columns" type="button" aria-controls="tree" aria-pressed="false" hidden>แสดงคอลัมน์เว้นระยะ</button></div><div class="region-loading tree-loading" role="status" aria-label="กำลังโหลดโครงสร้าง"><i></i><i></i><i></i></div><div id="tree"></div></section>
-    <section id="editor-paper-panel" class="panel workspace" aria-label="กระดาษนิยาม"><div class="paper-toolbar"><div><h2>กระดาษนิยาม</h2></div><div class="paper-controls"><button id="zoom-fit" type="button" aria-pressed="false">พอดีหน้า</button><button id="zoom-width" type="button" aria-pressed="false" title="ขยายกระดาษให้เต็มความกว้างของพื้นที่แก้โครง">พอดีกว้าง</button><button id="zoom-out" type="button" aria-label="ย่อกระดาษ">−</button><span id="paper-zoom" title="Ctrl + ล้อเมาส์เพื่อซูมกระดาษ">75%</span><button id="zoom-in" type="button" aria-label="ขยายกระดาษ">+</button><button id="zoom-selection" type="button" disabled aria-label="ขยายจุดที่เลือก">ขยายจุด</button><button id="show-guides" type="button" aria-pressed="true" aria-label="เส้นช่วยดูโครง">เส้นช่วย</button><details class="paper-view-options"><summary>มุมมอง</summary><div class="paper-view-menu"><button id="show-handles" type="button" aria-pressed="false">แสดงจุดเลือก</button><p id="paper-zoom-help">Ctrl + ล้อเมาส์ ซูมตรงจุดที่ชี้<br>เมื่อโฟกัสกระดาษ Ctrl +/− ซูม · Ctrl 0 กลับ 100%</p><p id="guide-legend"><i class="legend-grid" aria-hidden="true"></i> ตาราง <i class="legend-spacing" aria-hidden="true"></i> ระยะเว้น</p></div></details></div></div>
+    <section id="editor-paper-panel" class="panel workspace" aria-label="กระดาษนิยาม">
+      <div class="paper-toolbar">
+        <div><h2>กระดาษนิยาม</h2></div>
+        <div class="paper-controls">
+          <button id="zoom-fit" type="button" aria-pressed="false">พอดีหน้า</button>
+          <button id="zoom-width" type="button" aria-pressed="false" title="ขยายกระดาษให้เต็มความกว้างของพื้นที่แก้โครง">พอดีกว้าง</button>
+          <button id="zoom-out" type="button" aria-label="ย่อกระดาษ">−</button>
+          <span id="paper-zoom" title="Ctrl + ล้อเมาส์เพื่อซูมกระดาษ">75%</span>
+          <button id="zoom-in" type="button" aria-label="ขยายกระดาษ">+</button>
+          <button id="zoom-selection" type="button" disabled aria-label="ขยายจุดที่เลือก">ขยายจุด</button>
+          <div id="paper-aids" role="group" aria-label="ตัวช่วยบนกระดาษ">
+            <button id="show-guides" type="button" aria-controls="paper" aria-pressed="true" title="แสดงเส้นโครงของตาราง กล่อง และระยะเว้น"><i class="paper-toggle-mark" aria-hidden="true"></i>เส้นโครง</button>
+            <button id="show-handles" type="button" aria-controls="paper" aria-pressed="false" title="แสดงปุ่มเลือกชิ้นงานทุกจุดบนกระดาษ"><i class="paper-toggle-mark" aria-hidden="true"></i>จุดเลือกทั้งหมด</button>
+          </div>
+          <details class="paper-view-options">
+            <summary>มุมมอง</summary>
+            <div id="paper-view-menu" class="paper-view-menu">
+              <p id="paper-zoom-help">Ctrl + ล้อเมาส์ ซูมตรงจุดที่ชี้<br>เมื่อโฟกัสกระดาษ Ctrl +/− ซูม · Ctrl 0 กลับ 100%</p>
+              <p id="guide-legend"><i class="legend-grid" aria-hidden="true"></i> ตาราง <i class="legend-spacing" aria-hidden="true"></i> ระยะเว้น</p>
+            </div>
+          </details>
+        </div>
+      </div>
 
       <div id="tag-tools" class="tag-tools" role="group" aria-label="เครื่องมือข้อความ" hidden>
         <span id="tag-field-name" hidden></span>
@@ -115,8 +137,14 @@
         </fieldset></form>
       </section>
       <div id="paper-edit-tools" class="paper-edit-tools" role="group" aria-label="แก้ไขบนกระดาษ">
-        <p id="paper-selection" aria-live="polite"></p>
-        <nav id="paper-path" aria-label="ตำแหน่งในโครงเอกสาร"></nav>
+        <p id="paper-selection" aria-live="polite" tabindex="-1"></p>
+        <nav id="paper-path" aria-label="ตำแหน่งในโครงเอกสาร" hidden>
+          <ol id="paper-path-near" aria-label="ระดับใกล้ชิ้นที่เลือก" role="list"></ol>
+          <details id="paper-path-full">
+            <summary id="paper-path-summary">เส้นทางเต็ม</summary>
+            <ol id="paper-path-list" role="list"></ol>
+          </details>
+        </nav>
       </div>
       <div class="inspector-scroll">
       <form id="frame-inspector" aria-labelledby="frame-inspector-title" hidden></form>

@@ -45,9 +45,17 @@ export function mountPaperTextToolbar(
     const x = Math.max(left, Math.min(marker.left, right - width));
     const above = marker.top - height - gap;
     const below = marker.bottom + gap;
-    // The selection handle and side-panel buttons can share the same strip above a word.
-    const obstacles = [...editor.querySelectorAll<HTMLElement>('.node-tools:not([hidden]), #build-panels button, .paper-literal-actions:not([hidden])')]
-      .filter(control => getComputedStyle(control).visibility === 'visible')
+    // Preserve access to the controls around the row while its text tools are open.
+    const row = anchor.closest('td')?.parentElement;
+    const tableHandle = row?.closest('.definition-table')?.querySelector(':scope > .definition-table-handle');
+    const controls = [...editor.querySelectorAll('.node-tools:not([hidden]), #build-panels button, .paper-literal-actions:not([hidden])')];
+    if (tableHandle) controls.push(tableHandle);
+    if (row) controls.push(...row.querySelectorAll(':scope > td > :is(.definition-row,.definition-cell-control)'));
+    const obstacles = controls
+      .filter(control => {
+        const style = getComputedStyle(control);
+        return style.visibility === 'visible' && style.opacity !== '0';
+      })
       .map(control => control.getBoundingClientRect())
       .filter(rect => rect.width && rect.height && rect.left < x + width && rect.right > x);
     const placements = [above, below];

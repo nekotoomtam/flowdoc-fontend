@@ -1271,7 +1271,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const rule=choose(item,'เส้น','definition-rule');
       if(props?.width)rule.style.width=length(props.width);
       rule.style.height=length(props?.thickness)||'1px';
-      rule.style.backgroundColor=hex(props?.color)||'#31463e';
+      rule.style.backgroundColor=props?.lineStyle==='none'?'transparent':hex(props?.color)||'#000000';
       block.classList.add('definition-line');
       for(const [side,value] of [['before',props?.spaceBefore],['after',props?.spaceAfter]] as const){
         if(!value||value.value<=0)continue;

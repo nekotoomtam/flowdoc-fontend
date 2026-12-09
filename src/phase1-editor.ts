@@ -3648,7 +3648,7 @@ function fitPaper(){
     (selection&&sectionSheets.get(roots.find(root=>root.section===selection!.section)!)?.querySelector<HTMLElement>('.definition-sheet'))??
     paper.querySelector<HTMLElement>('.definition-sheet');
   if(!sheet)return;
-  const tools=sheet.parentElement?.querySelector<HTMLElement>('.definition-section-tools,.preview-page-label');
+  const tools=paperCover?null:sheet.parentElement?.querySelector<HTMLElement>('.definition-section-tools,.preview-page-label');
   const width=Number(sheet.dataset.widthPt)*4/3,height=Number(sheet.dataset.heightPt)*4/3;
   if(!Number.isFinite(width)||width<=0||!Number.isFinite(height)||height<=0)return;
   const viewportStyle=getComputedStyle(viewport);

@@ -2,6 +2,7 @@ export type CoverEdition = {kind:'draft'|'published'; number:number};
 
 type Cover = {
   card:HTMLElement;
+  surface:HTMLElement;
   url:string;
   edition:CoverEdition;
   frame?:HTMLIFrameElement;
@@ -12,7 +13,7 @@ export function libraryCardCovers(gallery:HTMLElement){
   const covers=new Map<Element,Cover>();
   const visible=new Set<Cover>();
   let loading=0;
-  const isGrid=()=>gallery.dataset.view==='grid';
+  const showsCovers=()=>gallery.dataset.view==='grid'||gallery.dataset.view==='list';
 
   const observer=new IntersectionObserver(entries=>{
     for(const entry of entries){
@@ -52,7 +53,7 @@ export function libraryCardCovers(gallery:HTMLElement){
   }
 
   function loadVisible(){
-    if(!isGrid())return;
+    if(!showsCovers())return;
     for(const cover of visible){
       if(loading>=2)break;
       if(!cover.card.isConnected||cover.frame||cover.card.dataset.coverState==='unavailable')continue;
@@ -70,7 +71,7 @@ export function libraryCardCovers(gallery:HTMLElement){
       cover.timer=window.setTimeout(()=>finish(cover,false),15000);
       loading++;
       frame.src=cover.url;
-      cover.card.append(frame);
+      cover.surface.append(frame);
     }
   }
 
@@ -86,11 +87,12 @@ export function libraryCardCovers(gallery:HTMLElement){
   });
 
   new MutationObserver(()=>{
-    observer.disconnect();visible.clear();
-    for(const cover of covers.values()){
-      discard(cover);
-      if(isGrid())observer.observe(cover.card);
+    if(showsCovers()){
+      for(const cover of covers.values())observer.observe(cover.card);
+      return;
     }
+    observer.disconnect();visible.clear();
+    for(const cover of covers.values())discard(cover);
   }).observe(gallery,{attributes:true,attributeFilter:['data-view']});
 
   return {
@@ -99,12 +101,12 @@ export function libraryCardCovers(gallery:HTMLElement){
       for(const cover of covers.values())discard(cover);
       covers.clear();
     },
-    add(card:HTMLElement,templateId:string,company:string|null,edition:CoverEdition){
+    add(card:HTMLElement,surface:HTMLElement,templateId:string,company:string|null,edition:CoverEdition){
       const params=new URLSearchParams({id:templateId,view:'paper',fit:'page',cover:'1'});
       if(company)params.set('company',company);
       if(edition.kind==='published')params.set('version',String(edition.number));
-      covers.set(card,{card,url:'/phase1-editor.html?'+params,edition});
-      if(isGrid())observer.observe(card);
+      covers.set(card,{card,surface,url:'/phase1-editor.html?'+params,edition});
+      if(showsCovers())observer.observe(card);
     },
   };
 }

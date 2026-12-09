@@ -587,7 +587,7 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 .inspector-scroll #binding-inspector{border:0;border-radius:0;padding:9px 12px}
 .inspector-scroll #binding-name,.inspector-scroll #binding-return{display:inline-block;max-width:100%;margin:2px 3px 0 0;font-size:13px}
 @media(min-width:801px){
-  :is(main:has(#editor:not([hidden])),body[data-editor-opening] main){padding-bottom:5px}
+  :where(body:not(.library-paper)) :is(main:has(#editor:not([hidden])),body[data-editor-opening] main){padding-bottom:5px}
   #editor{height:calc(100dvh - var(--workbench-top,72px) - 5px);min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
   #editor>.panel,#editor>.selection-inspector{box-sizing:border-box;height:100%;min-height:0;align-self:stretch}
   #editor>.panel:first-child{display:flex;flex-direction:column}
@@ -665,6 +665,7 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
   display:grid;align-items:center;height:100dvh;min-height:0;max-height:100dvh;
   overflow:hidden;scrollbar-gutter:auto;padding:6px
 }
+@media(max-width:64px){.library-paper-cover #editor .definition-viewport{padding:2px}}
 .library-paper-cover .workspace #paper{min-width:0;min-height:0;width:100%;padding:0}
 .library-paper-cover #paper .definition-sheet{overflow:hidden;box-shadow:none}
 .library-paper-cover #paper :is(.definition-band-hit,.definition-area-tools,.empty-authoring-paper){display:none}

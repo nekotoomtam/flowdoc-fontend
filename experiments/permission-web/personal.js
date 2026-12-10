@@ -1465,6 +1465,7 @@ async function mountInvitations(spaces,settings,login){
 
 function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
   const base='/api/workspaces/'+encodeURIComponent(workspaceId)+'/api-keys';
+  const keyLabel='กุญแจ API ของพื้นที่ทำงาน (Workspace API Key)';
   const permissions=[
     ['list','ดูรายการและสรุปคลัง'],
     ['read','ดูรายละเอียดโครง'],
@@ -1600,7 +1601,7 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
       templateIds:item?.templateIds??(documents.some(doc=>doc.id===selected)?[selected]:[]),
       actions:item?.actions??['list']
     };
-    const title=item?'แก้สิทธิ์ของกุญแจ':'สร้าง Workspace API Key';
+    const title=item?'แก้ไขสิทธิ์ของกุญแจ API':`สร้าง ${keyLabel}`;
     function setup(){
       const {body,status}=bodyWithStatus();
       const field=node('label','ชื่อการเชื่อมต่อ','key-value'),name=node('input');
@@ -1676,10 +1677,10 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
   }
   function receipt(item){
     const {body,status}=bodyWithStatus();
-    body.append(node('p','FlowDoc แสดงกุญแจลับครั้งเดียว คัดลอกไปเก็บในระบบหลังบ้านของ EzySuite','key-note'));
-    body.append(displayField('Workspace API Key',receiptKey,status),displayField('Tag UUID',item.tagUuid,status));
-    body.append(node('p','ใน EzySuite ให้ใช้ Workspace API Key สำหรับ Authorization: Bearer และ Tag UUID สำหรับ x-flowdoc-tag','muted'),status);
-    present('นำค่าไปตั้งใน EzySuite',body,[
+    body.append(node('p','ระบบแสดงค่ากุญแจ API ครั้งเดียว โปรดจัดเก็บอย่างปลอดภัยในระบบที่เชื่อมต่อ','key-note'));
+    body.append(displayField(keyLabel,receiptKey,status));
+    body.append(node('p','ส่งกุญแจในส่วนหัว Authorization ในรูปแบบ Bearer <API_KEY>','muted'),status);
+    present('ตั้งค่าการเชื่อมต่อ API',body,[
       action('ทดสอบการเชื่อมต่อ',()=>test(item,true)),
       action('เสร็จแล้ว',close,'primary')
     ],'ขั้น 3 จาก 3 · คัดลอกค่า');
@@ -1689,8 +1690,8 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
     body.classList.add('key-test-body');
     const input=node('input');
     input.type='password';input.autocomplete='off';input.spellcheck=false;input.required=true;
-    input.setAttribute('aria-label','Workspace API Key');
-    const label=node('label','Workspace API Key','key-value');label.append(input);
+    input.setAttribute('aria-label',keyLabel);
+    const label=node('label',keyLabel,'key-value');label.append(input);
     const choices=node('fieldset','','key-choices key-test-operations');
     choices.append(node('legend','เลือกคำสั่งทดสอบ'));
     const requests=[
@@ -1757,7 +1758,7 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
     }));
     renderInput.append(node('h3','ข้อมูลสำหรับสร้าง PDF'),sample,renderHint,advanced);
     const prompt=node('div','','key-test-context');
-    prompt.append(node('strong',item.name),node('p','ทดสอบด้วยกุญแจและ Tag UUID ของการเชื่อมต่อนี้','muted'));
+    prompt.append(node('strong',item.name),node('p','ทดสอบการยืนยันตัวตนด้วยกุญแจ API ของการเชื่อมต่อนี้','muted'));
     body.append(prompt);
     if(!fromReceipt)body.append(label);
     body.append(choices,target,renderInput,status,results);
@@ -1776,7 +1777,7 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
     payload.addEventListener('input',()=>{sampleVersion=null;renderHint.textContent='ข้อมูลที่แก้ด้วยตัวเอง';});
     function failed(response,code){
       if(response.status===401)return 'กุญแจไม่ถูกต้องหรือถูกเพิกถอน';
-      if(code==='TAG_NOT_ALLOWED')return 'กุญแจใช้กับ Tag UUID หรือ Workspace นี้ไม่ได้';
+      if(code==='TAG_NOT_ALLOWED')return 'กุญแจ API ใช้งานไม่ได้กับพื้นที่ทำงานนี้';
       if(response.status===403)return 'กุญแจไม่มีสิทธิ์สำหรับคำสั่งนี้';
       if(response.status===404)return 'โครงนี้อยู่นอกขอบเขตของกุญแจ';
       if(response.status===409)return 'ยังไม่มีรุ่นเผยแพร่ที่ API ใช้งานได้';
@@ -1833,6 +1834,23 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
       }
       input.value='';
       results.replaceChildren();
+      const authorization='Bearer '+key;
+      const requestOptions={credentials:'omit',redirect:'error',cache:'no-store'};
+      status.textContent='กำลังตรวจสอบกุญแจ API ของการเชื่อมต่อนี้';
+      try{
+        const contextResponse=await fetch('/flowdoc/v1/context?'+new URLSearchParams({workspaceId}),{
+          ...requestOptions,headers:{Authorization:authorization},signal:AbortSignal.timeout(12000)
+        });
+        const context=await contextResponse.json().catch(()=>null);
+        if(!contextResponse.ok){status.textContent=failed(contextResponse,context?.code);return;}
+        if(context?.tagId!==item.tagUuid){
+          status.textContent='กุญแจ API นี้เป็นของการเชื่อมต่ออื่น กรุณาเลือกกุญแจของการเชื่อมต่อนี้';
+          return;
+        }
+      }catch(error){
+        status.textContent=error.name==='TimeoutError'?'รอผลตรวจสอบกุญแจเกินเวลาที่กำหนด':'ติดต่อ FlowDoc ไม่สำเร็จ';
+        return;
+      }
       let passed=0;
       for(const entry of operations){
         status.textContent='กำลังทดสอบ · '+entry.title;
@@ -1841,9 +1859,10 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
         const url=new URL(path,location.origin);url.searchParams.set('workspaceId',workspaceId);
         try{
           const response=await fetch(url.pathname+url.search,{
+            ...requestOptions,
             ...(render?{method:'POST',body:renderBody}:{}),
-            headers:{Authorization:'Bearer '+key,'x-flowdoc-tag':item.tagUuid,...(render?{'Content-Type':'application/json'}:{})},
-            credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(render?120000:12000)
+            headers:{Authorization:authorization,...(render?{'Content-Type':'application/json'}:{})},
+            signal:AbortSignal.timeout(render?120000:12000)
           });
           if(!response.ok){
             const issue=await response.json().catch(()=>null);
@@ -1871,25 +1890,25 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
       status.scrollIntoView({block:'nearest'});
     }),'primary');
     sync();
-    present('ทดสอบการเชื่อมต่อ',body,[action(fromReceipt?'กลับไปคัดลอกค่า':'ปิด',fromReceipt?()=>receipt(item):close),run],'Workspace API Key');
+    present('ทดสอบการเชื่อมต่อ',body,[action(fromReceipt?'กลับไปคัดลอกค่า':'ปิด',fromReceipt?()=>receipt(item):close),run],keyLabel);
   }
   function revoke(item){
     const {body,status}=bodyWithStatus();
-    body.append(node('p','เมื่อเพิกถอน “'+item.name+'” คำขอของ EzySuite ที่ใช้กุญแจนี้จะถูกปฏิเสธ'),status);
+    body.append(node('p','เมื่อเพิกถอน “'+item.name+'” ระบบจะปฏิเสธคำขอใหม่ที่ใช้กุญแจ API นี้'),status);
     const confirm=action('ยืนยันเพิกถอน',lockOperation(status,async()=>{
       const response=await fetch(base+'/'+encodeURIComponent(item.id),{method:'DELETE'});
       if(!response.ok){status.textContent=apiError(response.status);return;}
       remember({...item,revokedAt:true});close();feedback.textContent='เพิกถอนกุญแจแล้ว';
       void load(false);
     }),'workspace-danger');
-    present('เพิกถอน Workspace API Key',body,[action('ยกเลิก',close),confirm]);
+    present(`เพิกถอน ${keyLabel}`,body,[action('ยกเลิก',close),confirm]);
   }
   function listHeader(){
     const header=node('div','','key-list-header');
-    const text=node('div');text.append(node('h3','กุญแจสำหรับ EzySuite'),node('p','เลือกโครง ให้สิทธิ์ แล้วทดสอบการเชื่อมต่อ','muted'));
+    const text=node('div');text.append(node('h3',keyLabel),node('p','เลือกโครง ให้สิทธิ์ แล้วทดสอบการเชื่อมต่อ','muted'));
     const actions=node('div','','key-list-actions');
     actions.append(guide);
-    if(documents.length)actions.append(action('สร้าง Workspace API Key',()=>configure(),'primary'));
+    if(documents.length)actions.append(action(`สร้าง ${keyLabel}`,()=>configure(),'primary'));
     header.append(text,actions);
     return header;
   }
@@ -1936,12 +1955,13 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
         }
         const details=node('details','','key-card-details');
         const detailBody=node('div','','key-details-body');
-        details.append(node('summary',isRevoked?'ขอบเขตเดิมและ Tag UUID':'ขอบเขตและการจัดการ'),detailBody);
+        details.append(node('summary',isRevoked?'ขอบเขตสิทธิ์เดิม':'ขอบเขตและการจัดการ'),detailBody);
         detailBody.append(describeKeyScope(item.templateIds,item.actions));
         if(hasScope&&!isRevoked)detailBody.append(node('p','ใช้สิทธิ์ชุดนี้กับทุกโครงที่แสดง','key-scope-hint'));
         const copyFeedback=node('p','','key-feedback');
         copyFeedback.setAttribute('role','status');
-        detailBody.append(displayField('Tag UUID',item.tagUuid,copyFeedback),copyFeedback);
+        detailBody.append(displayField('รหัสแท็กสิทธิ์ API (API Permission Tag ID)',item.tagUuid,copyFeedback),
+          node('p','ใช้สำหรับการเชื่อมต่อเดิมที่ส่ง X-FlowDoc-Tag','muted'),copyFeedback);
         const manage=node('div','','key-card-manage');
         manage.append(details);
         if(!isRevoked)manage.append(action('เพิกถอน',()=>revoke(item),'key-remove'));

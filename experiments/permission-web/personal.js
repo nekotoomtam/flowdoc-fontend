@@ -1848,13 +1848,21 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
       const requestOptions={credentials:'omit',redirect:'error',cache:'no-store'};
       status.textContent='กำลังตรวจสอบกุญแจ API ของการเชื่อมต่อนี้';
       try{
-        const contextResponse=await fetch('/flowdoc/v1/context?'+new URLSearchParams({workspaceId}),{
-          ...requestOptions,headers:{Authorization:authorization},signal:AbortSignal.timeout(12000)
+        const verification=await fetch(base+'/'+encodeURIComponent(item.id)+'/verify',{
+          ...requestOptions,method:'POST',credentials:'same-origin',
+          headers:{Authorization:authorization},signal:AbortSignal.timeout(12000)
         });
-        const context=await contextResponse.json().catch(()=>null);
-        if(!contextResponse.ok){status.textContent=failed(contextResponse,context?.code);return;}
-        if(context?.keyId!==item.id){
-          status.textContent='กุญแจ API นี้เป็นของการเชื่อมต่ออื่น กรุณาเลือกกุญแจของการเชื่อมต่อนี้';
+        if(verification.status!==204){
+          const issue=await verification.json().catch(()=>null);
+          if(issue?.code==='API_KEY_VERIFICATION_FAILED'){
+            status.textContent='กุญแจ API ไม่ตรงกับการเชื่อมต่อนี้ หรือถูกเพิกถอน';
+          }else if(verification.status===401){
+            status.textContent='เข้าสู่ระบบอีกครั้งเพื่อตรวจสอบกุญแจ API';
+          }else if(verification.status===403){
+            status.textContent='คุณไม่มีสิทธิ์ตรวจสอบกุญแจ API ของพื้นที่ทำงานนี้';
+          }else{
+            status.textContent='ระบบไม่สามารถยืนยันกุญแจ API ได้';
+          }
           return;
         }
       }catch(error){

@@ -410,11 +410,10 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 .api-heading p{margin:6px 0}
 .api-heading p code{margin-inline-end:10px;overflow-wrap:anywhere}
 .api-heading p span,.api-example>p{color:var(--muted)}
-.api-body{display:grid;grid-template-columns:minmax(230px,1fr) minmax(0,1.4fr);gap:18px;margin-top:20px}
+.api-body{margin-top:20px}
 .api-body>section,.api-published{min-width:0;border:1px solid var(--line);border-radius:8px;padding:12px}
-.api-scopes details{padding:6px 0;border-block-end:1px solid var(--line)}
-.api-scopes ul,.api-example ul{padding-inline-start:1.3rem}
-.api-scopes li span,.api-example li span{margin-inline-start:7px;color:var(--muted)}
+.api-example ul{padding-inline-start:1.3rem}
+.api-example li span{margin-inline-start:7px;color:var(--muted)}
 .api-panel summary{cursor:pointer;color:var(--active-version)}
 .api-panel pre{background:var(--surface-subtle);border-radius:6px;padding:10px;overflow:auto;max-height:24rem;font-size:13px}
 .api-panel code{overflow-wrap:anywhere}
@@ -436,7 +435,6 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 .api-panel>details>div{padding-top:8px}
 .api-request .api-notice{align-self:center;margin:0;color:var(--active-version)}
 .api-notice:empty{display:none}
-@media(max-width:680px){.api-body{grid-template-columns:minmax(0,1fr)}}
 #paper .definition-block[data-kind=page-break]{border-top:1px dashed var(--paper-guide);margin-top:6px}
 @media(min-width:801px){
   .trial-paper-tools{position:sticky;top:var(--editor-title-height,80px)}

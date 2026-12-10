@@ -1696,7 +1696,7 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
     choices.append(node('legend','เลือกคำสั่งทดสอบ'));
     const requests=[
       {id:'list',access:'list',title:'รายการโครงเอกสาร',path:'/flowdoc/v1/templates?limit=10'},
-      {id:'summary',access:'list',title:'สรุปคลังโครงเอกสาร',path:'/flowdoc/v1/template-catalog/summary?include=statusCounts,categoryCounts'},
+      {id:'summary',access:'list',title:'ภาพรวมคลังโครงเอกสาร',path:'/flowdoc/v1/template-catalog/summary'},
       {id:'read',access:'read',title:'ดูรายละเอียดโครง',suffix:''},
       {id:'versions',access:'versions',title:'ดูรุ่นที่เผยแพร่',suffix:'/versions'},
       {id:'schema',access:'schema',title:'อ่านโครงสร้างข้อมูล',suffix:'/schema'},
@@ -1794,10 +1794,18 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
         if(data.items.some(row=>!item.templateIds.includes(row.templateId)))return {message:'รายการที่ได้ต่างจากขอบเขตที่เปิดอยู่ กรุณาโหลดหน้ากุญแจใหม่'};
         return {passed:true,message:'พบ '+data.items.length+' โครงในหน้านี้'+(data.nextCursor?' · มีหน้าถัดไป':'')};
       }
-      if(entry.id==='summary'&&Number.isSafeInteger(data?.statusCounts?.total)&&Array.isArray(data.categoryCounts)){
-        const total=data.statusCounts.total;
-        return total===item.templateIds.length?{passed:true,message:'พบ '+total+' โครงในคลัง'}:
-          {message:'สรุปพบ '+total+' โครง · ขอบเขตที่เปิดอยู่มี '+item.templateIds.length+' โครง'};
+      if(entry.id==='summary'){
+        const {total,published,unpublished,withRenderAccess}=data??{};
+        const counts=[total,published,unpublished,withRenderAccess];
+        if(counts.some(count=>!Number.isSafeInteger(count)||count<0)||Object.keys(data).length!==counts.length||
+          published+unpublished!==total||withRenderAccess>published){
+          return {message:'ข้อมูลภาพรวมตอบกลับไม่ตรงกับที่คาดไว้'};
+        }
+        if(total!==item.templateIds.length){
+          return {message:'ผลรวมพบ '+total+' โครง · ขอบเขตที่เปิดอยู่มี '+item.templateIds.length+' โครง'};
+        }
+        return {passed:true,message:'โครงทั้งหมด '+total+' · เผยแพร่แล้ว '+published+
+          ' · ยังไม่เผยแพร่ '+unpublished+' · มีสิทธิ์ออก PDF '+withRenderAccess};
       }
       if(data?.templateId!==doc?.id)return;
       if(entry.id==='read'&&typeof data?.name==='string'&&Number.isSafeInteger(data.draftRevision)){

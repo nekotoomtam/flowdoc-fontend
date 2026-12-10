@@ -4,7 +4,7 @@ import './library.css';
 import {openDraftReview} from './draft-review';
 import {baselineCompare,paperView,type Paper} from './baseline-compare';
 import {showPublishedApi} from './published-api';
-import {setupPdfImportDialog} from './import-pdf-dialog';
+import {setupPdfImportDialog,type PdfImportMode} from './import-pdf-dialog';
 import covers from './library-covers.json';
 import {installUiTheme} from './ui-theme';
 import {libraryCardCovers,type CoverEdition} from './library-card-covers';
@@ -1223,7 +1223,7 @@ async function load(quiet=false) {
       window.dispatchEvent(new CustomEvent('flowdoc:workspace-unavailable',{detail:company}));
       return;
     }
-    const body: {items?: unknown; error?: string; isOwner?: boolean; canCreate?:boolean; canImport?:boolean} = await response.json();
+    const body: {items?: unknown; error?: string; isOwner?: boolean; canCreate?:boolean; canImport?:boolean; pdfImportMode?:PdfImportMode} = await response.json();
     if(request!==catalogRequest)return;
     if (body.error === 'phase1_disabled') {
       status.textContent = 'ยังไม่ได้เปิดคลังทดสอบเฟส 1';
@@ -1236,7 +1236,7 @@ async function load(quiet=false) {
     if (!response.ok || !Array.isArray(body.items) || !body.items.every(isSummary)) throw Error('Catalog unavailable');
     const ownerChanged=companyOwner!==(body.isOwner===true);
     if(company)setCompanyOwner(body.isOwner===true,body.canCreate===true||body.isOwner===true);
-    setImportWorkspace(company||null,body.canImport===true);
+    setImportWorkspace(company||null,body.canImport===true,body.pdfImportMode);
     const previous=detail.open&&!ownerChanged?items.find(item=>item.templateId===location.hash.slice(1)):undefined;
     redraw=redraw||!available||JSON.stringify(items)!==JSON.stringify(body.items);
     items = body.items;

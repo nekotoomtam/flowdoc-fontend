@@ -1695,7 +1695,7 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
     const choices=node('fieldset','','key-choices key-test-operations');
     choices.append(node('legend','เลือกคำสั่งทดสอบ'));
     const requests=[
-      {id:'list',access:'list',title:'รายการโครงเอกสาร',path:'/flowdoc/v1/templates?limit=10'},
+      {id:'list',access:'list',title:'รายการโครงเอกสาร',path:'/flowdoc/v1/templates/search',body:{limit:10}},
       {id:'summary',access:'list',title:'ภาพรวมคลังโครงเอกสาร',path:'/flowdoc/v1/template-catalog/summary'},
       {id:'read',access:'read',title:'ดูรายละเอียดโครง',suffix:''},
       {id:'versions',access:'versions',title:'ดูรุ่นที่เผยแพร่',suffix:'/versions'},
@@ -1789,9 +1789,11 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
     }
     function jsonResult(entry,data,doc){
       if(entry.id==='list'){
-        if(!Array.isArray(data?.items))return {message:'ข้อมูลรายการตอบกลับไม่ตรงกับที่คาดไว้'};
+        if(!Array.isArray(data?.items)||(data.nextCursor!==null&&typeof data.nextCursor!=='string')){
+          return {message:'ข้อมูลรายการตอบกลับไม่ตรงกับที่คาดไว้'};
+        }
         if(!data.items.length)return {message:'กุญแจใช้ได้ · ยังไม่พบโครงในขอบเขตที่ตั้งไว้'};
-        if(data.items.some(row=>!item.templateIds.includes(row.templateId)))return {message:'รายการที่ได้ต่างจากขอบเขตที่เปิดอยู่ กรุณาโหลดหน้ากุญแจใหม่'};
+        if(data.items.some(row=>!item.templateIds.includes(row?.templateId)))return {message:'รายการที่ได้ต่างจากขอบเขตที่เปิดอยู่ กรุณาโหลดหน้ากุญแจใหม่'};
         return {passed:true,message:'พบ '+data.items.length+' โครงในหน้านี้'+(data.nextCursor?' · มีหน้าถัดไป':'')};
       }
       if(entry.id==='summary'){
@@ -1837,7 +1839,7 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
         try{
           const body=JSON.parse(payload.value);
           if(!Array.isArray(body?.sections)||!body.sections.length)throw Error();
-          renderBody=JSON.stringify(body);
+          renderBody=body;
         }catch{status.textContent='สร้างข้อมูลตัวอย่างหรือวาง JSON ที่มี sections ก่อนสร้าง PDF';return;}
       }
       input.value='';
@@ -1863,13 +1865,14 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
       for(const entry of operations){
         status.textContent='กำลังทดสอบ · '+entry.title;
         const render=entry.id==='render';
+        const requestBody=render?renderBody:entry.body;
         const path=entry.path??'/flowdoc/v1/templates/'+encodeURIComponent(doc.id)+entry.suffix;
         const url=new URL(path,location.origin);url.searchParams.set('workspaceId',workspaceId);
         try{
           const response=await fetch(url.pathname+url.search,{
             ...requestOptions,
-            ...(render?{method:'POST',body:renderBody}:{}),
-            headers:{Authorization:authorization,...(render?{'Content-Type':'application/json'}:{})},
+            ...(requestBody===undefined?{}:{method:'POST',body:JSON.stringify(requestBody)}),
+            headers:{Authorization:authorization,...(requestBody===undefined?{}:{'Content-Type':'application/json'})},
             signal:AbortSignal.timeout(render?120000:12000)
           });
           if(!response.ok){

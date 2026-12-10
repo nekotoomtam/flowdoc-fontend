@@ -1777,7 +1777,7 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
     payload.addEventListener('input',()=>{sampleVersion=null;renderHint.textContent='ข้อมูลที่แก้ด้วยตัวเอง';});
     function failed(response,code){
       if(response.status===401)return 'กุญแจไม่ถูกต้องหรือถูกเพิกถอน';
-      if(code==='TAG_NOT_ALLOWED')return 'กุญแจ API ใช้งานไม่ได้กับพื้นที่ทำงานนี้';
+      if(code==='WORKSPACE_MISMATCH')return 'กุญแจ API ใช้งานไม่ได้กับพื้นที่ทำงานนี้';
       if(response.status===403)return 'กุญแจไม่มีสิทธิ์สำหรับคำสั่งนี้';
       if(response.status===404)return 'โครงนี้อยู่นอกขอบเขตของกุญแจ';
       if(response.status===409)return 'ยังไม่มีรุ่นเผยแพร่ที่ API ใช้งานได้';
@@ -1851,7 +1851,7 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
         });
         const context=await contextResponse.json().catch(()=>null);
         if(!contextResponse.ok){status.textContent=failed(contextResponse,context?.code);return;}
-        if(context?.tagId!==item.tagUuid){
+        if(context?.keyId!==item.id){
           status.textContent='กุญแจ API นี้เป็นของการเชื่อมต่ออื่น กรุณาเลือกกุญแจของการเชื่อมต่อนี้';
           return;
         }
@@ -1966,10 +1966,6 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
         details.append(node('summary',isRevoked?'ขอบเขตสิทธิ์เดิม':'ขอบเขตและการจัดการ'),detailBody);
         detailBody.append(describeKeyScope(item.templateIds,item.actions));
         if(hasScope&&!isRevoked)detailBody.append(node('p','ใช้สิทธิ์ชุดนี้กับทุกโครงที่แสดง','key-scope-hint'));
-        const copyFeedback=node('p','','key-feedback');
-        copyFeedback.setAttribute('role','status');
-        detailBody.append(displayField('รหัสแท็กสิทธิ์ API (API Permission Tag ID)',item.tagUuid,copyFeedback),
-          node('p','ใช้สำหรับการเชื่อมต่อเดิมที่ส่ง X-FlowDoc-Tag','muted'),copyFeedback);
         const manage=node('div','','key-card-manage');
         manage.append(details);
         if(!isRevoked)manage.append(action('เพิกถอน',()=>revoke(item),'key-remove'));

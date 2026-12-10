@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {PDFDocument} from 'pdf-lib';
+import {decodePDFRawStream,PDFDocument,PDFRawStream} from 'pdf-lib';
 import JSZip from 'jszip';
 import {stampPreviewPdf,stampPreviewDocx} from '../scripts/preview-watermark.mjs';
 
@@ -33,6 +33,26 @@ test('Preview PDF stamps every page while preserving page dimensions and origina
   assert.equal((await PDFDocument.load(await readFile(source))).getPageCount(),3);
   await assert.rejects(stampPreviewPdf(source,target,artwork,{maxBytes:10}),/limit/i);
 });
+
+test('Preview PDF puts measured borders at their PDF coordinates with the intended dash',async t=>{
+  const {source,target}=await files(t);
+  const original=await PDFDocument.create();
+  original.addPage([200,300]).drawText('Cargo total');
+  await writeFile(source,await original.save());
+  const pageBorders=[{widthPt:200,heightPt:300,borders:[{
+    x1Pt:20,y1Pt:230,x2Pt:180,y2Pt:230,widthPt:0.5,color:'000000',style:'dashed'
+  }]}];
+  await stampPreviewPdf(source,target,artwork,{maxBytes:2**20,pageBorders});
+  const marked=await PDFDocument.load(await readFile(target));
+  const contents=marked.getPages()[0].node.normalizedEntries().Contents;
+  const paint=contents.asArray().map(ref=>marked.context.lookup(ref)).filter(stream=>stream instanceof PDFRawStream)
+    .map(stream=>Buffer.from(decodePDFRawStream(stream).decode()).toString('ascii')).join('\n');
+  assert.match(paint,/20 70 m/);
+  assert.match(paint,/180 70 l/);
+  assert.match(paint,/\[1\.5 1\] 0 d/);
+  await assert.rejects(stampPreviewPdf(source,target,artwork,{maxBytes:2**20,pageBorders:[]}),/border page count mismatch/i);
+});
+
 
 test('Preview Word supplies missing header types and stamps existing headers while preserving document content',async t=>{
   const {source,target}=await files(t);

@@ -291,7 +291,10 @@ try{
     assert.notEqual(first,second);
     done('C2','Two selectable binding locations. Literal name does not count');
 
-    if(!await id('tree').isVisible())await id('build-panels').locator('[data-panel=tree]').click();
+    if(!await id('tree').isVisible()){
+      if(await id('open-build-left').isVisible())await id('open-build-left').click();
+      if(!await id('tree').isVisible())await page.locator('button[data-panel=tree]').click();
+    }
     const extra=id('tree').getByRole('button',{name:'recipient คงที่ {{recipient}}',exact:true});
     await extra.click();
     await showVariables();

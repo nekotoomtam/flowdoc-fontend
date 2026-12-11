@@ -48,7 +48,7 @@ export function mountPaperTextToolbar(
     // Preserve access to the controls around the row while its text tools are open.
     const row = anchor.closest('td')?.parentElement;
     const tableHandle = row?.closest('.definition-table')?.querySelector(':scope > .definition-table-handle');
-    const controls = [...editor.querySelectorAll('.node-tools:not([hidden]), #build-panels button, .paper-literal-actions:not([hidden])')];
+    const controls = [...editor.querySelectorAll('.node-tools:not([hidden]), #build-panels button, .build-left-tabs button, .paper-literal-actions:not([hidden])')];
     if (tableHandle) controls.push(tableHandle);
     if (row) controls.push(...row.querySelectorAll(':scope > td > :is(.definition-row,.definition-cell-control)'));
     const obstacles = controls

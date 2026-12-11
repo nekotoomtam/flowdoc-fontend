@@ -75,10 +75,13 @@
 
   <button hidden id="retry-draft" type="button">ลองเปิดร่างอีกครั้ง</button>
   <nav id="build-panels" class="workbench-panels" aria-label="แผงแก้โครง">
-    <div class="build-left-tabs" role="group" aria-label="แผงด้านซ้าย">
+    <div id="build-left-tabs" class="build-left-tabs" role="group" aria-label="เครื่องมือด้านซ้าย">
       <button id="build-add-panel" type="button" data-panel="add" aria-controls="editor-add-panel" aria-pressed="false" hidden>เพิ่ม</button>
-      <button type="button" data-panel="tree" aria-controls="editor-tree-panel" aria-pressed="false">โครงสร้าง</button>
+      <button id="build-tree-panel" type="button" data-panel="tree" aria-controls="editor-tree-panel" aria-pressed="false">โครงสร้าง</button>
     </div>
+    <button id="open-build-left" type="button" aria-label="เปิดแผงซ้าย" aria-controls="build-left-tabs editor-add-panel editor-tree-panel" hidden>
+      <span class="drawer-glyph" aria-hidden="true"></span>แผงซ้าย
+    </button>
     <button type="button" data-panel="paper" aria-controls="editor-paper-panel" aria-pressed="true">กระดาษ</button>
     <button type="button" data-panel="properties" aria-controls="editor-properties-panel" aria-pressed="false">คุณสมบัติ</button>
   </nav>

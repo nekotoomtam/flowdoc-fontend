@@ -30,11 +30,11 @@
 #build-panels.canvas-drawer-controls>button[aria-expanded=true]{
   color:var(--selection-text);border-color:var(--selection-edge);background:var(--selection);
 }
-.canvas-drawer-controls .drawer-glyph{
+:is(.canvas-drawer-controls,.build-left-tabs) .drawer-glyph{
   display:inline-block;box-sizing:border-box;position:relative;inline-size:15px;block-size:13px;
   flex:none;border:1.5px solid currentColor;border-radius:2.5px;
 }
-.canvas-drawer-controls .drawer-glyph::before{
+:is(.canvas-drawer-controls,.build-left-tabs) .drawer-glyph::before{
   content:"";display:block;position:absolute;inset-block:0;inset-inline-start:0;inline-size:4px;
   border-inline-end:1px solid currentColor;background:color-mix(in srgb,currentColor 16%,transparent);
 }
@@ -116,6 +116,7 @@ body.paper-authoring #editor.canvas-docked-stage:not([hidden]){
   --right-docked-width:clamp(240px,20vw,310px);
   grid-template:
     "toolbar toolbar toolbar" auto
+    "left-tabs paper properties" auto
     "tree paper properties" minmax(0,1fr)
     / var(--tree-width,0px) minmax(0,1fr) var(--properties-width,0px);
   gap:0;
@@ -135,16 +136,23 @@ body.paper-authoring #editor.canvas-docked-stage>.paper-toolbar{
   position:static;min-height:29px;padding:3px 7px;border-radius:6px;box-shadow:none;
 }
 .build-left-tabs{display:inline-flex;align-items:center;gap:3px}
-#editor.canvas-docked-stage .build-left-tabs{
-  padding:2px;border:1px solid var(--control-line);border-radius:8px;background:var(--surface-subtle)
+#editor.canvas-docked-stage>.build-left-tabs{
+  grid-area:left-tabs;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
+  align-items:stretch;gap:0;min-width:0;padding:0 8px;
+  background:var(--ui-panel,var(--surface));border-inline-end:1px solid var(--control-line);
+  border-block-end:1px solid var(--line)
 }
-#editor.canvas-docked-stage #build-panels .build-left-tabs>button{
-  display:inline-flex;align-items:center;gap:5px;min-height:26px;padding-inline:8px;
-  border-color:transparent;background:transparent;color:var(--ui-content-ink,var(--ink))
+#editor.canvas-docked-stage>.build-left-tabs>button{
+  display:flex;justify-content:center;align-items:center;gap:6px;min-width:0;
+  min-height:37px;margin:0 0 -1px;padding:5px 3px;border:0;border-radius:0;
+  border-block-end:2px solid transparent;background:transparent;color:var(--muted);
+  font-size:13px;font-weight:600;white-space:nowrap;box-shadow:none
 }
-#editor.canvas-docked-stage #build-panels .build-left-tabs>button:is(:hover,[aria-pressed=true]){
-  border-color:var(--selection-border);background:var(--selection);color:var(--selection-text)
+#editor.canvas-docked-stage>.build-left-tabs>button:hover{background:var(--surface-subtle);color:var(--ink)}
+#editor.canvas-docked-stage>.build-left-tabs>button[aria-selected=true]{
+  border-block-end-color:var(--selection-edge);color:var(--selection-text);font-weight:700
 }
+#editor.canvas-docked-stage>.build-left-tabs>button:focus-visible{outline-offset:-4px}
 #editor.canvas-docked-stage #build-panels.canvas-drawer-controls>[data-panel=paper]{
   display:inline-flex;order:1;width:auto;font-size:12px;font-weight:600;
 }
@@ -166,14 +174,14 @@ body.paper-authoring #editor.canvas-docked-stage>#editor-add-panel[data-drawer-o
   color:var(--ui-content-ink,var(--ink));background:var(--ui-panel,var(--surface));
   border-inline-end:1px solid var(--control-line)
 }
-.canvas-drawer-controls [data-panel=add] .drawer-glyph{border:0}
-.canvas-drawer-controls [data-panel=add] .drawer-glyph::before,
-.canvas-drawer-controls [data-panel=add] .drawer-glyph::after{
+.build-left-tabs [data-panel=add] .drawer-glyph{border:0}
+.build-left-tabs [data-panel=add] .drawer-glyph::before,
+.build-left-tabs [data-panel=add] .drawer-glyph::after{
   content:"";position:absolute;inset:50% auto auto 50%;border:0;background:currentColor;
   border-radius:1px;transform:translate(-50%,-50%)
 }
-.canvas-drawer-controls [data-panel=add] .drawer-glyph::before{width:11px;height:1.5px}
-.canvas-drawer-controls [data-panel=add] .drawer-glyph::after{width:1.5px;height:11px}
+.build-left-tabs [data-panel=add] .drawer-glyph::before{width:11px;height:1.5px}
+.build-left-tabs [data-panel=add] .drawer-glyph::after{width:1.5px;height:11px}
 
 @media(max-width:800px){
   body.paper-authoring #editor.canvas-docked-stage:not([hidden]){
@@ -186,6 +194,6 @@ body.paper-authoring #editor.canvas-docked-stage>#editor-add-panel[data-drawer-o
     grid-area:paper;border:0;
   }
   body.paper-authoring #editor.canvas-docked-stage>#editor-add-panel[data-drawer-open],
-  #editor.canvas-docked-stage #build-panels.canvas-drawer-controls .build-left-tabs>[data-panel=add]{display:none}
+  #editor.canvas-docked-stage>.build-left-tabs{display:none}
   #editor.canvas-docked-stage>#editor-paper-panel[inert]{visibility:hidden}
 }

@@ -8,7 +8,7 @@ Owner: flowdoc-fontend. ขอบเขตของคู่มือนี้�
 
 ## รุ่นที่ใช้ร่วมกัน
 
-Frontend 0.1.1 ใช้กับ Core 0.6.1 และ Service 0.6.1. รุ่นและคอมมิตของ Core สำหรับ Browser Worker อยู่ใน `public/worker-engine/manifest.json`. ใช้ Service ที่ตรึง Core รุ่นเดียวกันเพื่อให้ Editor เปิดการจัดหน้าบนเบราว์เซอร์ได้เมื่อผลตรวจตรงกัน
+Frontend 0.1.2 ใช้กับ Core 0.6.1 และ Service 0.6.2. รุ่นและคอมมิตของ Core สำหรับ Browser Worker อยู่ใน `public/worker-engine/manifest.json`. ใช้ Service ที่ตรึง Core รุ่นเดียวกันเพื่อให้ Editor เปิดการจัดหน้าบนเบราว์เซอร์ได้เมื่อผลตรวจตรงกัน
 
 ## สร้างและทดสอบ
 
@@ -26,10 +26,10 @@ npm run build
 
 ไฟล์ Release ZIP มี `dist/` ครบทั้ง Editor, คลัง, Worker, ฟอนต์ และไฟล์ประกอบ ตรวจ SHA-256 กับไฟล์ checksum ที่แนบใน Release ก่อนใช้
 
-สำหรับเปิด Workspace ให้สร้างอิมเมจจาก checkout ของ Service 0.6.1 ด้วย Frontend ที่ build แล้ว ตัวสร้างอิมเมจจะรวมหน้าเว็บ ไฟล์สำหรับหน้าบัญชี และตัวจัดการ Preview ให้ทำงานกับระบบเข้าสู่ระบบและ API ของ Service
+สำหรับเปิด Workspace ให้สร้างอิมเมจจาก checkout ของ Service 0.6.2 ด้วย Frontend ที่ build แล้ว ตัวสร้างอิมเมจจะรวมหน้าเว็บ ไฟล์สำหรับหน้าบัญชี และตัวจัดการ Preview ให้ทำงานกับระบบเข้าสู่ระบบและ API ของ Service
 
 ```sh
-node trials/permission/preview-build.mjs <frontend-checkout> <service-image> flowdoc-workspace:frontend-0.1.1 workspace
+node trials/permission/preview-build.mjs <frontend-checkout> <service-image> flowdoc-workspace:frontend-0.1.2 workspace
 ```
 
 เมื่อตรวจชุดที่รัน ให้เข้าผ่าน Workspace เปิดโครงหนึ่งรายการ พิมพ์ข้อมูลใน Preview แล้วดาวน์โหลด PDF และ Word จากข้อมูลเดียวกัน โปรแกรม Word จัดตำแหน่งข้อความและขึ้นหน้าเองตามกติกาของ Word

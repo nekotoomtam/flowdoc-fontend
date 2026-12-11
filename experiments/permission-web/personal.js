@@ -1332,7 +1332,7 @@ async function mountInvitations(spaces,settings,login){
       const guide=destination(undefined,'เปิดคู่มือ API','link');
       guide.href='/guide.html?'+new URLSearchParams({company});guide.classList.add('workspace-related-link');
       const intro=node('section','','integration-intro');
-      if(context.isOwner&&workspace?.workspaceId)mountWorkspaceApiKeys(content,workspace.workspaceId,company,node,guide);
+      if(context.isOwner&&workspace?.workspaceId)mountWorkspaceApiKeys(content,workspace.workspaceId,node,guide);
       else intro.append(guide);
       intro.append(heading('โครงเอกสารที่เผยแพร่'));
       content.append(intro);
@@ -1463,14 +1463,14 @@ async function mountInvitations(spaces,settings,login){
   document.addEventListener('visibilitychange',()=>void refreshAccess());
 }
 
-function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
+function mountWorkspaceApiKeys(content,workspaceId,node,guide){
   const base='/api/workspaces/'+encodeURIComponent(workspaceId)+'/api-keys';
+  const keyLabel='กุญแจ API ของพื้นที่ทำงาน (Workspace API Key)';
   const permissions=[
     ['list','ดูรายการและสรุปคลัง'],
     ['read','ดูรายละเอียดโครง'],
     ['versions','ดูรุ่นที่เผยแพร่'],
-    ['schema','อ่านโครงสร้างข้อมูล'],
-    ['render','สร้าง PDF']
+    ['schema','อ่านโครงสร้างข้อมูล']
   ];
   const actionsById=new Map(permissions);
   const section=node('section','','workspace-keys'),list=node('div','','key-list'),feedback=node('p','','key-feedback');
@@ -1600,7 +1600,7 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
       templateIds:item?.templateIds??(documents.some(doc=>doc.id===selected)?[selected]:[]),
       actions:item?.actions??['list']
     };
-    const title=item?'แก้สิทธิ์ของกุญแจ':'สร้าง Workspace API Key';
+    const title=item?'แก้ไขสิทธิ์ของกุญแจ API':`สร้าง ${keyLabel}`;
     function setup(){
       const {body,status}=bodyWithStatus();
       const field=node('label','ชื่อการเชื่อมต่อ','key-value'),name=node('input');
@@ -1676,10 +1676,10 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
   }
   function receipt(item){
     const {body,status}=bodyWithStatus();
-    body.append(node('p','FlowDoc แสดงกุญแจลับครั้งเดียว คัดลอกไปเก็บในระบบหลังบ้านของ EzySuite','key-note'));
-    body.append(displayField('Workspace API Key',receiptKey,status),displayField('Tag UUID',item.tagUuid,status));
-    body.append(node('p','ใน EzySuite ให้ใช้ Workspace API Key สำหรับ Authorization: Bearer และ Tag UUID สำหรับ x-flowdoc-tag','muted'),status);
-    present('นำค่าไปตั้งใน EzySuite',body,[
+    body.append(node('p','ระบบแสดงค่ากุญแจ API ครั้งเดียว โปรดจัดเก็บอย่างปลอดภัยในระบบที่เชื่อมต่อ','key-note'));
+    body.append(displayField(keyLabel,receiptKey,status));
+    body.append(node('p','ส่งกุญแจในส่วนหัว Authorization ในรูปแบบ Bearer <API_KEY>','muted'),status);
+    present('ตั้งค่าการเชื่อมต่อ API',body,[
       action('ทดสอบการเชื่อมต่อ',()=>test(item,true)),
       action('เสร็จแล้ว',close,'primary')
     ],'ขั้น 3 จาก 3 · คัดลอกค่า');
@@ -1689,19 +1689,18 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
     body.classList.add('key-test-body');
     const input=node('input');
     input.type='password';input.autocomplete='off';input.spellcheck=false;input.required=true;
-    input.setAttribute('aria-label','Workspace API Key');
-    const label=node('label','Workspace API Key','key-value');label.append(input);
+    input.setAttribute('aria-label',keyLabel);
+    const label=node('label',keyLabel,'key-value');label.append(input);
     const choices=node('fieldset','','key-choices key-test-operations');
     choices.append(node('legend','เลือกคำสั่งทดสอบ'));
     const requests=[
-      {id:'list',access:'list',title:'รายการโครงเอกสาร',path:'/flowdoc/v1/templates?limit=10'},
-      {id:'summary',access:'list',title:'สรุปคลังโครงเอกสาร',path:'/flowdoc/v1/template-catalog/summary?include=statusCounts,categoryCounts'},
+      {id:'list',access:'list',title:'รายการโครงเอกสาร',path:'/flowdoc/v1/templates/search',body:{limit:10}},
+      {id:'summary',access:'list',title:'ภาพรวมคลังโครงเอกสาร',path:'/flowdoc/v1/template-catalog/summary'},
       {id:'read',access:'read',title:'ดูรายละเอียดโครง',suffix:''},
       {id:'versions',access:'versions',title:'ดูรุ่นที่เผยแพร่',suffix:'/versions'},
-      {id:'schema',access:'schema',title:'อ่านโครงสร้างข้อมูล',suffix:'/schema'},
-      {id:'render',access:'render',title:'สร้าง PDF',suffix:'/render'}
+      {id:'schema',access:'schema',title:'อ่านโครงสร้างข้อมูล',suffix:'/schema'}
     ].filter(option=>item.actions.includes(option.access));
-    for(const entry of requests)choices.append(checkOption(entry.id,entry.title,entry.id!=='render'||requests.length===1));
+    for(const entry of requests)choices.append(checkOption(entry.id,entry.title,true));
     const testDocuments=documents.filter(doc=>item.templateIds.includes(doc.id));
     const target=node('label','โครงที่จะทดสอบ','key-value key-test-document');
     const select=node('select');select.setAttribute('aria-label','โครงที่จะทดสอบ');
@@ -1709,94 +1708,52 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
     for(const doc of testDocuments)select.add(new Option(doc.name,doc.id));
     const version=node('small','','muted');target.append(select,version);
     const results=node('ul','','key-test-results');results.setAttribute('aria-live','polite');
-    const renderInput=node('section','','key-test-render');
-    const renderHint=node('p','','key-test-hint');renderHint.setAttribute('role','status');
-    const advanced=node('details'),advancedTitle=node('summary','ดูหรือแก้ข้อมูล JSON');
-    const payload=node('textarea');payload.rows=7;payload.spellcheck=false;payload.autocomplete='off';
-    payload.setAttribute('aria-label','ข้อมูลทดสอบ PDF');
-    advanced.append(advancedTitle,payload);
-    let sampleVersion=null;
-    function sampleValues(fields,missing){
-      const entries=[];
-      for(const field of fields.filter(field=>field.required)){
-        let value;
-        if(field.type==='number')value=1;
-        else if(field.type==='image'){missing.add(field.key);continue;}
-        else if(field.type==='link')value={type:'url',value:'https://example.com'};
-        else if(field.type==='array')value=[sampleValues(field.items??[],missing)];
-        else if(field.type==='area'){
-          const format=field.formats?.find(candidate=>candidate.data?.length)??field.formats?.[0];
-          value=format?[{format:format.format,data:sampleValues(format.data??[],missing)}]:[];
-        }else value='ตัวอย่าง';
-        entries.push([field.key,value]);
-      }
-      return Object.fromEntries(entries);
-    }
-    const sample=action('สร้างข้อมูลตัวอย่าง',lockOperation(status,async()=>{
-      const doc=select.value;
-      if(!doc)return;
-      renderHint.textContent='กำลังอ่านช่องข้อมูลของรุ่นที่ API ใช้อยู่…';
-      const query=new URLSearchParams({company,templateId:doc});
-      const response=await fetch('/guide/schema-example?'+query,{
-        credentials:'same-origin',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)
-      }).catch(()=>null);
-      const schema=response?.ok?await response.json().catch(()=>null):null;
-      if(!schema||!Number.isSafeInteger(schema.version)||!Array.isArray(schema.sections)||!schema.sections.length){
-        renderHint.textContent='เตรียมข้อมูลตัวอย่างไม่สำเร็จ ลองอีกครั้งหรือวางข้อมูล JSON';return;
-      }
-      const missing=new Set();
-      const data=sampleValues(schema.data??[],missing);
-      const sections=schema.sections.map((section,index)=>({
-        sectionKey:section.sectionKey,instanceKey:'test-'+(index+1),data:sampleValues(section.data,missing),
-        ...(section.header?{header:sampleValues(section.header,missing)}:{}),
-        ...(section.footer?{footer:sampleValues(section.footer,missing)}:{})
-      }));
-      payload.value=JSON.stringify({data,sections},null,2);sampleVersion=schema.version;
-      renderHint.textContent=missing.size?'มีช่องรูปภาพที่ต้องใช้ข้อมูลเพิ่ม · '+[...missing].join(', '):
-        'ข้อมูลตัวอย่างพร้อม · รุ่น '+schema.version;
-    }));
-    renderInput.append(node('h3','ข้อมูลสำหรับสร้าง PDF'),sample,renderHint,advanced);
     const prompt=node('div','','key-test-context');
-    prompt.append(node('strong',item.name),node('p','ทดสอบด้วยกุญแจและ Tag UUID ของการเชื่อมต่อนี้','muted'));
+    prompt.append(node('strong',item.name),node('p','ทดสอบการยืนยันตัวตนด้วยกุญแจ API ของการเชื่อมต่อนี้','muted'));
     body.append(prompt);
     if(!fromReceipt)body.append(label);
-    body.append(choices,target,renderInput,status,results);
+    body.append(choices,target,status,results);
     const checked=()=>new Set(Array.from(choices.querySelectorAll('input:checked'),choice=>choice.value));
     function sync(){
       const selected=checked(),needsDocument=requests.some(entry=>entry.suffix!==undefined&&selected.has(entry.id));
-      target.hidden=!needsDocument;renderInput.hidden=!selected.has('render');
+      target.hidden=!needsDocument;
       const doc=testDocuments.find(candidate=>candidate.id===select.value);
       version.textContent=doc?documentDetails(doc):'';
-      sample.disabled=!doc;
     }
     choices.addEventListener('change',sync);
     select.addEventListener('change',()=>{
-      payload.value='';sampleVersion=null;renderHint.textContent='';results.replaceChildren();status.textContent='';sync();
+      results.replaceChildren();status.textContent='';sync();
     });
-    payload.addEventListener('input',()=>{sampleVersion=null;renderHint.textContent='ข้อมูลที่แก้ด้วยตัวเอง';});
     function failed(response,code){
       if(response.status===401)return 'กุญแจไม่ถูกต้องหรือถูกเพิกถอน';
-      if(code==='TAG_NOT_ALLOWED')return 'กุญแจใช้กับ Tag UUID หรือ Workspace นี้ไม่ได้';
+      if(code==='WORKSPACE_MISMATCH')return 'กุญแจ API ใช้งานไม่ได้กับพื้นที่ทำงานนี้';
       if(response.status===403)return 'กุญแจไม่มีสิทธิ์สำหรับคำสั่งนี้';
       if(response.status===404)return 'โครงนี้อยู่นอกขอบเขตของกุญแจ';
       if(response.status===409)return 'ยังไม่มีรุ่นเผยแพร่ที่ API ใช้งานได้';
-      if(code==='IMAGE_UPLOAD_REQUIRED')return 'โครงนี้ต้องใช้รูปภาพเพิ่มเติม';
-      if(response.status===422)return 'ข้อมูลทดสอบไม่ตรงกับโครงหรือรุ่นที่ API ใช้';
-      if(response.status===429)return 'ระบบกำลังสร้าง PDF เต็ม ลองอีกครั้งได้';
       if(response.status===503)return 'คำสั่งนี้ยังทำงานไม่ได้ชั่วคราว';
       return 'HTTP '+response.status;
     }
     function jsonResult(entry,data,doc){
       if(entry.id==='list'){
-        if(!Array.isArray(data?.items))return {message:'ข้อมูลรายการตอบกลับไม่ตรงกับที่คาดไว้'};
+        if(!Array.isArray(data?.items)||(data.nextCursor!==null&&typeof data.nextCursor!=='string')){
+          return {message:'ข้อมูลรายการตอบกลับไม่ตรงกับที่คาดไว้'};
+        }
         if(!data.items.length)return {message:'กุญแจใช้ได้ · ยังไม่พบโครงในขอบเขตที่ตั้งไว้'};
-        if(data.items.some(row=>!item.templateIds.includes(row.templateId)))return {message:'รายการที่ได้ต่างจากขอบเขตที่เปิดอยู่ กรุณาโหลดหน้ากุญแจใหม่'};
+        if(data.items.some(row=>!item.templateIds.includes(row?.templateId)))return {message:'รายการที่ได้ต่างจากขอบเขตที่เปิดอยู่ กรุณาโหลดหน้ากุญแจใหม่'};
         return {passed:true,message:'พบ '+data.items.length+' โครงในหน้านี้'+(data.nextCursor?' · มีหน้าถัดไป':'')};
       }
-      if(entry.id==='summary'&&Number.isSafeInteger(data?.statusCounts?.total)&&Array.isArray(data.categoryCounts)){
-        const total=data.statusCounts.total;
-        return total===item.templateIds.length?{passed:true,message:'พบ '+total+' โครงในคลัง'}:
-          {message:'สรุปพบ '+total+' โครง · ขอบเขตที่เปิดอยู่มี '+item.templateIds.length+' โครง'};
+      if(entry.id==='summary'){
+        const {total,published,unpublished}=data??{};
+        const counts=[total,published,unpublished];
+        if(counts.some(count=>!Number.isSafeInteger(count)||count<0)||Object.keys(data).length!==counts.length||
+          published+unpublished!==total){
+          return {message:'ข้อมูลภาพรวมตอบกลับไม่ตรงกับที่คาดไว้'};
+        }
+        if(total!==item.templateIds.length){
+          return {message:'ผลรวมพบ '+total+' โครง · ขอบเขตที่เปิดอยู่มี '+item.templateIds.length+' โครง'};
+        }
+        return {passed:true,message:'โครงทั้งหมด '+total+' · เผยแพร่แล้ว '+published+
+          ' · ยังไม่เผยแพร่ '+unpublished};
       }
       if(data?.templateId!==doc?.id)return;
       if(entry.id==='read'&&typeof data?.name==='string'&&Number.isSafeInteger(data.draftRevision)){
@@ -1809,11 +1766,10 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
         return {passed:true,message:'โครงสร้างข้อมูลรุ่น '+data.apiVersion+' · '+data.sections.length+' ส่วน'};
       }
     }
-    function report(entry,doc,success,message,download){
+    function report(entry,doc,success,message){
       const row=node('li','','key-test-result');row.dataset.result=success?'pass':'fail';row.dataset.operation=entry.id;
       const name=node('div','','key-test-result-heading');name.append(node('strong',entry.title),node('span',success?'ผ่าน':'ยังไม่ผ่าน','key-test-result-status'));
       row.append(name,node('p',(entry.suffix!==undefined&&doc?doc.name+' · ':'')+message,'muted'));
-      if(download)row.append(download);
       results.append(row);
       return Number(success);
     }
@@ -1823,44 +1779,49 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
       if(!key||!operations.length){status.textContent='ระบุกุญแจและเลือกคำสั่งอย่างน้อยหนึ่งรายการ';return;}
       const doc=testDocuments.find(candidate=>candidate.id===select.value);
       if(operations.some(entry=>entry.suffix!==undefined)&&!doc){status.textContent='เลือกโครงที่ต้องการทดสอบ';return;}
-      let renderBody;
-      if(selected.has('render')){
-        try{
-          const body=JSON.parse(payload.value);
-          if(!Array.isArray(body?.sections)||!body.sections.length)throw Error();
-          renderBody=JSON.stringify(body);
-        }catch{status.textContent='สร้างข้อมูลตัวอย่างหรือวาง JSON ที่มี sections ก่อนสร้าง PDF';return;}
-      }
       input.value='';
       results.replaceChildren();
+      const authorization='Bearer '+key;
+      const requestOptions={credentials:'omit',redirect:'error',cache:'no-store'};
+      status.textContent='กำลังตรวจสอบกุญแจ API ของการเชื่อมต่อนี้';
+      try{
+        const verification=await fetch(base+'/'+encodeURIComponent(item.id)+'/verify',{
+          ...requestOptions,method:'POST',credentials:'same-origin',
+          headers:{Authorization:authorization},signal:AbortSignal.timeout(12000)
+        });
+        if(verification.status!==204){
+          const issue=await verification.json().catch(()=>null);
+          if(issue?.code==='API_KEY_VERIFICATION_FAILED'){
+            status.textContent='กุญแจ API ไม่ตรงกับการเชื่อมต่อนี้ หรือถูกเพิกถอน';
+          }else if(verification.status===401){
+            status.textContent='เข้าสู่ระบบอีกครั้งเพื่อตรวจสอบกุญแจ API';
+          }else if(verification.status===403){
+            status.textContent='คุณไม่มีสิทธิ์ตรวจสอบกุญแจ API ของพื้นที่ทำงานนี้';
+          }else{
+            status.textContent='ระบบไม่สามารถยืนยันกุญแจ API ได้';
+          }
+          return;
+        }
+      }catch(error){
+        status.textContent=error.name==='TimeoutError'?'รอผลตรวจสอบกุญแจเกินเวลาที่กำหนด':'ติดต่อ FlowDoc ไม่สำเร็จ';
+        return;
+      }
       let passed=0;
       for(const entry of operations){
         status.textContent='กำลังทดสอบ · '+entry.title;
-        const render=entry.id==='render';
+        const requestBody=entry.body;
         const path=entry.path??'/flowdoc/v1/templates/'+encodeURIComponent(doc.id)+entry.suffix;
         const url=new URL(path,location.origin);url.searchParams.set('workspaceId',workspaceId);
         try{
           const response=await fetch(url.pathname+url.search,{
-            ...(render?{method:'POST',body:renderBody}:{}),
-            headers:{Authorization:'Bearer '+key,'x-flowdoc-tag':item.tagUuid,...(render?{'Content-Type':'application/json'}:{})},
-            credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(render?120000:12000)
+            ...requestOptions,
+            ...(requestBody===undefined?{}:{method:'POST',body:JSON.stringify(requestBody)}),
+            headers:{Authorization:authorization,...(requestBody===undefined?{}:{'Content-Type':'application/json'})},
+            signal:AbortSignal.timeout(12000)
           });
           if(!response.ok){
             const issue=await response.json().catch(()=>null);
             report(entry,doc,false,failed(response,issue?.code));
-          }else if(render){
-            const file=await response.blob();
-            const receivedVersion=Number(response.headers.get('X-FlowDoc-Version'));
-            const valid=file.type==='application/pdf'&&Number.isSafeInteger(receivedVersion)&&receivedVersion>0&&await file.slice(0,5).text()==='%PDF-';
-            if(!valid){report(entry,doc,false,'ผลที่ได้ยังยืนยันว่าเป็น PDF ของรุ่นนี้ไม่ได้');continue;}
-            const warnings=Number(response.headers.get('X-FlowDoc-Warnings'));
-            const download=action('ดาวน์โหลด PDF ทดสอบ',()=>{
-              const address=URL.createObjectURL(file);
-              const link=node('a');link.href=address;link.download='flowdoc-test-v'+receivedVersion+'.pdf';link.click();
-              setTimeout(()=>URL.revokeObjectURL(address),1000);
-            });
-            const changed=sampleVersion!==null&&sampleVersion!==receivedVersion?' · ข้อมูลตัวอย่างมาจากรุ่น '+sampleVersion:'';
-            passed+=report(entry,doc,true,'สร้าง PDF สำเร็จ · รุ่น '+receivedVersion+(warnings>0?' · คำเตือน '+warnings:'')+changed,download);
           }else{
             const detail=jsonResult(entry,await response.json().catch(()=>null),doc);
             passed+=report(entry,doc,detail?.passed===true,detail?.message??'ข้อมูลตอบกลับไม่ตรงกับคำสั่ง');
@@ -1871,25 +1832,25 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
       status.scrollIntoView({block:'nearest'});
     }),'primary');
     sync();
-    present('ทดสอบการเชื่อมต่อ',body,[action(fromReceipt?'กลับไปคัดลอกค่า':'ปิด',fromReceipt?()=>receipt(item):close),run],'Workspace API Key');
+    present('ทดสอบการเชื่อมต่อ',body,[action(fromReceipt?'กลับไปคัดลอกค่า':'ปิด',fromReceipt?()=>receipt(item):close),run],keyLabel);
   }
   function revoke(item){
     const {body,status}=bodyWithStatus();
-    body.append(node('p','เมื่อเพิกถอน “'+item.name+'” คำขอของ EzySuite ที่ใช้กุญแจนี้จะถูกปฏิเสธ'),status);
+    body.append(node('p','เมื่อเพิกถอน “'+item.name+'” ระบบจะปฏิเสธคำขอใหม่ที่ใช้กุญแจ API นี้'),status);
     const confirm=action('ยืนยันเพิกถอน',lockOperation(status,async()=>{
       const response=await fetch(base+'/'+encodeURIComponent(item.id),{method:'DELETE'});
       if(!response.ok){status.textContent=apiError(response.status);return;}
       remember({...item,revokedAt:true});close();feedback.textContent='เพิกถอนกุญแจแล้ว';
       void load(false);
     }),'workspace-danger');
-    present('เพิกถอน Workspace API Key',body,[action('ยกเลิก',close),confirm]);
+    present(`เพิกถอน ${keyLabel}`,body,[action('ยกเลิก',close),confirm]);
   }
   function listHeader(){
     const header=node('div','','key-list-header');
-    const text=node('div');text.append(node('h3','กุญแจสำหรับ EzySuite'),node('p','เลือกโครง ให้สิทธิ์ แล้วทดสอบการเชื่อมต่อ','muted'));
+    const text=node('div');text.append(node('h3',keyLabel),node('p','เลือกโครง ให้สิทธิ์ แล้วทดสอบการเชื่อมต่อ','muted'));
     const actions=node('div','','key-list-actions');
     actions.append(guide);
-    if(documents.length)actions.append(action('สร้าง Workspace API Key',()=>configure(),'primary'));
+    if(documents.length)actions.append(action(`สร้าง ${keyLabel}`,()=>configure(),'primary'));
     header.append(text,actions);
     return header;
   }
@@ -1909,7 +1870,8 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
       const groupTitle=node(isRevoked?'summary':'div','','key-group-title');
       groupTitle.append(node(isRevoked?'strong':'h4',label),node('span',String(keys.length),'key-group-count'));group.append(groupTitle);
       for(const item of keys){
-        const hasScope=Boolean(item.templateIds.length&&item.actions.length);
+        const supportedActions=item.actions.filter(id=>actionsById.has(id));
+        const hasScope=Boolean(item.templateIds.length&&supportedActions.length);
         const card=node('article','','key-card');
         const row=node('div','','key-card-row'),identity=node('div','','key-card-identity');
         const title=node('div','','key-card-title');
@@ -1918,7 +1880,7 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
         title.append(node('h5',item.name),badge);
         const meta=node('p','','key-card-meta');
         meta.append(node('code',(item.keyPrefix||'')+'••••••••'));
-        if(!isRevoked)meta.append(node('span',hasScope?item.templateIds.length+' โครง · '+item.actions.length+' สิทธิ์':'เพิ่มโครงและสิทธิ์เพื่อเริ่มใช้งาน'));
+        if(!isRevoked)meta.append(node('span',hasScope?item.templateIds.length+' โครง · '+supportedActions.length+' สิทธิ์':'เพิ่มโครงและสิทธิ์เพื่อเริ่มใช้งาน'));
         identity.append(title,meta);
         if(!isRevoked&&hasScope){
           const used=node('ul','','key-card-documents');
@@ -1936,12 +1898,9 @@ function mountWorkspaceApiKeys(content,workspaceId,company,node,guide){
         }
         const details=node('details','','key-card-details');
         const detailBody=node('div','','key-details-body');
-        details.append(node('summary',isRevoked?'ขอบเขตเดิมและ Tag UUID':'ขอบเขตและการจัดการ'),detailBody);
-        detailBody.append(describeKeyScope(item.templateIds,item.actions));
+        details.append(node('summary',isRevoked?'ขอบเขตสิทธิ์เดิม':'ขอบเขตและการจัดการ'),detailBody);
+        detailBody.append(describeKeyScope(item.templateIds,supportedActions));
         if(hasScope&&!isRevoked)detailBody.append(node('p','ใช้สิทธิ์ชุดนี้กับทุกโครงที่แสดง','key-scope-hint'));
-        const copyFeedback=node('p','','key-feedback');
-        copyFeedback.setAttribute('role','status');
-        detailBody.append(displayField('Tag UUID',item.tagUuid,copyFeedback),copyFeedback);
         const manage=node('div','','key-card-manage');
         manage.append(details);
         if(!isRevoked)manage.append(action('เพิกถอน',()=>revoke(item),'key-remove'));
@@ -3044,18 +3003,11 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .key-test-context p{margin:2px 0 0;font-size:13px}
     .key-test-operations{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 8px}
     .key-test-document{margin-top:12px}
-    .key-test-document select,.key-test-render textarea{width:100%;min-height:40px;padding:7px 10px;border:1px solid var(--control-line);border-radius:8px;background:var(--ui-panel);color:var(--ui-content-ink);font:inherit}
-    .key-test-render{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--surface-subtle)}
-    .key-test-render h3{margin:0 0 8px;font-size:15px}
-    .key-test-render summary{cursor:pointer;color:var(--action);font-weight:600}
-    .key-test-render textarea{display:block;margin-top:8px;resize:vertical;font:13px/1.5 ui-monospace,Consolas,monospace}
-    .key-test-hint{color:var(--muted);margin:8px 0;font-size:13px;overflow-wrap:anywhere}
-    .key-test-hint:empty{margin-bottom:4px}
+    .key-test-document select{width:100%;min-height:40px;padding:7px 10px;border:1px solid var(--control-line);border-radius:8px;background:var(--ui-panel);color:var(--ui-content-ink);font:inherit}
     .key-test-results{display:grid;gap:8px;padding:0;margin:14px 0 0;list-style:none}
     .key-test-result{padding:9px 12px;border:1px solid var(--line);border-radius:9px;overflow-wrap:anywhere}
     .key-test-result-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
     .key-test-result p{margin:4px 0 0;font-size:13px}
-    .key-test-result button{margin-top:6px}
     .key-test-result-status{padding:2px 7px;border-radius:6px;font-size:12px;font-weight:650;background:var(--warning-bg);color:var(--warning)}
     .key-test-result[data-result=pass] .key-test-result-status{background:var(--active-version-bg);color:var(--active-version)}
     @media(max-width:470px){.key-test-operations{grid-template-columns:minmax(0,1fr)}}

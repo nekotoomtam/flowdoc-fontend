@@ -33,9 +33,11 @@ export async function showPublishedApi(stage:HTMLElement,item:{templateId:string
       const link=document.createElement('a');link.href=url;link.download=item.docKey+'.v'+version+'.postman_collection.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     };
     if(example.images.length){const image=add('a','ดาวน์โหลดรูปตัวอย่าง');image.href='/'+postmanImage;image.download=postmanImage;}
-    for(const [title,body] of [['ข้อมูลที่ส่ง',JSON.stringify(example.payload,null,2)],['คำสั่ง cURL',postmanCurl(contract,example,address,true)],['โครงข้อมูลของรุ่นนี้',JSON.stringify(contract,null,2)]]){
-      const details=add('details',''),summary=document.createElement('summary'),pre=document.createElement('pre');
-      summary.textContent=title;pre.textContent=body;details.append(summary,pre);
-    }
+    const payload=add('details','');payload.open=true;
+    const label=document.createElement('summary'),json=document.createElement('pre');
+    label.textContent='ข้อมูลที่กรอก';json.textContent=JSON.stringify(example.payload,null,2);
+    payload.append(label,json);
+    const details=add('details',''),summary=document.createElement('summary'),pre=document.createElement('pre');
+    summary.textContent='คำสั่ง cURL';pre.textContent=postmanCurl(contract,example,address,true);details.append(summary,pre);
   }catch{status.textContent='อ่านโครงรุ่น '+version+' ไม่สำเร็จ';add('button','ลองอีกครั้ง').onclick=()=>showPublishedApi(stage,item,version,active,back);}
 }

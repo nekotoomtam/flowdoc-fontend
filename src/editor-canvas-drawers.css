@@ -113,6 +113,7 @@ body.paper-authoring #editor.canvas-drawer-stage>#editor-properties-panel{border
 
 body.paper-authoring #editor.canvas-docked-stage:not([hidden]){
   --left-docked-width:clamp(200px,17vw,244px);
+  --left-docked-inset:12px;
   --right-docked-width:clamp(240px,20vw,310px);
   grid-template:
     "toolbar toolbar toolbar" auto
@@ -138,21 +139,30 @@ body.paper-authoring #editor.canvas-docked-stage>.paper-toolbar{
 .build-left-tabs{display:inline-flex;align-items:center;gap:3px}
 #editor.canvas-docked-stage>.build-left-tabs{
   grid-area:left-tabs;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
-  align-items:stretch;gap:0;min-width:0;padding:0 8px;
-  background:var(--ui-panel,var(--surface));border-inline-end:1px solid var(--control-line);
-  border-block-end:1px solid var(--line)
+  position:relative;align-items:stretch;gap:2px;min-width:0;min-height:37px;
+  padding:6px calc(var(--left-docked-inset) + 3px) 3px;
+}
+#editor.canvas-docked-stage>.build-left-tabs::before{
+  content:"";position:absolute;inset:3px var(--left-docked-inset) 0;
+  background:color-mix(in srgb,var(--ui-panel,var(--surface)) 52%,var(--workspace));
+  border:1px solid var(--line);border-radius:8px;pointer-events:none;
 }
 #editor.canvas-docked-stage>.build-left-tabs>button{
-  display:flex;justify-content:center;align-items:center;gap:6px;min-width:0;
-  min-height:37px;margin:0 0 -1px;padding:5px 3px;border:0;border-radius:0;
-  border-block-end:2px solid transparent;background:transparent;color:var(--muted);
-  font-size:13px;font-weight:600;white-space:nowrap;box-shadow:none
+  position:relative;display:flex;justify-content:center;align-items:center;gap:6px;
+  min-width:0;min-height:28px;margin:0;padding:2px 3px;border:1px solid transparent;border-radius:5px;
+  background:transparent;color:var(--muted);font-size:13px;font-weight:600;white-space:nowrap;box-shadow:none;
 }
-#editor.canvas-docked-stage>.build-left-tabs>button:hover{background:var(--surface-subtle);color:var(--ink)}
+#editor.canvas-docked-stage>.build-left-tabs>button:hover{
+  background:var(--surface-subtle);color:var(--ui-content-ink,var(--ink));
+}
 #editor.canvas-docked-stage>.build-left-tabs>button[aria-selected=true]{
-  border-block-end-color:var(--selection-edge);color:var(--selection-text);font-weight:700
+  background:var(--ui-panel,var(--surface));border-color:var(--selection-border);
+  color:var(--selection-text);font-weight:700;
 }
-#editor.canvas-docked-stage>.build-left-tabs>button:focus-visible{outline-offset:-4px}
+#editor.canvas-docked-stage>.build-left-tabs>button:focus-visible{outline-offset:-2px}
+@media(forced-colors:active){
+  #editor.canvas-docked-stage>.build-left-tabs>button[aria-selected=true]{border-color:Highlight;color:Highlight}
+}
 #editor.canvas-docked-stage #build-panels.canvas-drawer-controls>[data-panel=paper]{
   display:inline-flex;order:1;width:auto;font-size:12px;font-weight:600;
 }
@@ -182,6 +192,20 @@ body.paper-authoring #editor.canvas-docked-stage>#editor-add-panel[data-drawer-o
 }
 .build-left-tabs [data-panel=add] .drawer-glyph::before{width:11px;height:1.5px}
 .build-left-tabs [data-panel=add] .drawer-glyph::after{width:1.5px;height:11px}
+
+@media(min-width:801px){
+  /* Draw one surface across the switcher and its interchangeable content. */
+  body.paper-authoring #editor.canvas-docked-stage:has(>.build-left-tabs:not([hidden]))::before{
+    content:"";grid-area:left-tabs-start / left-tabs-start / tree-end / tree-end;
+    background:var(--ui-panel,var(--surface));border-inline-end:1px solid var(--control-line);
+    pointer-events:none;
+  }
+  body.paper-authoring #editor.canvas-docked-stage>:is(#editor-add-panel,#editor-tree-panel)[data-drawer-open]{
+    padding-inline:var(--left-docked-inset) calc(var(--left-docked-inset) + 1px);
+    background:transparent;border-inline-end:0;
+  }
+  #editor.canvas-docked-stage>#editor-tree-panel>.structure-tools{margin-block-start:0}
+}
 
 @media(max-width:800px){
   body.paper-authoring #editor.canvas-docked-stage:not([hidden]){

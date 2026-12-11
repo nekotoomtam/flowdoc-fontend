@@ -9,6 +9,24 @@ const section={sectionId:'s'};
 function blank(){
   return {book:{defaultPageLayoutId:'p'},styles:{body:{font:{kind:'library',weight:400},fontSize:{value:9,unit:'pt'},lineHeightPt:12}},globalSchema:empty(),sections:[{id:'s',inputSchema:empty(),source:{kind:'blank'}}]};
 }
+test('inserts a two-column layout at the section anchor using its page width',()=>{
+  const definition=blank();
+  definition.pageLayouts={p:{page:{size:'Letter',orientation:'landscape',
+    margin:{left:{value:48,unit:'pt'},right:{value:24,unit:'pt'}}}}};
+  const heading=applyStructureChange(definition,{kind:'node',at:section,type:'text-block'});
+  const originalTable=applyStructureChange(heading.definition,{kind:'node',at:section,type:'table'});
+  const preset=applyStructureChange(originalTable.definition,{
+    kind:'node',at:section,type:'table',tablePreset:'two-columns',
+    position:{anchor:heading.selection.nodeId,side:'after'},
+  });
+  const graph=preset.definition.sections[0].source.fragment;
+  assert.deepEqual(graph.rootIds,[heading.selection.nodeId,preset.selection.nodeId,originalTable.selection.nodeId]);
+  const widths=id=>graph.nodes[id].columns.map(column=>column.width.value);
+  assert.deepEqual(widths(preset.selection.nodeId),[360,360]);
+  assert.deepEqual(widths(originalTable.selection.nodeId),[90,90]);
+  assert.equal(graph.nodes[preset.selection.nodeId].props.borderStyle,'none');
+});
+
 test('merged header cell keeps content and column placement when split again',()=>{
   let d=blank();
   d.sections[0].header={inputSchema:empty(),fragment:{rootIds:[],nodes:{}}};

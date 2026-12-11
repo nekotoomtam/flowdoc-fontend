@@ -1447,6 +1447,7 @@ function variableScopes(item:Outline){
   return scopes;
 }
 const variableGroups=new Map<Schema,HTMLElement>();
+const variableTargets=new Map<Schema,Map<string,Outline[]>>();
 let contextVariables:HTMLElement;
 function variableGroup(schema:Schema,scope:string,label:string,at?:Ref){
   const container=element('details');container.className='scope';container.open=true;
@@ -1458,7 +1459,8 @@ function variableGroup(schema:Schema,scope:string,label:string,at?:Ref){
     const list=element('ul');
     for(const [key,definition] of Object.entries(current.fields)){
       const path=base+key,li=element('li');
-      const field=button(key+' · '+(definition.formula?'ผลรวม':definition.type),()=>{
+      const count=variableTargets.get(current)?.get(key)?.length??0;
+      const field=button(key+' · '+(definition.formula?'ผลรวม':definition.type)+' · '+count+' จุด',()=>{
         variables.querySelector('[aria-current=true]')?.removeAttribute('aria-current');
         field.setAttribute('aria-current','true');
         value.textContent=label+' › '+path+' · '+definition.type;
@@ -1468,6 +1470,8 @@ function variableGroup(schema:Schema,scope:string,label:string,at?:Ref){
         }
       });
       field.className='variable-field';
+      field.setAttribute('aria-label',key+' · '+(definition.formula?'ผลรวม':definition.type));
+      field.setAttribute('aria-description','ใช้ '+count+' จุด');
       field.dataset.variableScope=scope;field.dataset.variablePath=path;
       li.append(field);
       if(definition.items)li.append(fields(definition.items,path+'[].'));
@@ -1486,7 +1490,18 @@ function variableGroup(schema:Schema,scope:string,label:string,at?:Ref){
   return container;
 }
 function drawDefinitionVariables(){
-  variableGroups.clear();
+  variableGroups.clear();variableTargets.clear();
+  for(const item of outlines.values()){
+    const source=boundSource(item);
+    if(!source)continue;
+    const scope=variableScopes(item).find(scope=>scope.scope===source.scope);
+    if(!scope)continue;
+    let fields=variableTargets.get(scope.schema);
+    if(!fields)variableTargets.set(scope.schema,fields=new Map());
+    const targets=fields.get(source.key);
+    if(targets)targets.push(item);
+    else fields.set(source.key,[item]);
+  }
   const groups:HTMLElement[]=[variableGroup(draft.definition.globalSchema,'global','ทั้งเอกสาร',roots[0].ref)];
   for(const [index,root] of roots.entries()){
     const section=element('section');section.className='variable-section';section.dataset.sectionId=root.id;
@@ -1541,19 +1556,14 @@ function focusPaper(item:Outline){
   if(bounds.top<Math.max(0,toolbar?.bottom??0)+8||bounds.bottom>window.innerHeight-8)
     target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
 }
-const lastBinding=new WeakMap<Schema,Map<string,string>>();
 function showBindingTargets(schema:Schema,key:string,label:string){
-  const candidates=[...outlines.values()].filter(item=>{
-    const source=boundSource(item);
-    return source?.key===key&&variableScopes(item).some(s=>s.scope===source.scope&&s.schema===schema);
-  });
-  const current=candidates.find(item=>item===selection)??candidates.find(item=>refKey(item.ref)===lastBinding.get(schema)?.get(key));
-  if(current||candidates.length===1){focusPaper(current??candidates[0]);return;}
+  const candidates=variableTargets.get(schema)?.get(key)??[];
+  if(candidates.length===1){focusPaper(candidates[0]);return;}
   q('binding-inspector').hidden=false;
   q('binding-name').textContent=label;
   q<HTMLButtonElement>('binding-name').disabled=true;
   q('binding-return').hidden=true;
-  q('binding-targets').replaceChildren(...(candidates.length?candidates.map(item=>button(outlinePath(item),()=>focusPaper(item))):
+  q('binding-targets').replaceChildren(...(candidates.length?candidates.map((item,index)=>button('จุดที่ '+(index+1)+' · '+outlinePath(item),()=>focusPaper(item))):
     [element('p','ยังไม่มีจุดที่ผูกบนกระดาษ')]));
 }
 q('binding-name').addEventListener('click',()=>{if(selection&&boundSource(selection))focusPaper(selection);});
@@ -1576,10 +1586,6 @@ function drawVariables(item:Outline){
     .map(({schema,scope,label})=>variableGroup(schema,scope,label)));
   if(selected){
     const scope=scopes.find(scope=>scope.scope===selected.scope);
-    if(scope){
-      const seen=lastBinding.get(scope.schema)??new Map<string,string>();
-      seen.set(selected.key,refKey(item.ref));lastBinding.set(scope.schema,seen);
-    }
     const group=scope&&variableGroups.get(scope.schema);
     const field=group&&[...group.querySelectorAll<HTMLButtonElement>('[data-variable-path]')]
       .find(control=>control.dataset.variablePath===selected.key);
@@ -3174,6 +3180,14 @@ function showActions(item:Outline){
         control.title=layoutAction.textContent??'';
         quick.append(control);
       }
+    }
+    if(item.node&&item.parent?.type==='section'&&item.section.source.fragment?.rootIds.includes(item.id)&&
+      item.node.props?.verticalAlign!=='bottom'){
+      const twoColumns=button('เพิ่มสองคอลัมน์ด้านล่าง',()=>tryStage({
+        kind:'node',at:item.parent!.ref,type:'table',tablePreset:'two-columns',position:{anchor:item.id,side:'after'},
+      }));
+      twoColumns.disabled=isSaving||hasConflict;
+      quick.append(twoColumns);
     }
     for(const layout of layoutControls){
       const control=button(layout.textContent??'',()=>{groups.edit.open=false;layout.click();});
@@ -5944,6 +5958,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
   }
 }
 let trialDefinition:Definition|undefined;
+let trialTemplateId:string|null;
 let trialVersion='',issuePreviewId:string|undefined;
 let printAccurate=false,previewHasBlankMarkers=false;
 const printLayout=q<HTMLButtonElement>('preview-print-layout');
@@ -6146,7 +6161,8 @@ function openPreview(){
   }
   if(reuseCurrentTrial){if((!preview||!issuePreviewId)&&!pendingPreview)trialForm?.refresh();return;}
   disposePreviewWorker();clearEditingPages();renderedTrial=undefined;trialStructureHasFormulas=requiresServiceFields(draft.definition);
-  trialVersion=version;trialDefinition=draft.definition;trialBase=undefined;
+  const retained=!recoveryTrial&&trialDefinition&&trialTemplateId===templateId?trialForm?.draftValues():undefined;
+  trialVersion=version;trialDefinition=draft.definition;trialTemplateId=templateId;trialBase=undefined;
   formSelection=undefined;q('trial-location').textContent='';
   printAccurate=false;updatePreviewView(false);
   trialForm?.dispose();closePaperEdit();
@@ -6191,7 +6207,7 @@ function openPreview(){
       }
     }
   },(key,label)=>{void locateFormField(key,label);},sample?{data:sample.data,sections:hasRecords?[records[recordIndex]]:records,images:recoveryTrial?.images??draft.importImages}:undefined,
-  ()=>workerActive?24:80,setWaitingPaperField);
+  ()=>workerActive?24:80,setWaitingPaperField,retained);
 }
 let previewIssueRequest:AbortController|undefined;
 function clearPreviewIssue(){

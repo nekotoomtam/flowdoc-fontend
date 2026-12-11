@@ -49,7 +49,7 @@ async function fileBytes(file:File){
   for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
   return btoa(binary);
 }
-export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string,waitingOnForm?:boolean)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],pendingTail:()=>TrialTailEdit|undefined)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages},inputDelay=()=>80,onInvalid=()=>{}){
+export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string,waitingOnForm?:boolean)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],pendingTail:()=>TrialTailEdit|undefined)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages},inputDelay=()=>80,onInvalid=()=>{},retained?:ReadonlyMap<string,string>){
   const fieldName=paperFieldNames(definition);
   const error=node('p');error.className='trial-error';error.setAttribute('role','alert');
   let editVersion=0,structureVersion=0,bindings=new Map<string,HTMLTextAreaElement>(),running=false;
@@ -63,6 +63,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   const sampleImageId=crypto.randomUUID();
   let sampleFile:File|undefined;
   const valueOf=(input:HTMLTextAreaElement)=>paperValue?.input===input?paperValue.value:input.value;
+  const draftInputIds=new WeakMap<HTMLInputElement|HTMLTextAreaElement,string>();
   function flushPaperValue(write=true){
     window.clearTimeout(paperIdleTimer);paperIdleTimer=undefined;
     const pending=paperValue,focus=pendingPaperLayout;
@@ -149,7 +150,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       },
     };
   }
-  function fields(schema:Schema,sectionLabel='',headingLevel?:string,values:SampleData={}){
+  function fields(schema:Schema,sectionLabel='',headingLevel?:string,values:SampleData={},owner?:string[]){
     const element=node('div');element.className='trial-fields';
     const controls=new Map<string,Control>();
     const computedInputs=new Map<string,'quantity'|'unit'>();
@@ -160,6 +161,15 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     }
     for(const [key,field] of Object.entries(schema.fields)){
       const result=fieldControl(key,field,fieldName(schema,key),sectionLabel,headingLevel,computedInputs.get(key),values[key]);
+      if(owner&&(field.type==='string'||field.type==='number')){
+        const input=result.element.querySelector<HTMLInputElement|HTMLTextAreaElement>('textarea,input[type=number]');
+        if(input){
+          const identity=JSON.stringify([...owner,key,field.type]);
+          const value=retained?.get(identity);
+          if(value!==undefined)input.value=value;
+          draftInputIds.set(input,identity);
+        }
+      }
       if(!['area','array'].includes(field.type)){
         result.element.dataset.fieldName=fieldName(schema,key);
         result.element.title=key;
@@ -321,7 +331,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       return value;
     }};
   }
-  const global=fields(definition.globalSchema,'',undefined,initial?.data);
+  const global=fields(definition.globalSchema,'',undefined,initial?.data,['global']);
   const uses=initial?initial.sections.map(seed=>{
     const section=definition.sections.find(item=>item.sectionKey===seed.sectionKey);
     if(!section)throw Error('ไม่พบ Section ของรายการในโครง');
@@ -329,8 +339,12 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   }):definition.sections.map(section=>({section,seed:undefined}));
   let serial=0;
   const instanceKeys=new Set(uses.flatMap(use=>use.seed?[use.seed.instanceKey]:[]));
+  const sectionUseCounts=new Map<string,number>();
   function sectionUse(section:Definition['sections'][number],seed?:ImportedRecord){
     const ordinal=++serial;
+    const occurrence=(sectionUseCounts.get(section.id)??0)+1;
+    sectionUseCounts.set(section.id,occurrence);
+    const owner=[section.id,seed?.instanceKey??String(occurrence)];
     let instanceKey=seed?.instanceKey;
     if(!instanceKey){
       let suffix=ordinal;
@@ -339,8 +353,9 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       instanceKeys.add(instanceKey);
     }
     const label=section.label||section.sectionKey;
-    const data=fields(section.inputSchema,label,undefined,seed?.data),header=section.header&&fields(section.header.inputSchema,label,undefined,seed?.header),
-      footer=section.footer&&fields(section.footer.inputSchema,label,undefined,seed?.footer);
+    const data=fields(section.inputSchema,label,undefined,seed?.data,[...owner,'section']);
+    const header=section.header&&fields(section.header.inputSchema,label,undefined,seed?.header,[...owner,'header']);
+    const footer=section.footer&&fields(section.footer.inputSchema,label,undefined,seed?.footer,[...owner,'footer']);
     const wrapper=node('div');wrapper.append(data.element);
     if(header&&Object.keys(section.header!.inputSchema.fields).length)wrapper.append(details('ตัวแปรหัวกระดาษ',header.element));
     if(footer&&Object.keys(section.footer!.inputSchema.fields).length)wrapper.append(details('ตัวแปรท้ายกระดาษ',footer.element));
@@ -535,6 +550,14 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   return {
     refresh,
     flushPaperValue,
+    draftValues(){
+      const values=new Map<string,string>();
+      for(const input of form.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('textarea,input[type=number]')){
+        const id=draftInputIds.get(input);
+        if(id)values.set(id,input instanceof HTMLTextAreaElement?valueOf(input):input.value);
+      }
+      return values;
+    },
     setFormulaResults(results:{instanceKey:string;values:Record<string,number>}[]){
       const values=new Map(results.map(r=>[r.instanceKey,r.values]));
       sections.forEach(section=>{

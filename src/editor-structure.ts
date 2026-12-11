@@ -42,7 +42,7 @@ export type Definition = {nodeModelVersion:number;book:{defaultPageLayoutId:stri
 export type Ref = {sectionId:string;formatId?:string;band?:'header'|'footer';nodeId?:string;part?:string};
 export type FrameGeometry=Pick<NonNullable<DocNode['props']>,'width'|'height'|'minHeight'|'padding'|'border'>;
 export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:string;format:string}
-  | {kind:'format';at:Ref;key:string} | {kind:'node';at:Ref;type:string;source?:{scope:string;key:string};imageFrame?:{width:number;height:number;declare?:boolean};pageField?:'current'|'total'|'sectionTotal';position?:{anchor:string;side:'before'|'after'}}
+  | {kind:'format';at:Ref;key:string} | {kind:'node';at:Ref;type:string;tablePreset?:'two-columns';source?:{scope:string;key:string};imageFrame?:{width:number;height:number;declare?:boolean};pageField?:'current'|'total'|'sectionTotal';position?:{anchor:string;side:'before'|'after'}}
   | {kind:'tag-style';at:Ref;style:InlineStyle} | {kind:'remove-tag';at:Ref}
   | {kind:'paragraph-style';at:Ref;styleId:string}
   | {kind:'paragraph-parts';at:Ref;parts:Inline[]}
@@ -329,7 +329,7 @@ export function structureOrder(definition:Definition,at:Ref){
   };
   return {ids,index:ids.indexOf(id),up:check(-1),down:check(1)};
 }
-function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:string},pageField?:'current'|'total'|'sectionTotal',position?:{anchor:string;side:'before'|'after'}):Ref {
+function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:string},pageField?:'current'|'total'|'sectionTotal',position?:{anchor:string;side:'before'|'after'},tablePreset?:'two-columns'):Ref {
   const {section,host,node,fragment,format}=resolve(def,at);
   if(type==='table-row'){
     if(node?.type!=='table'||!fragment||!plainTable(host,fragment,node))return fail('เพิ่มแถวตรงนี้ได้เฉพาะตารางที่ไม่มีแถววนหรือเซลล์ผสาน');
@@ -353,8 +353,21 @@ function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:str
     next.props={source,width:pt(120),height:pt(60)};
   }
   if(type==='table-of-contents')next.props={textStyleId:Object.keys(def.styles)[0],scope:{kind:'section'}} as DocNode['props'];
-  if(type==='table')Object.assign(next,{props:{headerRowCount:0,repeatHeaderRows:false},
-    columns:[{width:pt(90)},{width:pt(90)}],rowIds:[makeRow(def,f,2)]});
+  if(type==='table'){
+    let width=90;
+    if(tablePreset){
+      if(node||at.band||format)return fail('สองคอลัมน์วางได้ในเนื้อหา Section');
+      const page=def.pageLayouts?.[section.pageLayoutId??def.book.defaultPageLayoutId]?.page;
+      const [short,long]=paperSizes[page?.size??'A4']??paperSizes.A4;
+      const available=(page?.orientation==='landscape'?long:short)
+        -widthPoints(page?.margin?.left,0)-widthPoints(page?.margin?.right,0);
+      if(!Number.isFinite(available)||available<=4*defaultCellPadding)
+        return fail('ระยะขอบกระดาษเหลือพื้นที่ไม่พอสำหรับสองคอลัมน์');
+      width=available/2;
+    }
+    Object.assign(next,{props:{headerRowCount:0,repeatHeaderRows:false,...(tablePreset?{borderStyle:'none'}:{})},
+      columns:[{width:pt(width)},{width:pt(width)}],rowIds:[makeRow(def,f,2)]});
+  }
   f.nodes[next.id]=next;
   if(position){
     const list=cell?.childIds??f.rootIds;
@@ -892,7 +905,7 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
         key(change.source.key,target.fields);target.fields[change.source.key]={type:'image',required:false};
       }
     }
-    selection=addNode(def,change.at,change.type,change.source,change.pageField,change.position);
+    selection=addNode(def,change.at,change.type,change.source,change.pageField,change.position,change.tablePreset);
     if(frame){const props=resolve(def,selection).node!.props!;props.width=pt(frame.width);props.height=pt(frame.height);}
   }else if(change.kind==='column-boundary'){
     const {columns,index}=layoutColumn(def,change.at);

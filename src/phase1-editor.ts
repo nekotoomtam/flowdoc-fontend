@@ -85,6 +85,8 @@ const editorApi=company?'/api/companies/'+encodeURIComponent(company)+'/drafts':
 const editorLibraryLink=q<HTMLAnchorElement>('editor-library-link');
 const compactWorkbench=matchMedia('(max-width:800px)');
 const buildPanels=q('build-panels').querySelectorAll<HTMLButtonElement>('button[data-panel]');
+const editorAddPanel=q('editor-add-panel');
+const editorAddToggle=q<HTMLButtonElement>('build-add-panel');
 if(paperAuthoring){
   document.body.classList.add('paper-authoring');
   const header=document.querySelector<HTMLElement>('.editor-title')!;
@@ -1809,9 +1811,11 @@ function refreshDraftControls(){
 function refreshButtons(){
   refreshDraftControls();
   if(cellTextAdd){
-    q('cell-text-palette').hidden=!!draft.readOnly;
+    const unavailable=!!draft.readOnly||accessLost;
+    if(unavailable)buildDrawers?.close('add');
+    editorAddPanel.hidden=editorAddToggle.hidden=unavailable;
     const tile=q<HTMLButtonElement>('add-cell-text');
-    tile.disabled=isSaving||hasConflict||!!draft.readOnly||accessLost;
+    tile.disabled=isSaving||hasConflict||unavailable;
     if(tile.disabled)cellTextAdd.cancel();
   }
   if(isSaving||hasConflict||draft.readOnly||accessLost){
@@ -3841,8 +3845,8 @@ function fitView(mode:'width'|'page'){
 q('zoom-fit').addEventListener('click',()=>fitView('page'));
 q('zoom-width').addEventListener('click',()=>fitView('width'));
 const workspace=paperViewport.closest<HTMLElement>('.workspace')!;
-cellTextAdd=paperAuthoring?mountCellTextAdd(paper,q<HTMLButtonElement>('add-cell-text'),{
-  enabled:()=>Boolean(draft)&&canUsePaperCommands()&&!editor.hidden&&!editor.inert&&!workspace.inert&&!paper.hidden,
+cellTextAdd=paperAuthoring?mountCellTextAdd(paper,editorAddPanel,q<HTMLButtonElement>('add-cell-text'),{
+  enabled:()=>Boolean(draft)&&canUsePaperCommands()&&!editor.hidden&&!editor.inert&&!workspace.inert&&!paper.hidden&&!editorAddPanel.inert,
   start(){
     if(!finishPaperLiteral(true))return false;
     closePaperContext();closeInlineEditor();closePaperParagraph();

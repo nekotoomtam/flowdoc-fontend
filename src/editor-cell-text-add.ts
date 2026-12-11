@@ -9,7 +9,7 @@ type Hooks = {
   place: (change: Change) => void;
 };
 
-export function mountCellTextAdd(paper: HTMLElement, tile: HTMLButtonElement, hooks: Hooks) {
+export function mountCellTextAdd(paper: HTMLElement, panel: HTMLElement, tile: HTMLButtonElement, hooks: Hooks) {
   const viewport = paper.parentElement!;
   const guide = document.createElement('span');
   guide.id = 'cell-text-drop-guide';
@@ -150,6 +150,8 @@ export function mountCellTextAdd(paper: HTMLElement, tile: HTMLButtonElement, ho
   viewport.addEventListener('scroll', refreshGuide, { passive: true });
   window.addEventListener('resize', refreshGuide, { passive: true });
   window.addEventListener('blur', () => setMode());
-  new MutationObserver(() => { if (paper.hidden) setMode(); }).observe(paper, { attributeFilter: ['hidden'] });
+  const visibility = new MutationObserver(() => { if (mode && !hooks.enabled()) setMode(); });
+  visibility.observe(paper, { attributeFilter: ['hidden'] });
+  visibility.observe(panel, { attributeFilter: ['inert', 'hidden'] });
   return { cancel: () => setMode(), refreshGuide };
 }

@@ -8,7 +8,7 @@ export function mountPaperTextToolbar(
 ) {
   const gap = 6;
   const editor = viewport.closest<HTMLElement>('#editor')!;
-  const drawers = [...editor.querySelectorAll<HTMLElement>('#editor-tree-panel, #editor-properties-panel')];
+  const drawers = [...editor.querySelectorAll<HTMLElement>('#editor-tree-panel, #editor-add-panel, #editor-properties-panel')];
   let frame = 0;
   bar.classList.add('paper-text-toolbar');
 

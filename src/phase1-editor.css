@@ -1229,13 +1229,6 @@ body.paper-authoring #editor .paper-controls button{min-height:29px;padding:3px 
 }
 body.paper-authoring #editor #tag-tools:not([data-expanded]){display:none}
 body.paper-authoring #editor .definition-viewport{width:100%;box-sizing:border-box}
-.paper-build-stage{display:contents}
-.paper-build-stage:has(>.cell-text-palette:not([hidden])){
-  display:grid;grid-template-columns:auto minmax(0,1fr);flex:1;min-width:0;min-height:0
-}
-.cell-text-palette{
-  padding:6px;background:var(--surface-subtle);border-inline-end:1px solid var(--line)
-}
 .cell-text-palette button{
   display:grid;justify-items:center;align-content:center;gap:1px;min-height:48px;padding:5px 7px;
   font-size:12px;cursor:grab;user-select:none

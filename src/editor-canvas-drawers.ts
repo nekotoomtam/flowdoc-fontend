@@ -1,6 +1,6 @@
 import './editor-canvas-drawers.css';
 
-type DrawerKey = 'tree'|'properties';
+type DrawerKey = 'tree'|'add'|'properties';
 type Drawer = {key:DrawerKey; panel:HTMLElement; toggle:HTMLButtonElement};
 type Dock = {paper:HTMLElement; capturePosition:()=>()=>void; focusPaper:()=>void};
 
@@ -20,7 +20,7 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     toggle.prepend(icon);
     return {key,panel,toggle};
   });
-  const order = narrow.matches ? [] : drawers.map(({key}) => key);
+  const order:DrawerKey[] = narrow.matches ? [] : ['tree','properties'];
   stage.classList.add('canvas-drawer-stage','canvas-docked-stage');
   nav.classList.add('canvas-drawer-controls');
   stage.prepend(ruler);
@@ -31,7 +31,7 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     const restore=initial ? undefined : dock.capturePosition();
     const last = order.at(-1);
     stage.dataset.panel = last ?? 'paper';
-    dock.paper.inert=Boolean(last)&&narrow.matches;
+    dock.paper.inert=Boolean(last)&&last!=='add'&&narrow.matches;
     for(const {key,panel,toggle} of drawers) {
       const open = order.includes(key);
       panel.inert = !open;
@@ -63,10 +63,13 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
   }
   function open(key:DrawerKey, keyboard=false) {
     const entry = drawers.find(d=>d.key===key);
-    if(!entry || entry.panel.hidden) return;
+    if(!entry || entry.panel.hidden || entry.toggle.hidden) return;
     if(narrow.matches) order.splice(0);
-    const i=order.indexOf(key);
-    if(i>=0)order.splice(i,1);
+    else for(const other of drawers){
+      if(other.panel.dataset.drawerSide!==entry.panel.dataset.drawerSide)continue;
+      const i=order.indexOf(other.key);
+      if(i>=0)order.splice(i,1);
+    }
     order.push(key);paint();
     if(keyboard) entry.panel.focus({preventScroll:true});
   }
@@ -102,5 +105,5 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     event.preventDefault();
   });
   paint(true);
-  return {open,closeAll};
+  return {open,close,closeAll};
 }

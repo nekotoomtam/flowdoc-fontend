@@ -1020,6 +1020,7 @@ function card(item: TemplateSummary) {
   element.dataset.docKey=item.docKey;
   element.dataset.templateId=item.templateId;
 
+  const surface=text('div','','card-main');
   const open = document.createElement('button');
   open.type = 'button';
   open.className = 'card-open';
@@ -1032,15 +1033,15 @@ function card(item: TemplateSummary) {
   const paper = document.createElement('span');
   paper.className = 'paper';
   paper.innerHTML = paperIcon; // Constant icon. Database fields are rendered as text.
-  paper.append(text('span', 'ยังไม่มีภาพตัวอย่าง'));
   const edition=workspaceCardCovers&&coverEdition(item);
   if(edition){
     const fallback=paper.cloneNode(true) as HTMLElement;
     fallback.classList.add('card-cover-fallback');
-    fallback.querySelector('span')!.textContent='กำลังโหลดภาพ';
+    fallback.setAttribute('aria-hidden','true');
     thumbnail.append(fallback);
   }
-  const cover=phase1&&(!company||item.canRead)&&covers.find(c=>c.templateId===item.templateId&&c.revision===item.revision);
+  paper.append(text('span', 'ยังไม่มีภาพตัวอย่าง'));
+  const cover=!edition&&phase1&&(!company||item.canRead)&&covers.find(c=>c.templateId===item.templateId&&c.revision===item.revision);
   thumbnail.append(paper);
   if(cover){
     const image=new Image();
@@ -1067,7 +1068,7 @@ function card(item: TemplateSummary) {
   if(versions?.versions.length){
     const latest=versions.versions[0],active=versions.pinned??latest;
     caption.replaceChildren(text('span',item.name,'card-title'),text('span',versionStatus(active,latest),'meta'));
-    if(versions.canCompare){
+    if(!edition&&versions.canCompare){
       void firstPage('/api/editor-phase1/drafts/'+encodeURIComponent(item.templateId),versions,active).then(p=>{
         const sheet=paperView(p,3,()=>{}).querySelector('svg')!;
         // Each thumbnail and detail sheet has its own glyph definitions.
@@ -1082,10 +1083,11 @@ function card(item: TemplateSummary) {
     caption.append(text('span','เปิดภาพตัวอย่างไม่ได้','card-cover-status'));
     element.classList.add('with-card-cover');
     element.dataset.coverKind=edition.kind;
-    workspaceCardCovers!.add(element,item.templateId,company||null,edition);
+    workspaceCardCovers!.add(element,surface,item.templateId,company||null,edition);
   }
   if(!open.disabled)caption.append(text('span','ดูรายละเอียด →','card-link'));
   open.append(thumbnail, caption);
+  surface.append(open);
 
   const menu = document.createElement('details');
   menu.className = 'menu';
@@ -1108,7 +1110,7 @@ function card(item: TemplateSummary) {
       toggle.focus();
     }
   };
-  element.append(open);
+  element.append(surface);
   if(!open.disabled&&!item.readOnly&&canOpenDraftPreview(item)){
     const previewActions=text('div','','card-preview-actions');
     previewActions.append(button('เปิด Preview',()=>openEditor(item,'preview')));

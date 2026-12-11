@@ -220,9 +220,18 @@ body:has(#editor:not([hidden])) #save-structure{inline-size:9.25rem;max-inline-s
 .paper-command-list button{display:block;text-align:left;width:100%;border:0;background:var(--surface)}
 .paper-command-list button:hover,.paper-command-list button:focus-visible{background:var(--selection)}
 .paper-command-list p{margin:6px 8px}
-#paper-path{display:flex;gap:4px;align-items:center;overflow:auto;scrollbar-width:none;min-height:25px;margin-bottom:6px}
-#paper-path button{border:0;background:var(--selection);color:var(--selection-text);max-width:165px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;padding:3px 6px;flex:none}
-#paper-path span{color:var(--muted)}
+#paper-path ol{list-style:none;margin:0;padding:0}
+#paper-path button{border:0;background:var(--selection);color:var(--selection-text);max-inline-size:100%;min-block-size:24px;font-size:12px;padding:3px 6px}
+#paper-path-near{display:flex;flex-wrap:wrap;gap:4px}
+#paper-path-near li{min-inline-size:0;max-inline-size:100%}
+#paper-path-near button{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#paper-path:has(#paper-path-full[open]) #paper-path-near{display:none}
+#paper-path-summary{padding:4px 2px;min-block-size:24px;box-sizing:border-box;font-size:12px;color:var(--action);cursor:pointer}
+#paper-path #paper-path-list{display:grid;gap:4px;max-block-size:min(36dvh,240px);overflow:auto;overscroll-behavior:contain;padding:3px}
+#paper-path-list li{min-inline-size:0}
+#paper-path-list :is(button,span){display:block;white-space:normal;overflow-wrap:anywhere;text-align:start}
+#paper-path-list [aria-current]{padding:3px 6px;font-size:12px;font-weight:600}
+#paper-path :is(button,summary):focus-visible,#paper-selection:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 #paper-selection span{display:inline-block;border-radius:4px;background:var(--selection);color:var(--selection-text);margin-right:6px;padding:2px 5px}
 #paper-order{display:flex;align-items:center;gap:6px 8px;height:36px;border-top:1px solid var(--line);margin-top:7px;padding-top:6px;color:var(--ui-content-ink);font-size:12px}
 #paper-order strong{flex:none}
@@ -256,9 +265,6 @@ body:has(#editor:not([hidden])) #save-structure{inline-size:9.25rem;max-inline-s
 #paper .definition-line:has(.definition-rule[aria-current=true]) .spacing-guide,#paper .spacing-guide:hover{background:var(--paper-spacing-bg)}
 #paper.show-guides .definition-table>table{outline:1px solid var(--paper-field-guide);outline-offset:-1px}
 #paper.show-guides .definition-table>table>tbody>tr>td{box-shadow:inset 0 0 0 1px var(--paper-field-wash)}
-#paper.show-guides .definition-table>.definition-table-handle{opacity:1;pointer-events:auto;right:2px;top:1px;background:var(--paper-field-bg);font-size:9px;z-index:2}
-#paper.show-guides .definition-table:has([aria-current=true])>table{outline:2px solid var(--paper-field-edge)}
-#paper.show-guides .definition-table:has([aria-current=true])>.definition-table-handle{background:var(--paper-field-ink);color:var(--paper-field-on-edge)}
 #paper.show-guides td:has(>.definition-cell-control[aria-current=true]){box-shadow:inset 0 0 0 2px var(--paper-field-edge)!important}
 @media(max-width:950px){.paper-controls{flex-wrap:wrap;justify-content:flex-end}.paper-toolbar p{max-width:24ch}}
 #paper-layout-summary{display:none;margin:0 0 6px;color:var(--muted);font-size:12px}
@@ -410,11 +416,10 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 .api-heading p{margin:6px 0}
 .api-heading p code{margin-inline-end:10px;overflow-wrap:anywhere}
 .api-heading p span,.api-example>p{color:var(--muted)}
-.api-body{display:grid;grid-template-columns:minmax(230px,1fr) minmax(0,1.4fr);gap:18px;margin-top:20px}
+.api-body{margin-top:20px}
 .api-body>section,.api-published{min-width:0;border:1px solid var(--line);border-radius:8px;padding:12px}
-.api-scopes details{padding:6px 0;border-block-end:1px solid var(--line)}
-.api-scopes ul,.api-example ul{padding-inline-start:1.3rem}
-.api-scopes li span,.api-example li span{margin-inline-start:7px;color:var(--muted)}
+.api-example ul{padding-inline-start:1.3rem}
+.api-example li span{margin-inline-start:7px;color:var(--muted)}
 .api-panel summary{cursor:pointer;color:var(--active-version)}
 .api-panel pre{background:var(--surface-subtle);border-radius:6px;padding:10px;overflow:auto;max-height:24rem;font-size:13px}
 .api-panel code{overflow-wrap:anywhere}
@@ -436,7 +441,6 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 .api-panel>details>div{padding-top:8px}
 .api-request .api-notice{align-self:center;margin:0;color:var(--active-version)}
 .api-notice:empty{display:none}
-@media(max-width:680px){.api-body{grid-template-columns:minmax(0,1fr)}}
 #paper .definition-block[data-kind=page-break]{border-top:1px dashed var(--paper-guide);margin-top:6px}
 @media(min-width:801px){
   .trial-paper-tools{position:sticky;top:var(--editor-title-height,80px)}
@@ -489,7 +493,6 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 /* A deeply nested selection must stay inside the inspector column. */
 #editor .selection-inspector{grid-template-columns:minmax(0,1fr)}
 .selection-inspector>*,.selection-inspector #paper-edit-tools>*,.selection-inspector #variables{min-width:0;max-width:100%;box-sizing:border-box}
-.selection-inspector #paper-path{overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:thin}
 .selection-inspector #paper-actions,.selection-inspector #paper-order{height:auto;min-height:34px;flex-wrap:wrap}
 .selection-inspector #paper-actions{position:relative}
 .selection-inspector #paper-actions details{position:static}
@@ -553,7 +556,7 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 }
 #paper .definition-band-header .header-edge:focus-visible{outline:2px solid var(--paper-field-edge);outline-offset:-2px}
 #paper .definition-band-header .definition-band:has(>.header-edge[aria-current=true])::after{
-  content:'';position:absolute;inset:0;z-index:1;pointer-events:none;outline:2px solid var(--paper-field-edge);outline-offset:calc(6 * var(--sheet-pt))
+  content:'';position:absolute;inset:0;z-index:1;pointer-events:none;outline:2px solid var(--paper-field-edge)
 }
 
 .tree-row button[data-kind]{display:flex;align-items:center;gap:5px;min-height:26px}
@@ -587,7 +590,7 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 .inspector-scroll #binding-inspector{border:0;border-radius:0;padding:9px 12px}
 .inspector-scroll #binding-name,.inspector-scroll #binding-return{display:inline-block;max-width:100%;margin:2px 3px 0 0;font-size:13px}
 @media(min-width:801px){
-  :is(main:has(#editor:not([hidden])),body[data-editor-opening] main){padding-bottom:5px}
+  :where(body:not(.library-paper)) :is(main:has(#editor:not([hidden])),body[data-editor-opening] main){padding-bottom:5px}
   #editor{height:calc(100dvh - var(--workbench-top,72px) - 5px);min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
   #editor>.panel,#editor>.selection-inspector{box-sizing:border-box;height:100%;min-height:0;align-self:stretch}
   #editor>.panel:first-child{display:flex;flex-direction:column}
@@ -640,12 +643,20 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 #paper.show-guides .definition-table>table>tbody>tr>td{box-shadow:inset 0 0 0 1px var(--paper-field-guide)}
 #paper.show-guides .definition-inline:not([aria-current=true]){outline:1px dotted var(--paper-guide);outline-offset:-1px}
 #paper.show-guides .definition-token:not([aria-current=true]){outline:1px solid var(--paper-field-guide);outline-offset:-1px}
-#paper.show-guides .node-selected-frame:not(.node-drop,.node-drag-source){outline:2px solid var(--selection-edge);outline-offset:-1px}
-#paper:not(.show-handles) :is(.definition-table-handle,.definition-text>.definition-marker:not(.fixed-spacer),.definition-format>.definition-control,.definition-cell-control,.definition-row):not(:focus-visible){opacity:0;pointer-events:none}
+#paper.show-guides .node-selected-frame:not(.node-drop,.node-drag-source){
+  outline:2px var(--paper-selection-outline,solid) var(--selection-edge);
+  outline-offset:var(--paper-selection-offset,-1px)
+}
+#paper .definition-table.node-selected-frame{--paper-selection-offset:2px}
+#paper tr.node-selected-frame{--paper-selection-outline:dashed}
+#paper td.node-selected-frame{--paper-selection-outline:none}
+#paper .definition-token.node-selected-frame{--paper-selection-offset:1px}
+#paper:not(.show-handles) :is(.definition-text>.definition-marker:not(.fixed-spacer),.definition-format>.definition-control):not(:focus-visible),
+#paper:not(.show-handles) :is(.definition-table-handle,.definition-cell-control,.definition-row):not(:focus-visible){opacity:0;pointer-events:none}
 .node-tools>button:first-child,.node-tools>.node-caption{box-sizing:border-box;max-width:clamp(105px,18vw,230px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.35}
 .node-tools>button:first-child{min-height:28px;padding:4px 8px;background:var(--selection)}
 .node-tools>.node-caption{padding:3px 6px;font-size:12px;font-weight:600}
-#paper.show-guides tr.node-selected-frame:not(.node-drop,.node-drag-source){outline-style:dashed;background-color:color-mix(in srgb,var(--paper-field-edge) 5%,transparent)}
+#paper.show-guides tr.node-selected-frame:not(.node-drop,.node-drag-source){background-color:color-mix(in srgb,var(--paper-field-edge) 5%,transparent)}
 #paper .definition-columns>[data-kind=column]{pointer-events:auto;cursor:pointer}
 #paper:not(.show-handles) .definition-columns>[data-kind=column]>.definition-control[aria-current=true]:not(:focus-visible){opacity:0;pointer-events:none}
 .column-insert{touch-action:none;cursor:grab}.node-tools.column-placing{opacity:.12;pointer-events:none}
@@ -665,6 +676,7 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
   display:grid;align-items:center;height:100dvh;min-height:0;max-height:100dvh;
   overflow:hidden;scrollbar-gutter:auto;padding:6px
 }
+@media(max-width:64px){.library-paper-cover #editor .definition-viewport{padding:2px}}
 .library-paper-cover .workspace #paper{min-width:0;min-height:0;width:100%;padding:0}
 .library-paper-cover #paper .definition-sheet{overflow:hidden;box-shadow:none}
 .library-paper-cover #paper :is(.definition-band-hit,.definition-area-tools,.empty-authoring-paper){display:none}
@@ -778,8 +790,8 @@ body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
 #paper .structure-ruler{position:absolute;z-index:4;box-sizing:border-box;width:5px;border:solid var(--paper-field-edge);border-width:1px 0 1px 2px;pointer-events:none}
 #paper .structure-ruler span{position:absolute;bottom:100%;left:0;white-space:nowrap;background:var(--paper-field-ink);color:var(--paper-field-on-edge);border-radius:4px;padding:2px 6px;font:12px/1.4 sans-serif}
 #paper .ruler-target{outline:1px solid var(--paper-field-edge);outline-offset:-1px}
-#editor #paper .definition-body .definition-row{left:auto;right:100%;top:0;opacity:1;pointer-events:auto;white-space:nowrap;z-index:6}
-#editor #paper .definition-section:has(.format-workspace-nav) .definition-table>.definition-table-handle{z-index:6;top:auto;bottom:100%;right:0;pointer-events:auto;opacity:1}
+body:not(.paper-authoring) #editor #paper .definition-body .definition-row{left:auto;right:100%;top:0;opacity:1;pointer-events:auto;white-space:nowrap;z-index:6}
+body:not(.paper-authoring) #editor #paper .definition-section:has(.format-workspace-nav) .definition-table>.definition-table-handle{z-index:6;top:auto;bottom:100%;right:0;pointer-events:auto;opacity:1}
 
 .definition-body-frame{position:absolute;pointer-events:none;border-inline:calc(.5 * var(--sheet-pt)) solid #000}
 
@@ -887,7 +899,7 @@ body > #draft-recovery a{display:inline-block;margin-top:.75rem;color:var(--acti
 }
 
 /* Build scroll areas and menus use the shared editor theme. */
-body:not(.library-paper) #editor :is(#tree,.inspector-scroll,.definition-viewport,.definition-body,#paper-path,.paper-command-list,.node-layer-menu,.format-choices),
+body:not(.library-paper) #editor :is(#tree,.inspector-scroll,.definition-viewport,.definition-body,#paper-path-list,.paper-command-list,.node-layer-menu,.format-choices),
 #visual-definition-dialog .visual-form-body {
   scrollbar-width:thin;
   scrollbar-color:color-mix(in srgb,var(--ui-content-ink) 42%,transparent) transparent;
@@ -1099,7 +1111,7 @@ body:not(.library-paper) #editor #tree {
   }
 }
 @media(forced-colors:active) {
-  body:not(.library-paper) #editor :is(#tree,.inspector-scroll,.definition-viewport,.definition-body,#paper-path,.paper-command-list,.node-layer-menu,.format-choices),
+  body:not(.library-paper) #editor :is(#tree,.inspector-scroll,.definition-viewport,.definition-body,#paper-path-list,.paper-command-list,.node-layer-menu,.format-choices),
   #visual-definition-dialog .visual-form-body {
     scrollbar-color:auto;
   }
@@ -1200,8 +1212,44 @@ body.paper-authoring #editor:not(.canvas-drawer-stage):not([data-panel=propertie
 body.paper-authoring #editor .paper-toolbar{min-height:34px;gap:6px;padding-block:2px}
 body.paper-authoring #editor .paper-toolbar h2{display:none}
 body.paper-authoring #editor .paper-controls button{min-height:29px;padding:3px 7px}
+#paper-aids{display:flex;gap:4px}
+#paper-aids button{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.paper-toggle-mark{
+  position:relative;flex:none;box-sizing:border-box;width:12px;height:12px;
+  border:1px solid currentColor;border-radius:3px
+}
+[aria-pressed=true]>.paper-toggle-mark::after{
+  content:"";position:absolute;top:0;left:3px;width:3px;height:6px;
+  border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)
+}
+.paper-controls .paper-selection-caption{
+  max-width:min(38vw,230px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  padding:3px 7px;border:1px solid var(--selection-border);border-radius:5px;
+  background:var(--selection);color:var(--selection-text);font-size:12px;font-weight:600
+}
 body.paper-authoring #editor #tag-tools:not([data-expanded]){display:none}
 body.paper-authoring #editor .definition-viewport{width:100%;box-sizing:border-box}
+/* Give table, row and cell controls separate edges so the first and last cells cannot cover them. */
+body.paper-authoring #paper .definition-table>.definition-table-handle{top:auto;bottom:100%;z-index:4}
+body.paper-authoring #paper .definition-table td>.definition-row{left:auto;right:100%;z-index:4}
+body.paper-authoring #paper .definition-table td>.definition-cell-control{
+  display:grid;place-items:center;box-sizing:border-box;inline-size:16px;block-size:16px;
+  margin:0;padding:0;font-size:0
+}
+body.paper-authoring #paper .definition-cell-control::before{
+  content:"";box-sizing:border-box;inline-size:9px;block-size:8px;border:1px solid currentColor;border-radius:1px
+}
+body.paper-authoring #paper :is(.definition-table-handle,.definition-row,.definition-cell-control)[aria-current=true]{
+  background:var(--paper-field-ink);color:var(--paper-field-on-edge)
+}
+body.paper-authoring #paper :is(.definition-table-handle,.definition-row,.definition-cell-control):focus-visible{
+  outline:2px solid var(--focus);outline-offset:1px;z-index:7
+}
+body.paper-authoring #paper .definition-table:is(:hover,.node-selected-frame,:has(.node-selected-frame))>.definition-table-handle,
+body.paper-authoring #paper .definition-table tr:is(:hover,.node-selected-frame,:has(.node-selected-frame))>td>.definition-row,
+body.paper-authoring #paper .definition-table td:is(:hover,.node-selected-frame,:has(.node-selected-frame))>.definition-cell-control{
+  opacity:1;pointer-events:auto
+}
 body.paper-authoring .definition-section-tools{margin-block:2px 5px}
 body.paper-authoring #paper [data-author-inline=text]{cursor:text}
 body.paper-authoring #paper [data-author-inline=field-ref]{cursor:pointer}
@@ -1209,7 +1257,8 @@ body.paper-authoring #paper [data-author-inline]:focus-visible{
   outline:2px solid var(--paper-field-edge);outline-offset:1px;
 }
 body.paper-authoring #paper:not(.show-guides) .node-selected-frame:not(.node-drop,.node-drag-source){
-  outline:2px solid var(--selection-edge);outline-offset:-1px;
+  outline:2px var(--paper-selection-outline,solid) var(--selection-edge);
+  outline-offset:var(--paper-selection-offset,-1px)
 }
 body.paper-authoring #paper:not(.show-guides) .definition-band-hit:not(:is(:hover,:focus-visible,[aria-current=true])){
   border-color:transparent;background:transparent;
@@ -1217,8 +1266,8 @@ body.paper-authoring #paper:not(.show-guides) .definition-band-hit:not(:is(:hove
 body.paper-authoring #inline-editor{z-index:24}
 .paper-pick-context{
   position:fixed;z-index:22;
-  display:grid;width:min(264px,calc(100vw - 22px));box-sizing:border-box;
-  min-width:0;max-height:calc(min(52vh,340px));
+  display:grid;width:min(264px,var(--paper-context-width,calc(100vw - 22px)));box-sizing:border-box;
+  min-width:0;max-height:min(52vh,340px,var(--paper-context-height,100vh));
   padding:0;
   color:var(--ui-content-ink,var(--ink));background:var(--ui-panel,var(--surface));
   border:1px solid var(--control-line);border-radius:9px;

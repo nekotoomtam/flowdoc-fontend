@@ -1,6 +1,6 @@
 import {issuePanel} from './editor-api-issue';
 import type {IssueContext} from './editor-api-issue';
-import type {Definition, Schema} from './editor-structure';
+import type {Definition} from './editor-structure';
 import {draftInputContract,fullApiExample,imagePart,postmanCollection,postmanCurl,postmanDocumentUrl,postmanImage,shellLiteral,wordMediaType} from './editor-postman';
 import type {ApiExample as Example,PublishedContract} from './editor-postman';
 
@@ -63,29 +63,6 @@ export function showApi(panel:HTMLElement,ctx:ApiContext,signal:AbortSignal){
   head.append(element('h2','นำโครงไปใช้ผ่าน API'),identity,status,handoff,notice);
   if(ctx.dirty)head.append(element('p','ตัวอย่างอ้างอิงฉบับที่บันทึกล่าสุด'));
 
-  const spec=element('div');spec.className='api-scopes';
-  function fields(label:string,schema:Schema){
-    const list=element('ul');
-    for(const [key,field] of Object.entries(schema.fields)){
-      const item=element('li'),type={string:'ข้อความ',number:'ตัวเลข',image:'รูปภาพ',link:'ลิงก์',array:'รายการ',area:'Area'}[field.type]??field.type;
-      item.append(element('code',key),element('span',type+(field.formula||field.computed?' · Engine คำนวณให้':field.required?' · ต้องส่ง':'')));
-      if(field.items)item.append(fields('ข้อมูลในแต่ละรายการ',field.items));
-      if(field.type==='area')for(const format of Object.values(ctx.definition.areaFormats??{})){
-        if(format.ownerAreaId===field.areaId)item.append(fields('Format '+format.key,format.inputSchema));
-      }
-      list.append(item);
-    }
-    return details(label,list.childElementCount?list:element('p','ส่วนนี้ไม่มีตัวแปร'));
-  }
-  spec.append(fields('ตัวแปรทั้งเอกสาร',ctx.definition.globalSchema));
-  for(const section of ctx.definition.sections){
-    const group=element('div');
-    group.append(element('p',section.sectionKey),fields('เนื้อหา',section.inputSchema));
-    if(section.header&&Object.keys(section.header.inputSchema.fields).length)group.append(fields('หัวกระดาษ',section.header.inputSchema));
-    if(section.footer&&Object.keys(section.footer.inputSchema.fields).length)group.append(fields('ท้ายกระดาษ',section.footer.inputSchema));
-    spec.append(details(section.label,group));
-  }
-
   const examplePane=element('section');examplePane.className='api-example';
   const sampleLabel=element('p'),assets=element('div'),pre=element('pre');
   const controls=element('div');controls.className='api-buttons';
@@ -118,8 +95,7 @@ export function showApi(panel:HTMLElement,ctx:ApiContext,signal:AbortSignal){
     button('คัดลอก JSON',()=>copy(json(example.payload),'คัดลอก JSON แล้ว')));
   examplePane.append(element('h3','ชุดข้อมูลตัวอย่าง'),sampleLabel,controls,pre,assets);
   const body=element('div');body.className='api-body';
-  const scope=element('section');scope.append(element('h3','ข้อมูลที่โครงรับ'),spec);
-  body.append(scope,examplePane);
+  body.append(examplePane);
   const publishedPane=element('section');publishedPane.hidden=true;publishedPane.className='api-published';
   panel.replaceChildren(head,...(ctx.issue?[issuePanel(ctx.issue,signal)]:[]),publishedPane,body);
   void fetch(ctx.publicationUrl,{signal}).then(async response=>{
@@ -130,8 +106,8 @@ export function showApi(panel:HTMLElement,ctx:ApiContext,signal:AbortSignal){
     const matches=value.fingerprint===ctx.fingerprint;
     status.textContent='เผยแพร่แล้ว · เวอร์ชัน '+value.version+(matches?' · ตรงกับฉบับที่บันทึก':' · คนละฉบับกับโครงที่บันทึก');
     const baseUrl=value.target?.status==='verified'?value.target.baseUrl:'';
+    const full=fullApiExample(value.contract);
     if(value.contract.assembly?.input==='array-by-section-key'){
-      const full=fullApiExample(value.contract);
       const request=element('section');request.className='api-request';request.setAttribute('aria-label','คำขอดาวน์โหลด Word');
       const collection=json(postmanCollection(value.contract,full,baseUrl));
       const curl=postmanCurl(value.contract,full,baseUrl);
@@ -152,7 +128,7 @@ export function showApi(panel:HTMLElement,ctx:ApiContext,signal:AbortSignal){
       const raw=element('pre',payload);
       raw.className='api-request-json';raw.tabIndex=0;raw.setAttribute('aria-label','JSON ของช่อง payload');
       const bodyHeading=element('div');bodyHeading.className='api-body-heading';
-      bodyHeading.append(element('h3','Body · form-data'),button('คัดลอก Body JSON',()=>void copy(payload,'คัดลอก JSON แล้ว · วางในค่า payload ของ form-data')));
+      bodyHeading.append(element('h3','ข้อมูลที่กรอก'),button('คัดลอก Body JSON',()=>void copy(payload,'คัดลอก JSON แล้ว · วางในค่า payload ของ form-data')));
       const curlPreview=element('pre',curl);
       curlPreview.tabIndex=0;
       const settings=baseUrl?'FLOWDOC_TOKEN':'FLOWDOC_BASE_URL และ FLOWDOC_TOKEN';
@@ -222,6 +198,8 @@ export function showApi(panel:HTMLElement,ctx:ApiContext,signal:AbortSignal){
       publishedPane.append(request);
       const secondary=element('div');secondary.append(handoff,fallback,body);
       panel.append(details('ดาวน์โหลดไฟล์และดูข้อมูลจาก Preview',secondary));
+    }else{
+      publishedPane.append(details('ข้อมูลที่กรอกสำหรับรุ่นเผยแพร่',element('pre',json(full.payload))));
     }
     const preview=element('pre');
     const command=()=>generateCommand(ctx.docKey,matches?example.images:[],baseUrl);
@@ -230,11 +208,10 @@ export function showApi(panel:HTMLElement,ctx:ApiContext,signal:AbortSignal){
     const advanced=element('div');
     advanced.append(element('h3','เรียกผ่าน Service · เวอร์ชัน '+value.version),
       element('p','ตั้งค่า '+(baseUrl?'FLOWDOC_TOKEN':'FLOWDOC_BASE_URL และ FLOWDOC_TOKEN')+' ที่เซิร์ฟเวอร์ผู้เรียก แล้วเตรียมไฟล์ตามสัญญาของฉบับเผยแพร่ หากมีภาพให้เพิ่มส่วนไฟล์ตามตำแหน่งที่ระบุ'),
-      element('p','คำขอที่ไม่ส่งเลขรุ่นใช้รุ่นที่ตั้งไว้ให้ระบบผู้เรียก หากยังไม่ได้ตั้งจะใช้รุ่นเผยแพร่ล่าสุด'+(matches?'':' · ใช้สัญญาด้านล่างเตรียมข้อมูลสำหรับเวอร์ชันที่เผยแพร่')),
+      element('p','คำขอที่ไม่ส่งเลขรุ่นใช้รุ่นที่ตั้งไว้ให้ระบบผู้เรียก หากยังไม่ได้ตั้งจะใช้รุ่นเผยแพร่ล่าสุด'+(matches?'':' · ใช้ตัวอย่าง JSON ของรุ่นเผยแพร่บนหน้านี้')),
       element('p','คำสั่งสำหรับ Bash'),
       button('คัดลอกคำสั่งเรียก API',()=>copy(command().map(line=>line.trimStart()).join(' '),'คัดลอกคำสั่งเรียก API แล้ว')),preview);
-    publishedPane.append(details('คำสั่ง Bash สำหรับคำขอเดียวกัน',advanced),
-      details('สัญญาข้อมูลฉบับเผยแพร่',element('pre',json(value.contract))));
+    publishedPane.append(details('คำสั่ง Bash สำหรับคำขอเดียวกัน',advanced));
     publishedPane.hidden=false;
   }).catch(()=>{if(!signal.aborted)status.textContent='ตรวจสถานะการเผยแพร่ไม่ได้ · แสดงข้อมูลจากฉบับที่บันทึก';});
 }

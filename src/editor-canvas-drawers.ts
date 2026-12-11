@@ -2,7 +2,7 @@ import './editor-canvas-drawers.css';
 
 type DrawerKey = 'tree'|'properties';
 type Drawer = {key:DrawerKey; panel:HTMLElement; toggle:HTMLButtonElement};
-type Dock = {paper:HTMLElement; capturePosition:()=>()=>void};
+type Dock = {paper:HTMLElement; capturePosition:()=>()=>void; focusPaper:()=>void};
 
 /** Keep the editing surface mounted when opening or closing its tools. */
 export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTMLElement, dock:Dock) {
@@ -42,7 +42,9 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
       toggle.setAttribute('aria-pressed',String(open));
       toggle.setAttribute('aria-expanded',String(open));
     }
-    const closeLabel = order.length > 1 ? 'พับแผงทั้งหมด' : 'พับแผงและกลับไปที่กระดาษ';
+    const closeLabel = narrow.matches ? 'กลับกระดาษ' :
+      order.length > 1 ? 'พับแผงทั้งหมด' : 'พับแผงและกลับไปที่กระดาษ';
+    fold.textContent = narrow.matches ? 'กลับกระดาษ' : 'กระดาษ';
     nav.toggleAttribute('data-has-open',Boolean(last));
     nav.dataset.closeSide = (last === 'properties' && order.length === 1) ? 'end' : 'start';
     fold.setAttribute('aria-label',closeLabel);
@@ -72,7 +74,8 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     const last=order.at(-1);
     const focusInDrawer=drawers.some(d=>d.panel.contains(document.activeElement));
     order.splice(0);paint();
-    if(last && (restore || focusInDrawer)) drawers.find(d=>d.key===last)?.toggle.focus({preventScroll:true});
+    if(restore && narrow.matches) dock.focusPaper();
+    else if(last && (restore || focusInDrawer)) drawers.find(d=>d.key===last)?.toggle.focus({preventScroll:true});
   }
   for(const {key,toggle} of drawers) {
     toggle.onclick = event => {
@@ -91,8 +94,11 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     const target=event.target instanceof Element?event.target:null;
     if(target?.closest('input,textarea,select,[contenteditable=true],dialog,[role=menu],details[open] > summary') ||
       document.querySelector('dialog[open],[data-paper-context]:not([hidden]),.paper-literal-actions:not([hidden])'))return;
-    const active=drawers.find(d=>d.panel.contains(target)||d.toggle===target);
-    close(active&&order.includes(active.key)?active.key:order[order.length-1],true);
+    if(narrow.matches) closeAll(true);
+    else {
+      const active=drawers.find(d=>d.panel.contains(target)||d.toggle===target);
+      close(active&&order.includes(active.key)?active.key:order[order.length-1],true);
+    }
     event.preventDefault();
   });
   paint(true);

@@ -3795,7 +3795,7 @@ function fitPaper(){
   const vertical=parseFloat(viewportStyle.paddingTop)+parseFloat(viewportStyle.paddingBottom);
   const toolStyle=tools&&getComputedStyle(tools);
   const toolbar=tools&&toolStyle?tools.offsetHeight+parseFloat(toolStyle.marginTop)+parseFloat(toolStyle.marginBottom):0;
-  const comfortableWidth=unifiedPaper&&window.innerWidth>=1000?Math.min(viewport.clientWidth,window.innerWidth>=1600?1216:996):viewport.clientWidth;
+  const comfortableWidth=previewActive&&window.innerWidth>=1000?Math.min(viewport.clientWidth,window.innerWidth>=1600?1216:996):viewport.clientWidth;
   const byWidth=(comfortableWidth-horizontal-8)/width*100;
   const byHeight=(viewport.clientHeight-vertical-toolbar-6)/height*100;
   setPaperZoom(Math.min(250,fitMode==='width'?byWidth:Math.min(byWidth,byHeight)));
@@ -3888,7 +3888,8 @@ const nodeCaption=element('span');nodeCaption.className='node-caption';
 const paperSelectionCaption=element('span');
 paperSelectionCaption.className='paper-selection-caption';
 paperSelectionCaption.hidden=true;
-paperContextToggle.after(paperSelectionCaption);
+const paperNodeDock=element('div');paperNodeDock.id='paper-node-dock';
+paperContextToggle.after(paperSelectionCaption,paperNodeDock);
 const backToFrame=button('กลับไปเลือกกรอบ',()=>{
   if(!frameParentLayer)return;
   const frame=controlInFrameSheet(frameParentLayer.frameKey)?.closest<HTMLElement>(paperFrameSelector);
@@ -3961,10 +3962,9 @@ function positionNodeTools(){
   }
   // In a table, the space beside a paragraph belongs to another cell or row.
   const compactSection=selection?.type==='section'&&!!anchor.closest('.canvas-drawer-stage')&&window.matchMedia('(max-width:800px)').matches;
-  const inspectingText=paperAuthoring&&!textTools.hidden&&
-    (textTools.hasAttribute('data-expanded')||q('editor-properties-panel').hasAttribute('data-drawer-open'));
+  const inspectingText=paperAuthoring&&!textTools.hidden;
   const docked=inspectingText||compactSection||selection?.type==='area'||(!!anchor.closest('td')&&!!editableParagraph(selection));
-  const parent=docked?q('paper-edit-tools'):workspace;
+  const parent=docked?(paperAuthoring?paperNodeDock:q('paper-edit-tools')):workspace;
   if(layerTools.parentElement!==parent)parent.append(layerTools);
   layerTools.classList.toggle('docked',docked);
   if(docked){

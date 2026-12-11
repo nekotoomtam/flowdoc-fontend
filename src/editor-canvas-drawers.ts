@@ -20,7 +20,7 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     toggle.prepend(icon);
     return {key,panel,toggle};
   });
-  const order:DrawerKey[] = narrow.matches ? [] : ['tree','properties'];
+  const order:DrawerKey[] = narrow.matches ? [] : ['tree'];
   stage.classList.add('canvas-drawer-stage','canvas-docked-stage');
   nav.classList.add('canvas-drawer-controls');
   stage.prepend(ruler);
@@ -36,15 +36,16 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
       const open = order.includes(key);
       panel.inert = !open;
       panel.toggleAttribute('data-drawer-open',open);
-      const label = (open ? 'พับ' : 'เปิด') + 'แผง' + toggle.dataset.label;
-      toggle.setAttribute('aria-label',label);
-      toggle.title = label;
+      if(key==='properties'){
+        const label=(open?'พับ':'เปิด')+'แผง'+toggle.dataset.label;
+        toggle.setAttribute('aria-label',label);
+        toggle.title=label;
+      }
       toggle.setAttribute('aria-pressed',String(open));
       toggle.setAttribute('aria-expanded',String(open));
     }
-    const closeLabel = narrow.matches ? 'กลับกระดาษ' :
-      order.length > 1 ? 'พับแผงทั้งหมด' : 'พับแผงและกลับไปที่กระดาษ';
-    fold.textContent = narrow.matches ? 'กลับกระดาษ' : 'กระดาษ';
+    const closeLabel = narrow.matches ? 'กลับกระดาษ' : 'เต็มพื้นที่กระดาษ';
+    fold.textContent = narrow.matches ? 'กลับกระดาษ' : 'เต็มพื้นที่';
     nav.toggleAttribute('data-has-open',Boolean(last));
     nav.dataset.closeSide = (last === 'properties' && order.length === 1) ? 'end' : 'start';
     fold.setAttribute('aria-label',closeLabel);
@@ -82,11 +83,13 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
   }
   for(const {key,toggle} of drawers) {
     toggle.onclick = event => {
-      if(order.includes(key))close(key);
-      else open(key,event.detail===0);
+      if(order.includes(key)){
+        if(key==='properties')close(key);
+        else if(event.detail===0)drawers.find(d=>d.key===key)?.panel.focus({preventScroll:true});
+      }else open(key,event.detail===0);
     };
   }
-  fold.onclick = () => closeAll(true);
+  fold.onclick = () => {if(order.length)closeAll();dock.focusPaper();};
   narrow.addEventListener('change',() => {
     if(narrow.matches && order.includes('add')){
       closeAll(true);
@@ -100,7 +103,7 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||!order.length||!stage.getClientRects().length)return;
     const target=event.target instanceof Element?event.target:null;
     if(target?.closest('input,textarea,select,[contenteditable=true],dialog,[role=menu],details[open] > summary') ||
-      document.querySelector('dialog[open],[data-paper-context]:not([hidden]),.paper-literal-actions:not([hidden])'))return;
+      document.querySelector('dialog[open],[data-paper-context]:not([hidden]),.paper-literal-actions:not([hidden]),.node-layer-menu:not([hidden]),.node-tools.moving'))return;
     if(narrow.matches) closeAll(true);
     else {
       const active=drawers.find(d=>d.panel.contains(target)||d.toggle===target);

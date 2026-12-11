@@ -112,28 +112,41 @@ body.paper-authoring #editor.canvas-drawer-stage>#editor-properties-panel{border
 @media(prefers-reduced-motion:reduce){.canvas-drawer-stage{--drawer-motion:0ms}}
 
 body.paper-authoring #editor.canvas-docked-stage:not([hidden]){
-  --docked-width:clamp(220px,21vw,310px);
+  --left-docked-width:clamp(200px,17vw,244px);
+  --right-docked-width:clamp(240px,20vw,310px);
   grid-template:
     "toolbar toolbar toolbar" auto
     "tree paper properties" minmax(0,1fr)
     / var(--tree-width,0px) minmax(0,1fr) var(--properties-width,0px);
   gap:0;
 }
-#editor.canvas-docked-stage:has(>:is(#editor-tree-panel,#editor-add-panel)[data-drawer-open]){--tree-width:var(--docked-width)}
-#editor.canvas-docked-stage:has(>#editor-properties-panel[data-drawer-open]){--properties-width:var(--docked-width)}
+#editor.canvas-docked-stage:has(>:is(#editor-tree-panel,#editor-add-panel)[data-drawer-open]){--tree-width:var(--left-docked-width)}
+#editor.canvas-docked-stage:has(>#editor-properties-panel[data-drawer-open]){--properties-width:var(--right-docked-width)}
 body.paper-authoring #editor.canvas-docked-stage>.paper-toolbar{
-  grid-area:toolbar;min-width:0;
+  grid-area:toolbar;min-width:0;flex-wrap:wrap;
 }
+#editor.canvas-docked-stage>.paper-toolbar>.paper-controls{flex:0 1 auto;min-width:0}
 #editor.canvas-docked-stage .paper-toolbar>div:has(>h2){display:none}
 #editor.canvas-docked-stage #build-panels.canvas-drawer-controls{
   position:static;display:flex;flex-wrap:wrap;align-items:center;gap:4px;flex:none;
   height:auto;padding:0;margin:0;pointer-events:auto;
 }
-#editor.canvas-docked-stage #build-panels.canvas-drawer-controls>button{
+#editor.canvas-docked-stage #build-panels.canvas-drawer-controls button{
   position:static;min-height:29px;padding:3px 7px;border-radius:6px;box-shadow:none;
 }
+.build-left-tabs{display:inline-flex;align-items:center;gap:3px}
+#editor.canvas-docked-stage .build-left-tabs{
+  padding:2px;border:1px solid var(--control-line);border-radius:8px;background:var(--surface-subtle)
+}
+#editor.canvas-docked-stage #build-panels .build-left-tabs>button{
+  display:inline-flex;align-items:center;gap:5px;min-height:26px;padding-inline:8px;
+  border-color:transparent;background:transparent;color:var(--ui-content-ink,var(--ink))
+}
+#editor.canvas-docked-stage #build-panels .build-left-tabs>button:is(:hover,[aria-pressed=true]){
+  border-color:var(--selection-border);background:var(--selection);color:var(--selection-text)
+}
 #editor.canvas-docked-stage #build-panels.canvas-drawer-controls>[data-panel=paper]{
-  order:1;width:auto;font-size:12px;font-weight:600;
+  display:inline-flex;order:1;width:auto;font-size:12px;font-weight:600;
 }
 body.paper-authoring #editor.canvas-docked-stage:not([hidden])>#editor-paper-panel{grid-area:paper}
 body.paper-authoring #editor.canvas-docked-stage>:is(#editor-tree-panel,#editor-properties-panel){
@@ -153,14 +166,14 @@ body.paper-authoring #editor.canvas-docked-stage>#editor-add-panel[data-drawer-o
   color:var(--ui-content-ink,var(--ink));background:var(--ui-panel,var(--surface));
   border-inline-end:1px solid var(--control-line)
 }
-.canvas-drawer-controls>[data-panel=add] .drawer-glyph{border:0}
-.canvas-drawer-controls>[data-panel=add] .drawer-glyph::before,
-.canvas-drawer-controls>[data-panel=add] .drawer-glyph::after{
+.canvas-drawer-controls [data-panel=add] .drawer-glyph{border:0}
+.canvas-drawer-controls [data-panel=add] .drawer-glyph::before,
+.canvas-drawer-controls [data-panel=add] .drawer-glyph::after{
   content:"";position:absolute;inset:50% auto auto 50%;border:0;background:currentColor;
   border-radius:1px;transform:translate(-50%,-50%)
 }
-.canvas-drawer-controls>[data-panel=add] .drawer-glyph::before{width:11px;height:1.5px}
-.canvas-drawer-controls>[data-panel=add] .drawer-glyph::after{width:1.5px;height:11px}
+.canvas-drawer-controls [data-panel=add] .drawer-glyph::before{width:11px;height:1.5px}
+.canvas-drawer-controls [data-panel=add] .drawer-glyph::after{width:1.5px;height:11px}
 
 @media(max-width:800px){
   body.paper-authoring #editor.canvas-docked-stage:not([hidden]){
@@ -173,6 +186,6 @@ body.paper-authoring #editor.canvas-docked-stage>#editor-add-panel[data-drawer-o
     grid-area:paper;border:0;
   }
   body.paper-authoring #editor.canvas-docked-stage>#editor-add-panel[data-drawer-open],
-  #editor.canvas-docked-stage #build-panels.canvas-drawer-controls>[data-panel=add]{display:none}
+  #editor.canvas-docked-stage #build-panels.canvas-drawer-controls .build-left-tabs>[data-panel=add]{display:none}
   #editor.canvas-docked-stage>#editor-paper-panel[inert]{visibility:hidden}
 }

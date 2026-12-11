@@ -68,6 +68,7 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'cell-outline';at:Ref;enabled:boolean}
   | {kind:'table-edges';at:Ref;styles:Partial<Record<TableEdge,StrokeStyle|'inherit'>>}
   | {kind:'table-column';at:Ref}
+  | {kind:'table-insert-column';at:Ref;side:'before'|'after'}
   | {kind:'area-bottom';at:Ref;bottom:boolean}
   | {kind:'repeat-row';at:Ref;scope:'local'|'section'|'global';key:string;fields?:{key:string;type:'string'|'number'}[];header:boolean}
   | {kind:'row-bottom-padding';at:Ref;bottom:Length}
@@ -685,6 +686,51 @@ function contentMinimum(fragment:Fragment,ids:string[],existingWidth:number,ctx?
   return {width,reason};
 }
 
+function tableColumnInsertion(definition:Definition,at:Ref){
+  const unsupported='แทรกคอลัมน์ข้างเซลล์ได้ในตารางเนื้อหาหนึ่งแถวแบบธรรมดา';
+  if(at.band||at.formatId||at.part||!at.nodeId)return unsupported;
+  const source=definition.sections.find(section=>section.id===at.sectionId)?.source;
+  const fragment=source?.fragment;
+  const cell=fragment?.nodes[at.nodeId];
+  if(!source||!fragment||cell?.type!=='table-cell'||!cell.childIds)return unsupported;
+  const row=owner(fragment,cell.id);
+  const table=row&&owner(fragment,row.id);
+  if(row?.type!=='table-row'||!row.cellIds||table?.type!=='table'||!table.columns||
+     table.rowIds?.length!==1||!fragment.rootIds.includes(table.id)||(table.props?.headerRowCount??0)>0||
+     source.repeats?.some(rule=>rule.tableId===table.id||rule.rowTemplateId===row.id)||
+     source.rowGroups?.some(rule=>rule.tableId===table.id||rule.rowTemplateIds.includes(row.id)))return unsupported;
+  const {cellIds}=row,{columns}=table;
+  if(columns.length!==cellIds.length||source.cellRepeats?.some(rule=>cellIds.includes(rule.cellId)))return unsupported;
+  const explicit=cell.props?.columnIndex!==undefined;
+  if(!cellIds.every((id,index)=>{
+    const candidate=fragment.nodes[id],props=candidate?.props;
+    return candidate?.type==='table-cell'&&Array.isArray(candidate.childIds)&&
+      (props?.colSpan??1)===1&&(props?.rowSpan??1)===1&&
+      (explicit?props?.columnIndex===index:!props||!['columnIndex','rowSpan','colSpan'].some(key=>own(props,key)));
+  }))return unsupported;
+
+  const index=cellIds.indexOf(cell.id);
+  const width=columns[index].width;
+  const widthPt=widthPoints(width,NaN);
+  const padding=widthPoints(cell.props?.padding?.left,defaultCellPadding)+
+    widthPoints(cell.props?.padding?.right,defaultCellPadding);
+  if(!width||!Number.isFinite(widthPt)||!Number.isFinite(padding)||widthPt<=padding)
+    return 'คอลัมน์นี้เหลือพื้นที่ในเซลล์ไม่พอ';
+  const content=contentMinimum(fragment,cell.childIds,widthPt-padding,{definition,at});
+  if(!content)return 'ยังประเมินความกว้างขั้นต่ำของชิ้นงานในเซลล์นี้ไม่ได้';
+  const minimumExisting=padding+content.width;
+  const minimumNew=2*defaultCellPadding+editableWidthStep;
+  if(widthPt<minimumExisting+minimumNew)return 'คอลัมน์นี้แคบเกินกว่าจะแบ่งเพิ่ม';
+  const newPt=Math.max(minimumNew,Math.min(widthPt/2,widthPt-minimumExisting));
+  const newWidth={...width,value:width.value*(newPt/widthPt)};
+  return {fragment,table,cellIds,columns,index,explicit,newWidth,originalWidth:{...width,value:width.value-newWidth.value}};
+}
+
+export function tableColumnInsertProblem(definition:Definition,at:Ref){
+  const plan=tableColumnInsertion(definition,at);
+  return typeof plan==='string'?plan:undefined;
+}
+
 /** The divider fraction is always the left track's share of its adjacent pair. */
 export function tableDividerLimits(table:DocNode,fragment:Fragment,left:number,ctx?:WidthContext):DividerLimits|undefined{
   const widths=table.columns?.map(column=>widthPoints(column.width,NaN));
@@ -1004,6 +1050,24 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     column.width=change.length;
     ensureCellContentWidth(node,fragment);
     selection=change.at;
+  }else if(change.kind==='table-insert-column'){
+    const plan=tableColumnInsertion(def,change.at);
+    if(typeof plan==='string')return fail(plan);
+    const {fragment,table,columns,cellIds,index,explicit,originalWidth,newWidth}=plan;
+    const at=change.side==='before'?index:index+1;
+    const id=uid();
+    columns[index].width=originalWidth;
+    columns.splice(at,0,{width:newWidth});
+    cellIds.splice(at,0,id);
+    fragment.nodes[id]={id,type:'table-cell',props:{},childIds:[]};
+    if(explicit){
+      for(let column=at;column<cellIds.length;column++){
+        const cell=fragment.nodes[cellIds[column]];
+        cell.props={...cell.props,columnIndex:column};
+      }
+    }
+    ensureCellContentWidth(table,fragment);
+    selection={...change.at,nodeId:id};
   }else if(change.kind==='table-column'){
     if(!canAppendColumn(def,change.at))return fail('เพิ่มคอลัมน์ได้ในตารางที่มีช่องตรงกันทุกแถว');
     const {node,fragment}=resolve(def,change.at),table=node!,f=fragment!;

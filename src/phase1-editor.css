@@ -1240,7 +1240,7 @@ body.paper-authoring #editor .paper-controls button{min-height:29px;padding:3px 
 }
 body.paper-authoring #editor #tag-tools:not([data-expanded]){display:none}
 body.paper-authoring #editor .definition-viewport{width:100%;box-sizing:border-box}
-.cell-text-palette button{
+.cell-add-palette>button{
   display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:9px;
   width:100%;min-height:42px;padding:5px 9px;text-align:start;font-size:13px;font-weight:600;
   cursor:grab;user-select:none
@@ -1250,7 +1250,19 @@ body.paper-authoring #editor .definition-viewport{width:100%;box-sizing:border-b
   background:var(--node-text-bg);color:var(--node-text-text);font:600 16px/1 serif
 }
 .add-text-grip{color:var(--muted)}
-#add-cell-text-help{margin:7px 1px 0;color:var(--muted);font-size:12px}
+#add-table-column{margin-top:12px}
+.add-column-icon{
+  display:grid;place-items:center;min-height:28px;border-radius:5px;
+  background:var(--node-grid-bg);color:var(--node-grid-text)
+}
+.add-column-icon::before{
+  content:"";width:16px;height:12px;border:1px solid currentColor;border-radius:2px;
+  background:linear-gradient(currentColor,currentColor) center / 1px 100% no-repeat
+}
+.cell-add-help{margin:7px 1px 0;color:var(--muted);font-size:12px}
+.column-insert-options{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:8px}
+.column-insert-options>button{min-height:30px;padding:3px 5px;font-size:12px}
+.column-insert-options>p{grid-column:1/-1;margin-top:2px}
 #paper-node-dock:not(:has(>.node-tools:not([hidden]))){display:none}
 #paper-node-dock .node-tools.docked{box-shadow:none;flex-wrap:nowrap;padding-block:0}
 #paper-node-dock :is(.node-caption,.node-movement-role),
@@ -1260,15 +1272,21 @@ body.paper-authoring #editor .definition-viewport{width:100%;box-sizing:border-b
 #paper-node-dock .node-tools.docked .node-layer-menu{
   position:absolute;inset:100% 0 auto auto;min-width:150px;max-width:min(245px,75vw)
 }
-.cell-text-palette button[aria-pressed=true]{
+.cell-add-palette>button[aria-pressed=true]{
   background:var(--selection);border-color:var(--selection-edge);color:var(--selection-text)
 }
-.cell-text-palette button:disabled{cursor:default}
+.cell-add-palette>button:disabled{cursor:default}
 #paper .cell-text-drop-guide{
   position:absolute;z-index:6;height:2px;background:var(--paper-field-edge);border-radius:1px;
   transform:translateY(-50%);pointer-events:none
 }
-#paper[data-placing-cell-text] :is(.definition-marker,.definition-cell-control,.definition-table-handle):not(:focus-visible){
+#paper .table-column-drop-guide{
+  position:absolute;z-index:6;inset-block:0;width:2px;border-radius:1px;
+  background:var(--paper-field-edge);pointer-events:none
+}
+#paper .table-column-drop-guide[data-side=before]{left:0;transform:translateX(-50%)}
+#paper .table-column-drop-guide[data-side=after]{right:0;transform:translateX(50%)}
+#paper[data-placing-cell] :is(.definition-marker,.definition-cell-control,.definition-table-handle):not(:focus-visible){
   opacity:0;pointer-events:none
 }
 /* Give table, row and cell controls separate edges so the first and last cells cannot cover them. */
@@ -1287,9 +1305,9 @@ body.paper-authoring #paper :is(.definition-table-handle,.definition-row,.defini
 body.paper-authoring #paper :is(.definition-table-handle,.definition-row,.definition-cell-control):focus-visible{
   outline:2px solid var(--focus);outline-offset:1px;z-index:7
 }
-body.paper-authoring #paper:not([data-placing-cell-text]) .definition-table:is(:hover,.node-selected-frame,:has(.node-selected-frame))>.definition-table-handle,
-body.paper-authoring #paper:not([data-placing-cell-text]) .definition-table tr:is(:hover,.node-selected-frame,:has(.node-selected-frame))>td>.definition-row,
-body.paper-authoring #paper:not([data-placing-cell-text]) .definition-table td:is(:hover,.node-selected-frame,:has(.node-selected-frame))>.definition-cell-control{
+body.paper-authoring #paper:not([data-placing-cell]) .definition-table:is(:hover,.node-selected-frame,:has(.node-selected-frame))>.definition-table-handle,
+body.paper-authoring #paper:not([data-placing-cell]) .definition-table tr:is(:hover,.node-selected-frame,:has(.node-selected-frame))>td>.definition-row,
+body.paper-authoring #paper:not([data-placing-cell]) .definition-table td:is(:hover,.node-selected-frame,:has(.node-selected-frame))>.definition-cell-control{
   opacity:1;pointer-events:auto
 }
 body.paper-authoring .definition-section-tools{margin-block:2px 5px}
@@ -1298,10 +1316,10 @@ body.paper-authoring #paper [data-author-inline=field-ref]{cursor:pointer}
 body.paper-authoring #paper [data-author-inline]:focus-visible{
   outline:2px solid var(--paper-field-edge);outline-offset:1px;
 }
-body.paper-authoring #paper[data-placing-cell-text] .node-selected-frame:not(:focus-visible){
+body.paper-authoring #paper[data-placing-cell] .node-selected-frame:not(:focus-visible){
   outline:none;box-shadow:none
 }
-body.paper-authoring #paper:not(.show-guides,[data-placing-cell-text]) .node-selected-frame:not(.node-drop,.node-drag-source){
+body.paper-authoring #paper:not(.show-guides,[data-placing-cell]) .node-selected-frame:not(.node-drop,.node-drag-source){
   outline:2px var(--paper-selection-outline,solid) var(--selection-edge);
   outline-offset:var(--paper-selection-offset,-1px)
 }

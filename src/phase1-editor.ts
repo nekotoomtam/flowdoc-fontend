@@ -1,7 +1,7 @@
 import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
 import {installMeasuredPaper} from './editor-measured-paper';
-import {mountCellTextAdd} from './editor-cell-text-add';
-import {cellTextChildIds} from './editor-structure';
+import {mountCellAdd} from './editor-cell-add';
+import {cellTextChildIds,tableColumnInsertProblem} from './editor-structure';
 import {installInkPicker} from './ink-picker';
 import {installTemplateStyles} from './template-styles';
 import {TextSelection} from 'prosemirror-state';
@@ -220,7 +220,7 @@ showSpacingColumns.onclick=()=>{
 const rootRows=new Map<Outline,HTMLLIElement>();
 const paperNodes = new Map<Outline, HTMLElement>();
 let savedDefinition:Definition|undefined;
-let cellTextAdd:ReturnType<typeof mountCellTextAdd>|undefined;
+let cellAdd:ReturnType<typeof mountCellAdd>|undefined;
 let draft: Draft, selection: Outline | undefined;
 const sectionSheets=new Map<Outline,HTMLElement>();
 const activeFormats=new Map<string,string>();
@@ -228,7 +228,7 @@ let roots:Outline[] = [], outlines=new Map<string,Outline>();
 // These outline instances reflect edits since their section was last fully rendered.
 const editedOutlineSections=new Set<string>();
 const expanded=new Map<string,boolean>();
-const history:{definition:Definition;selection:Ref}[]=[];
+const history:{definition:Definition;selection:Ref;focusPaper:boolean}[]=[];
 let previewInputsPending=false;
 let invalidInspector:'frame'|'cell'|undefined;
 let isSaving = false, isLoading = false, hasConflict = false, showingPreview = false;
@@ -1822,13 +1822,13 @@ function refreshDraftControls(){
 }
 function refreshButtons(){
   refreshDraftControls();
-  if(cellTextAdd){
+  if(cellAdd){
     const unavailable=!!draft.readOnly||accessLost;
     if(unavailable)buildDrawers?.close('add');
     editorAddPanel.hidden=editorAddToggle.hidden=unavailable;
-    const tile=q<HTMLButtonElement>('add-cell-text');
-    tile.disabled=isSaving||hasConflict||unavailable;
-    if(tile.disabled)cellTextAdd.cancel();
+    const disabled=isSaving||hasConflict||unavailable;
+    q<HTMLButtonElement>('add-cell-text').disabled=q<HTMLButtonElement>('add-table-column').disabled=disabled;
+    if(disabled)cellAdd.cancel();
   }
   if(isSaving||hasConflict||draft.readOnly||accessLost){
     frameResize?.close();
@@ -1848,7 +1848,7 @@ function updateMeasuredDraft(data:Draft){
   measuredPaper.update(data.definition,data.tableMeasurement && templateId && !paperVersion && !paperOnly ? endpoint+(company?'/measurements':'/measured-paper') : '',data.revision);
 }
 function showDraft(data: Draft, keep?: Ref) {
-  cellTextAdd?.cancel();
+  cellAdd?.cancel();
   clearParagraphCopies();
   clearTimeout(typedMeasurementTimer);
   draft=data;
@@ -1992,9 +1992,16 @@ function stage(change:Change,recordUndo=true){
     sectionSheets.clear();paperNodes.clear();
   }
   stageDefinition(result.definition,result.selection,change.kind,recordUndo);
+  if(change.kind==='table-insert-column')focusPlacedCell();
 }
-function rememberStructureEdit(){
-  history.push({definition:draft.definition,selection:selection!.ref});
+function focusPlacedCell(){
+  const control=selection&&paperNodes.get(selection);
+  if(!control){paperViewport.focus({preventScroll:true});return;}
+  scrollWithin(paperViewport,control);
+  control.focus({preventScroll:true});
+}
+function rememberStructureEdit(focusPaper=false){
+  history.push({definition:draft.definition,selection:selection!.ref,focusPaper});
   if(history.length>20)history.shift();
 }
 function stageTypedRuns(ref:Ref,parts:Inline[]){
@@ -2114,7 +2121,7 @@ function updatePlainText(el:Element,text:string){
 function stageDefinition(definition:Definition,keep:Ref,action:string,recordUndo=true){
   if(isSaving||hasConflict||draft.readOnly)return;
   const started=performance.now();
-  if(recordUndo)rememberStructureEdit();
+  if(recordUndo)rememberStructureEdit(action==='table-insert-column');
   cancelPreview();
   showDraft({...draft,definition},keep);
   status.textContent=workingPreview()?'แก้บนกระดาษแล้ว · เปิด Preview ได้ก่อนบันทึก':'แก้บนกระดาษแล้ว · กดบันทึกร่างก่อนเปิด Preview';
@@ -3136,7 +3143,25 @@ function showPaperLocation(item:Outline){
   }
   order.append(controls);
 }
+function showColumnInsertActions(item:Outline){
+  const controls=q('column-insert-options');
+  controls.hidden=!paperAuthoring||item.type!=='table-cell';
+  if(controls.hidden)return;
+  const problem=tableColumnInsertProblem(draft.definition,item.ref);
+  const message=q('column-insert-problem');
+  message.textContent=problem??'';
+  message.hidden=!problem;
+  for(const side of ['before','after'] as const){
+    const control=q<HTMLButtonElement>('insert-column-'+side);
+    control.disabled=Boolean(problem)||!canUsePaperCommands();
+    control.onclick=()=>{
+      if(canUsePaperCommands()&&finishPaperLiteral(true))
+        tryStage({kind:'table-insert-column',at:item.ref,side});
+    };
+  }
+}
 function showActions(item:Outline){
+  showColumnInsertActions(item);
   if(caret?.item!==item)caret=undefined;
   updateTagTools(item);
   const actions=q('actions'),paperActions=q('paper-actions');
@@ -3774,7 +3799,7 @@ function setPaperZoom(value:number){
   q('zoom-fit').setAttribute('aria-pressed',String(fitMode==='page'));
   q('zoom-width').setAttribute('aria-pressed',String(fitMode==='width'));
   positionPaperContext();
-  cellTextAdd?.refreshGuide();
+  cellAdd?.refreshGuide();
   q<HTMLButtonElement>('zoom-out').disabled=value<=20;
   q<HTMLButtonElement>('zoom-in').disabled=value>=250;
 }
@@ -3857,17 +3882,25 @@ function fitView(mode:'width'|'page'){
 q('zoom-fit').addEventListener('click',()=>fitView('page'));
 q('zoom-width').addEventListener('click',()=>fitView('width'));
 const workspace=paperViewport.closest<HTMLElement>('.workspace')!;
-cellTextAdd=paperAuthoring?mountCellTextAdd(paper,editorAddPanel,q<HTMLButtonElement>('add-cell-text'),{
+cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
+  text:q<HTMLButtonElement>('add-cell-text'),
+  column:q<HTMLButtonElement>('add-table-column'),
+},{
   enabled:()=>Boolean(draft)&&canUsePaperCommands()&&!compactWorkbench.matches&&!editor.hidden&&!editor.inert&&!workspace.inert&&!paper.hidden&&!editorAddPanel.inert,
   start(){
     if(!finishPaperLiteral(true))return false;
     closePaperContext();closeInlineEditor();closePaperParagraph();
+    if(dropCells.size)stopPaperMove();
     return true;
   },
-  target(key){
+  textTarget(key){
     const ref=outlines.get(key)?.ref;
     const childIds=ref&&cellTextChildIds(draft.definition,ref);
     if(ref&&childIds)return {ref,childIds};
+  },
+  columnTarget(key){
+    const ref=outlines.get(key)?.ref;
+    if(ref&&!tableColumnInsertProblem(draft.definition,ref))return ref;
   },
   place:tryStage,
 }):undefined;
@@ -4186,6 +4219,7 @@ function updatePaperTools(item:Outline){
 function startPaperMove(){
   const box=dragBox;
   if(!box||draft.readOnly||hasConflict||isSaving)return;
+  cellAdd?.cancel();
   select(box,false);
   const source=paperNodes.get(box);if(!source)return;
   for(const drop of paperDrops(box)){
@@ -4316,6 +4350,7 @@ q('undo-structure').addEventListener('click',()=>{
   const prior=history.pop();
   if(!prior)return;
   showDraft({...draft,definition:prior.definition},prior.selection);
+  if(prior.focusPaper)focusPlacedCell();
   status.textContent='ย้อนการแก้โครงขั้นล่าสุดแล้ว';
 });
 q('discard-structure').addEventListener('click',()=>{
@@ -6288,7 +6323,7 @@ function changeMode(mode:'define'|'preview') {
   if(!toPreview&&(directPreview||compactPreviewOnly()))return;
   if(toPreview&&literalEdit&&(!finishPaperLiteral(true)||previewTab.disabled))return;
   if(toPreview){
-    cellTextAdd?.cancel();
+    cellAdd?.cancel();
     frameResize?.close();
     if(frameParentLayer){clearColumnEdges?.();clearColumnEdges=undefined;}
   }
@@ -6370,7 +6405,7 @@ compactPreviewMedia.addEventListener('change',()=>{
   if(compact){
     resumeWideBuild=!!draft&&!directPreview&&!showingPreview;
     if(literalEdit)finishPaperLiteral(true);
-    cellTextAdd?.cancel();
+    cellAdd?.cancel();
     frameResize?.close();
     closePaperContext();
     closeInlineEditor();

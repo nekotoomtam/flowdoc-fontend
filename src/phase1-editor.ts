@@ -3846,7 +3846,7 @@ q('zoom-fit').addEventListener('click',()=>fitView('page'));
 q('zoom-width').addEventListener('click',()=>fitView('width'));
 const workspace=paperViewport.closest<HTMLElement>('.workspace')!;
 cellTextAdd=paperAuthoring?mountCellTextAdd(paper,editorAddPanel,q<HTMLButtonElement>('add-cell-text'),{
-  enabled:()=>Boolean(draft)&&canUsePaperCommands()&&!editor.hidden&&!editor.inert&&!workspace.inert&&!paper.hidden&&!editorAddPanel.inert,
+  enabled:()=>Boolean(draft)&&canUsePaperCommands()&&!compactWorkbench.matches&&!editor.hidden&&!editor.inert&&!workspace.inert&&!paper.hidden&&!editorAddPanel.inert,
   start(){
     if(!finishPaperLiteral(true))return false;
     closePaperContext();closeInlineEditor();closePaperParagraph();

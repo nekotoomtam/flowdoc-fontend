@@ -164,7 +164,7 @@ body.paper-authoring #editor.canvas-docked-stage>#editor-add-panel[data-drawer-o
 
 @media(max-width:800px){
   body.paper-authoring #editor.canvas-docked-stage:not([hidden]){
-    grid-template:"toolbar" auto "add" auto "paper" minmax(0,1fr) / minmax(0,1fr);
+    grid-template:"toolbar" auto "paper" minmax(0,1fr) / minmax(0,1fr);
   }
   body.paper-authoring #editor.canvas-docked-stage>.paper-toolbar{flex-wrap:wrap}
   #editor.canvas-docked-stage #build-panels.canvas-drawer-controls{flex:1 0 100%}
@@ -172,9 +172,7 @@ body.paper-authoring #editor.canvas-docked-stage>#editor-add-panel[data-drawer-o
   body.paper-authoring #editor.canvas-docked-stage>:is(#editor-tree-panel,#editor-properties-panel){
     grid-area:paper;border:0;
   }
-  body.paper-authoring #editor.canvas-docked-stage>#editor-add-panel[data-drawer-open]{
-    grid-area:add;padding:5px 8px;border-inline-end:0;border-block-end:1px solid var(--control-line)
-  }
-  #editor-add-panel .cell-text-tool{min-height:34px;grid-auto-flow:column;gap:5px}
+  body.paper-authoring #editor.canvas-docked-stage>#editor-add-panel[data-drawer-open],
+  #editor.canvas-docked-stage #build-panels.canvas-drawer-controls>[data-panel=add]{display:none}
   #editor.canvas-docked-stage>#editor-paper-panel[inert]{visibility:hidden}
 }

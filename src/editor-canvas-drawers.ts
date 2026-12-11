@@ -31,7 +31,7 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     const restore=initial ? undefined : dock.capturePosition();
     const last = order.at(-1);
     stage.dataset.panel = last ?? 'paper';
-    dock.paper.inert=Boolean(last)&&last!=='add'&&narrow.matches;
+    dock.paper.inert=Boolean(last)&&narrow.matches;
     for(const {key,panel,toggle} of drawers) {
       const open = order.includes(key);
       panel.inert = !open;
@@ -63,7 +63,7 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
   }
   function open(key:DrawerKey, keyboard=false) {
     const entry = drawers.find(d=>d.key===key);
-    if(!entry || entry.panel.hidden || entry.toggle.hidden) return;
+    if(!entry || entry.panel.hidden || entry.toggle.hidden || key==='add'&&narrow.matches) return;
     if(narrow.matches) order.splice(0);
     else for(const other of drawers){
       if(other.panel.dataset.drawerSide!==entry.panel.dataset.drawerSide)continue;
@@ -88,6 +88,10 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
   }
   fold.onclick = () => closeAll(true);
   narrow.addEventListener('change',() => {
+    if(narrow.matches && order.includes('add')){
+      closeAll(true);
+      return;
+    }
     if(!narrow.matches || order.length<2){paint();return;}
     const active=drawers.find(d=>d.panel.contains(document.activeElement));
     open(active?.key ?? order[order.length-1]);

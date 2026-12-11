@@ -43,6 +43,7 @@ const paperIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 </svg>`;
 
 const phase1 = new URLSearchParams(location.search).get('phase1') === '1';
+const compactLibrary=matchMedia('(max-width:800px), (hover:none) and (pointer:coarse)');
 const workspaceCardCovers=phase1&&document.querySelector('meta[name="flowdoc-account"]')?libraryCardCovers(cards):undefined;
 let company = phase1 && new URLSearchParams(location.search).get('company');
 let catalogRequest=0;
@@ -82,7 +83,7 @@ if (phase1) {
   create.disabled=false;
   if(company){create.hidden=true;setImportWorkspace(company,false);}
   create.onclick=()=>{
-    if(company&&!companyCanCreate)return;
+    if(compactLibrary.matches||company&&!companyCanCreate)return;
     const params=new URLSearchParams({new:'1'});
     if(company)params.set('company',company);
     location.assign('/phase1-editor.html?'+params);
@@ -240,7 +241,7 @@ async function showBaseline(item:TemplateSummary,pane:'draft'|'versions'){
       picker.selectedIndex=-1;resetComparison();
       for(const [draft,choice] of draftChoices)choice.setAttribute('aria-pressed',String(draft===copy));
       for(const choice of choices.values())choice.setAttribute('aria-pressed','false');
-      const edit=button('แก้ร่าง',()=>openEditor(copy));edit.classList.add('primary');
+      const edit=editDraftButton(copy);edit.classList.add('primary');
       const commands=[edit];if(latest)commands.push(button(copy!==item&&state.pinned?'ทาบร่างก่อนเผยแพร่':'ทาบกับรุ่นที่ใช้อยู่',()=>compareSavedDraft(item,copy,state.pinned??latest)));if(copy===item){
         const review=button('ตรวจร่างก่อนเผยแพร่',()=>{
           const surface=definitionPaper(item),frame=surface.querySelector('iframe')!;
@@ -299,7 +300,7 @@ async function showBaseline(item:TemplateSummary,pane:'draft'|'versions'){
       for(const linked of item.relatedDrafts??[]){
         const copy=items.find(row=>row.templateId===linked.id);
         if(copy){
-          rail.append(button('แก้ร่างต่อ · ร่างจากรุ่น '+linked.source,()=>openEditor(copy)));
+          rail.append(editDraftButton(copy,'แก้ร่างต่อ · ร่างจากรุ่น '+linked.source));
           draftChoice(copy,'ดูร่างจากรุ่น '+linked.source);
         }
       }
@@ -775,7 +776,7 @@ function showTemplate(item:TemplateSummary,selectedVersion?:number,readerPreview
     if(!company||!previous)for(const [key,choice] of picks)choice.setAttribute('aria-pressed',String(key===(version??0)));
     const commands:HTMLButtonElement[]=[];
     const restore=()=>{panel.replaceChildren(...(company?[board]:[summary,board]));select(version);};
-    if(!version&&phase1&&!item.readOnly)commands.push(button('แก้ร่าง',()=>openEditor(item)));
+    if(!version&&phase1&&!item.readOnly)commands.push(editDraftButton(item));
     if(!version&&item.issuerVersion)commands.push(button('ทาบกับรุ่นที่ใช้อยู่',()=>compareSavedDraft(item,item,item.issuerVersion!)));
     if(version&&item.issuerBaseline&&version!==item.issuerVersion){
       commands.push(button('ทาบก่อนใช้รุ่น '+version,()=>{const area=text('div','');panel.replaceChildren(summary,area);compareIssuer(area,item,version,restore);}));
@@ -882,7 +883,7 @@ function compareSavedDraft(parent:TemplateSummary,copy:TemplateSummary,version:n
     });
   }
   const screen=comparisonLayout(confirm?'ตรวจร่างก่อนเผยแพร่':'ทาบโครงฉบับร่างกับรุ่นที่ใช้อยู่',back,content,confirm);
-  const edit=button('กลับไปแก้ร่าง',()=>openEditor(copy));screen.querySelector('.paper-commands')!.append(edit);
+  const edit=editDraftButton(copy,'กลับไปแก้ร่าง');screen.querySelector('.paper-commands')!.append(edit);
   document.querySelector('#baseline-controls')!.replaceChildren(screen);
   screen.querySelector('button')?.focus();
 }
@@ -913,7 +914,7 @@ function showOverview(item:TemplateSummary,panes:DetailPane[],readerPreview?:Pro
   else stage.append(text('p',phase1?'ยังไม่มีกระดาษที่บัญชีนี้เปิดได้':'มุมมองนี้แสดงข้อมูลคลังเท่านั้น','document-pane-empty'));
   const actions=text('section','','document-overview-actions');
   if(phase1&&canReadDraft&&!item.readOnly){
-    const edit=button('แก้ร่าง',()=>openEditor(item));edit.classList.add('primary');actions.append(edit);
+    const edit=editDraftButton(item);edit.classList.add('primary');actions.append(edit);
   }
   if(panes.includes('draft'))actions.append(button('เปิดร่างและการตรวจ',()=>openDetails(item,true,undefined,'draft')));
   if(panes.includes('versions'))actions.append(button('ดูรุ่นเผยแพร่',()=>openDetails(item,true,undefined,'versions')));
@@ -998,13 +999,19 @@ function closeMenus(except?: HTMLDetailsElement) {
   }
 }
 
+function editDraftButton(item:TemplateSummary,label='แก้ร่าง'){
+  const control=button(label,()=>{if(!compactLibrary.matches)openEditor(item);});
+  control.dataset.desktopBuild='';
+  return control;
+}
+
 function openEditor(item: TemplateSummary,view?:'preview') {
   try{sessionStorage.setItem('flowdoc:open:'+item.templateId, String(performance.timeOrigin + performance.now()));}catch{/* Editor navigation does not need timing storage. */}
   const params=new URLSearchParams({id:item.templateId,from:location.hash.slice(1)||item.templateId});
   if(company)params.set('company',company);
   const pane=detail.open?detail.dataset.detailPane:undefined;
   if(pane==='draft'||pane==='versions')params.set('fromTab',pane);
-  if(view)params.set('view',view);
+  if(view||compactLibrary.matches)params.set('view','preview');
   location.assign('/phase1-editor.html?'+params);
 }
 
@@ -1102,7 +1109,7 @@ function card(item: TemplateSummary) {
   if(view.disabled)view.title='ไม่มีสิทธิ์เปิดอ่านโครงนี้';
   view.onclick = () => {menu.open=false;openDetails(item,false,latest);};
   actions.append(view);
-  if(phase1&&!item.readOnly&&item.canRead!==false)actions.append(button('แก้ร่าง',()=>openEditor(item)));
+  if(phase1&&!item.readOnly&&item.canRead!==false)actions.append(editDraftButton(item));
   menu.append(toggle, actions);
   menu.onkeydown = event => {
     if (event.key === 'Escape' && menu.open) {

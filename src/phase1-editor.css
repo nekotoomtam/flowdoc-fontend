@@ -400,6 +400,17 @@ body[data-preview-workspace] .trial-paper-tools{position:relative;top:auto}
 body[data-preview-workspace] #preview-paper:not(:empty){flex:1;min-height:0;overflow:auto}
 body[data-preview-workspace] #trial-empty-sheet{flex:1;min-height:0;overflow:hidden}
 body[data-preview-workspace] .preview-page{scroll-margin-top:8px}
+body[data-compact-preview] :is(#editor,#new-document,#creation-steps,#editor-toolbar,#structure-pending,
+  #trial-input,#trial-view,#trial-edit-hint,#open-preview-share,#trial-export,#preview-issue-slot,#preview-layout-recovery,.trial-hit-layer,#trial-paper-value){
+  display:none!important
+}
+body[data-compact-preview] #trial-paper-heading{position:static;width:auto;height:auto;overflow:visible;clip-path:none}
+body[data-compact-preview] .trial-layout{grid-template-columns:minmax(0,1fr)}
+body[data-compact-preview]:has(#compact-build-notice:not([hidden])) #status{display:none}
+.compact-build-notice{margin-block:18px;padding:16px}
+.compact-build-notice h2{margin:0;font-size:18px}
+.compact-build-notice p{margin:8px 0 14px}
+.compact-build-notice>div{display:flex;flex-wrap:wrap;gap:8px 16px}
 @media(min-width:600px){
   body[data-preview-workspace] .editor-title{grid-template-columns:minmax(0,1fr) auto}
   body[data-preview-workspace] .editor-toolbar{justify-content:flex-end;margin-top:0}

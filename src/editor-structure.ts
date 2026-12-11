@@ -273,6 +273,20 @@ function removeArea(def:Definition,section:Section,n:DocNode){
 function dynamicRow(host:Host,rowId:string|undefined){
   return Boolean(host.repeats?.some(r=>r.rowTemplateId===rowId)||host.rowGroups?.some(g=>g.rowTemplateIds.some(x=>x===rowId)));
 }
+export function cellTextChildIds(definition:Definition,at:Ref):readonly string[]|undefined{
+  if(at.band||at.formatId||!at.nodeId)return;
+  const source=definition.sections.find(section=>section.id===at.sectionId)?.source;
+  const graph=source?.fragment;
+  const cell=graph?.nodes[at.nodeId];
+  if(!source||!graph||cell?.type!=='table-cell'||!cell.childIds
+    ||(cell.props?.colSpan??1)!==1||(cell.props?.rowSpan??1)!==1)return;
+  const row=owner(graph,cell.id),table=row&&owner(graph,row.id);
+  if(row?.type!=='table-row'||table?.type!=='table'||!graph.rootIds.includes(table.id)
+    ||table.rowIds!.indexOf(row.id)<(table.props?.headerRowCount??0)
+    ||dynamicRow(source,row.id)||source.cellRepeats?.some(repeat=>repeat.cellId===cell.id))return;
+  return cell.childIds;
+}
+
 function canDetach(host:Host,f:Fragment,node:DocNode){
   const parent=owner(f,node.id);
   if(node.type==='table-cell')fail('ย้ายหรือลบเซลล์แยกจากตารางไม่ได้');

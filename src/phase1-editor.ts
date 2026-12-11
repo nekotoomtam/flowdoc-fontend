@@ -1,5 +1,7 @@
 import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
 import {installMeasuredPaper} from './editor-measured-paper';
+import {mountCellTextAdd} from './editor-cell-text-add';
+import {cellTextChildIds} from './editor-structure';
 import {installInkPicker} from './ink-picker';
 import {installTemplateStyles} from './template-styles';
 import {TextSelection} from 'prosemirror-state';
@@ -206,6 +208,7 @@ showSpacingColumns.onclick=()=>{
 const rootRows=new Map<Outline,HTMLLIElement>();
 const paperNodes = new Map<Outline, HTMLElement>();
 let savedDefinition:Definition|undefined;
+let cellTextAdd:ReturnType<typeof mountCellTextAdd>|undefined;
 let draft: Draft, selection: Outline | undefined;
 const sectionSheets=new Map<Outline,HTMLElement>();
 const activeFormats=new Map<string,string>();
@@ -958,6 +961,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   };
   function contents(item: Outline): HTMLElement {
     const block=element('div');block.className='definition-block';block.dataset.kind=item.type;
+    if(item.ref.nodeId&&!item.ref.part)block.dataset.buildNode=item.ref.nodeId;
     const props=item.node?.props;
     if(item.type==='area'){
       block.classList.add('definition-area');
@@ -1033,6 +1037,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         for(const [cellIndex,cell] of row.children.entries()){
           const td=element('td'),cellProps=cell.node?.props;
           td.dataset.authoredColumn=String((cellProps?.columnIndex??cellIndex)+1);
+          td.dataset.buildCell=refKey(cell.ref);
           td.colSpan=cellProps?.colSpan??1;td.rowSpan=cellProps?.rowSpan??1;
           td.style.backgroundColor=hex(cellProps?.fillColor??(index<(props?.headerRowCount??0)?props?.headerFillColor:undefined));
           td.style.borderColor=hex(props?.borderColor);
@@ -1803,6 +1808,12 @@ function refreshDraftControls(){
 }
 function refreshButtons(){
   refreshDraftControls();
+  if(cellTextAdd){
+    q('cell-text-palette').hidden=!!draft.readOnly;
+    const tile=q<HTMLButtonElement>('add-cell-text');
+    tile.disabled=isSaving||hasConflict||!!draft.readOnly||accessLost;
+    if(tile.disabled)cellTextAdd.cancel();
+  }
   if(isSaving||hasConflict||draft.readOnly||accessLost){
     frameResize?.close();
     if(frameParentLayer){
@@ -1821,6 +1832,7 @@ function updateMeasuredDraft(data:Draft){
   measuredPaper.update(data.definition,data.tableMeasurement && templateId && !paperVersion && !paperOnly ? endpoint+(company?'/measurements':'/measured-paper') : '',data.revision);
 }
 function showDraft(data: Draft, keep?: Ref) {
+  cellTextAdd?.cancel();
   clearParagraphCopies();
   clearTimeout(typedMeasurementTimer);
   draft=data;
@@ -3746,6 +3758,7 @@ function setPaperZoom(value:number){
   q('zoom-fit').setAttribute('aria-pressed',String(fitMode==='page'));
   q('zoom-width').setAttribute('aria-pressed',String(fitMode==='width'));
   positionPaperContext();
+  cellTextAdd?.refreshGuide();
   q<HTMLButtonElement>('zoom-out').disabled=value<=20;
   q<HTMLButtonElement>('zoom-in').disabled=value>=250;
 }
@@ -3828,6 +3841,20 @@ function fitView(mode:'width'|'page'){
 q('zoom-fit').addEventListener('click',()=>fitView('page'));
 q('zoom-width').addEventListener('click',()=>fitView('width'));
 const workspace=paperViewport.closest<HTMLElement>('.workspace')!;
+cellTextAdd=paperAuthoring?mountCellTextAdd(paper,q<HTMLButtonElement>('add-cell-text'),{
+  enabled:()=>Boolean(draft)&&canUsePaperCommands()&&!editor.hidden&&!editor.inert&&!workspace.inert&&!paper.hidden,
+  start(){
+    if(!finishPaperLiteral(true))return false;
+    closePaperContext();closeInlineEditor();closePaperParagraph();
+    return true;
+  },
+  target(key){
+    const ref=outlines.get(key)?.ref;
+    const childIds=ref&&cellTextChildIds(draft.definition,ref);
+    if(ref&&childIds)return {ref,childIds};
+  },
+  place:tryStage,
+}):undefined;
 const layerTools=element('div');
 layerTools.className='node-tools';layerTools.hidden=true;
 const layerMenu=element('div');layerMenu.className='node-layer-menu';layerMenu.hidden=true;
@@ -6237,6 +6264,7 @@ function changeMode(mode:'define'|'preview') {
   if(directPreview&&!toPreview)return;
   if(toPreview&&literalEdit&&(!finishPaperLiteral(true)||previewTab.disabled))return;
   if(toPreview){
+    cellTextAdd?.cancel();
     frameResize?.close();
     if(frameParentLayer){clearColumnEdges?.();clearColumnEdges=undefined;}
   }

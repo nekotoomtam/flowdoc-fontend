@@ -113,7 +113,15 @@
         <button id="tag-view" type="button" aria-pressed="false">ค่าตัวอย่าง</button>
       </div>
       <div id="row-measure-tools" class="tag-tools" hidden><output id="row-measure-result"></output><button id="row-measure-edit" type="button">ปรับระยะใต้ข้อความ</button><button id="row-append" type="button" hidden>เพิ่มแถวท้ายตาราง</button><button id="table-append-column" type="button" hidden>เพิ่มคอลัมน์ขวา</button><button id="set-row-repeat" type="button" hidden>ใช้แถวนี้เป็นรายการ</button></div>
-      <div class="definition-viewport" tabindex="0" role="region" aria-label="พื้นที่กระดาษแก้โครง" aria-describedby="paper-zoom-help"><article id="paper" class="show-guides"><div class="definition-section"><div class="definition-section-tools structure-tools" aria-hidden="true"><span class="section-loading-tab"></span></div><div class="definition-sheet region-loading sheet-loading" role="status" aria-label="กำลังโหลดหน้ากระดาษ"><i></i><i></i><i></i></div></div></article></div></section>
+      <div class="paper-build-stage">
+      <div id="cell-text-palette" class="cell-text-palette" role="group" aria-label="เพิ่มชิ้นงาน" hidden>
+        <button id="add-cell-text" type="button" draggable="true" aria-pressed="false" title="ลากลงช่องตาราง หรือกดแล้วเลือกช่อง">
+          <span aria-hidden="true">T</span>ข้อความ
+        </button>
+      </div>
+      <div class="definition-viewport" tabindex="0" role="region" aria-label="พื้นที่กระดาษแก้โครง" aria-describedby="paper-zoom-help"><article id="paper" class="show-guides"><div class="definition-section"><div class="definition-section-tools structure-tools" aria-hidden="true"><span class="section-loading-tab"></span></div><div class="definition-sheet region-loading sheet-loading" role="status" aria-label="กำลังโหลดหน้ากระดาษ"><i></i><i></i><i></i></div></div></article></div>
+      </div>
+    </section>
     <aside id="editor-properties-panel" class="selection-inspector" aria-label="คุณสมบัติของชิ้นที่เลือก">
       <div class="region-loading property-loading" role="status" aria-label="กำลังโหลดรายละเอียดชิ้นที่เลือก"><i></i><i></i><i></i></div><nav id="inspector-switch" aria-label="มุมมองแผงด้านข้าง">
         <button type="button" id="item-view" aria-pressed="true">ที่เลือก</button>

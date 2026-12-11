@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 
 const built=await build({entryPoints:['src/editor-structure.ts'],bundle:true,format:'esm',platform:'node',write:false});
-const {applyStructureChange}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
+const {applyStructureChange,cellTextChildIds}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 const empty=()=>({type:'object',fields:{}});
 const section={sectionId:'s'};
 function blank(){
@@ -25,6 +25,33 @@ test('inserts a two-column layout at the section anchor using its page width',()
   assert.deepEqual(widths(preset.selection.nodeId),[360,360]);
   assert.deepEqual(widths(originalTable.selection.nodeId),[90,90]);
   assert.equal(graph.nodes[preset.selection.nodeId].props.borderStyle,'none');
+});
+
+test('placing Text in a static cell keeps the anchor within that cell',()=>{
+  const table=applyStructureChange(blank(),{kind:'node',at:section,type:'table'});
+  const source=table.definition.sections[0].source;
+  const graph=source.fragment;
+  const row=graph.nodes[graph.nodes[table.selection.nodeId].rowIds[0]];
+  const [left,right]=row.cellIds.map(id=>graph.nodes[id]);
+  const at={...section,nodeId:right.id};
+  assert.deepEqual(cellTextChildIds(table.definition,at),right.childIds);
+  const placed=applyStructureChange(table.definition,{kind:'node',at,type:'text-block',
+    position:{anchor:right.childIds[0],side:'before'}});
+  const updated=placed.definition.sections[0].source.fragment;
+  assert.deepEqual(updated.nodes[right.id].childIds,[placed.selection.nodeId,...right.childIds]);
+  assert.deepEqual(updated.nodes[left.id].childIds,left.childIds);
+  assert.equal(cellTextChildIds(table.definition,{...at,band:'header'}),undefined);
+  graph.nodes[table.selection.nodeId].props.headerRowCount=1;
+  assert.equal(cellTextChildIds(table.definition,at),undefined);
+  graph.nodes[table.selection.nodeId].props.headerRowCount=0;
+  right.props.colSpan=2;
+  assert.equal(cellTextChildIds(table.definition,at),undefined);
+  right.props.colSpan=1;
+  source.repeats=[{rowTemplateId:row.id}];
+  assert.equal(cellTextChildIds(table.definition,at),undefined);
+  source.repeats=[];
+  source.cellRepeats=[{cellId:right.id}];
+  assert.equal(cellTextChildIds(table.definition,at),undefined);
 });
 
 test('merged header cell keeps content and column placement when split again',()=>{

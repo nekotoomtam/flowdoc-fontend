@@ -1,6 +1,7 @@
 import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
 import {installMeasuredPaper} from './editor-measured-paper';
 import {editorEmbedSession,fetchEditorEmbed} from './editor-embed-session';
+import {reviewSubmissionStatus,type ReviewSubmission} from './editor-review-submissions';
 import {installInkPicker} from './ink-picker';
 import {installTemplateStyles} from './template-styles';
 import {TextSelection} from 'prosemirror-state';
@@ -28,7 +29,7 @@ import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructur
 import {frameAvailableWidth,frameContentWidth,frameInsets,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
-type Draft = {excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
+type Draft = {sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;section:Section;format?:Format;children:Outline[];parent?:Outline;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
 type DrawPage = {
@@ -52,6 +53,9 @@ const form = q<HTMLFormElement>('rename'), input = q<HTMLInputElement>('section-
 const defineTab = q<HTMLButtonElement>('define-tab'), previewTab = q<HTMLButtonElement>('preview-tab');
 const saveDraft=q<HTMLButtonElement>('save-structure'), reviewButton=q<HTMLButtonElement>('review-company-draft');
 const workbar=q('editor-toolbar'), editorBadge=q('editor-badge'), reviewNotice=q('company-review-status');
+const submitReviewDraft=q<HTMLButtonElement>('submit-review-draft');
+const reviewSubmissionNotice=q('review-submission-status');
+const retryReviewStatus=q<HTMLButtonElement>('retry-review-submission-status');
 const conflict = q('conflict'), previewPanel = q('preview'), previewStatus = q('preview-status'), previewPaper = q('preview-paper');
 const previous = q<HTMLButtonElement>('previous-page'), next = q<HTMLButtonElement>('next-page'), refreshPreview = q<HTMLButtonElement>('refresh-preview');
 const jump=q<HTMLInputElement>('jump-page');
@@ -62,9 +66,11 @@ const embedAccessExpired='เซสชัน Editor สิ้นสุดลง 
 const sharedPreview=location.pathname==='/shared-preview';
 const editorQuery=new URLSearchParams(embedded?'':location.search);
 const company=editorQuery.get('company');
+const submissionId=company?editorQuery.get('submission'):null;
+const submittedTemplateId=submissionId?editorQuery.get('template'):null;
 const editorView=editorQuery.get('view');
-const paperOnly=!sharedPreview&&editorView==='paper';
-const readPreviewRequested=!sharedPreview&&Boolean(company)&&editorView==='preview';
+const paperOnly=!sharedPreview&&!submissionId&&editorView==='paper';
+const readPreviewRequested=!sharedPreview&&Boolean(company)&&(editorView==='preview'||!!submissionId);
 const paperAuthoring=!sharedPreview&&!paperOnly&&!readPreviewRequested;
 const unifiedPaper=paperAuthoring||readPreviewRequested;
 if(unifiedPaper)document.body.classList.add('unified-paper-view');
@@ -156,7 +162,7 @@ if(!embedded&&!sharedPreview&&!paperOnly){
     editorLibraryLink.before(label,document.createTextNode(' / '));
   }
 }
-const newMode=!sharedPreview&&editorQuery.get('new')==='1';
+const newMode=!sharedPreview&&!submissionId&&editorQuery.get('new')==='1';
 let templateId=embedded?.draftId??editorQuery.get('id');
 const fromTemplate=editorQuery.get('from');
 const requestedFromTab=editorQuery.get('fromTab');
@@ -170,12 +176,14 @@ function setEditorDetailsLink(id:string|null){
     editorLibraryLink.after(document.createTextNode(' / '),editorDetailsLink);
   }
   const url=new URL(editorLibraryLink.href);
-  if(fromTab)url.searchParams.set('detailTab',fromTab);
+  if(submissionId)url.searchParams.set('detailTab','draft');
+  else if(fromTab)url.searchParams.set('detailTab',fromTab);
   url.hash=id;
   editorDetailsLink.href=url.href;
 }
-setEditorDetailsLink(fromTemplate??templateId);
-let endpoint=sharedPreview?'/shared-preview/api':editorApi+'/'+encodeURIComponent(templateId??'');
+setEditorDetailsLink(submittedTemplateId??fromTemplate??templateId);
+let endpoint=submissionId?editorApi+'/'+encodeURIComponent(submittedTemplateId??'')+'/review-submissions/'+encodeURIComponent(submissionId):
+  sharedPreview?'/shared-preview/api':editorApi+'/'+encodeURIComponent(templateId??'');
 let pendingSave:ReturnType<typeof draftSaveRequest>|undefined;
 const editorAccount=embedded?undefined:document.querySelector<HTMLMetaElement>('meta[name="flowdoc-editor-account"]')?.content;
 const editorLogin=embedded?undefined:document.querySelector<HTMLMetaElement>('meta[name="flowdoc-editor-login"]')?.content;
@@ -246,7 +254,7 @@ function updateSheetBackgrounds(){
 }
 let backgroundRequest=0,publicationRequest=0;
 async function readBackgroundAssets(){
-  if(embedded||sharedPreview||!templateId)return;
+  if(embedded||submissionId||sharedPreview||!templateId)return;
   const request=++backgroundRequest;
   const response=await fetch(sectionBackgroundUrl(),{signal:AbortSignal.timeout(8000)});
   const result=response.ok?await response.json():null;
@@ -256,7 +264,7 @@ async function readBackgroundAssets(){
   }
 }
 async function readPublicationAccess(){
-  if(embedded||sharedPreview||!templateId)return;
+  if(embedded||submissionId||sharedPreview||!templateId)return;
   const request=++publicationRequest;
   const response=await fetch(endpoint+'/section-publication',{signal:AbortSignal.timeout(8000)});
   if(request===publicationRequest)sectionPublicationEnabled=response.ok;
@@ -1754,15 +1762,91 @@ async function readDraftContext(){
     if(draft)updateDraftHeader();
   }catch{/* The draft remains available if the library is offline. */}
 }
+let latestReviewSubmission: ReviewSubmission | undefined;
+let reviewStatusRequest: AbortController | undefined;
+let reviewStatusLoaded=false, sendingReviewSubmission=false;
+let reviewStatusError='';
+
+function updateReviewSubmissionControls(dirty=isDirty()||!!pendingSave){
+  if(!embedded)return;
+  const latest=latestReviewSubmission;
+  const currentAlreadySent=latest?.draftRevision===draft.revision&&
+    (latest.status==='pending_review'||latest.status==='reviewed');
+  submitReviewDraft.hidden=false;
+  submitReviewDraft.disabled=dirty||isSaving||hasConflict||accessLost||!!draft.readOnly||!draft.revision||
+    currentAlreadySent||sendingReviewSubmission||!reviewStatusLoaded;
+  submitReviewDraft.textContent=sendingReviewSubmission?'กำลังส่งให้ตรวจ…':'ส่งให้ตรวจ';
+  retryReviewStatus.hidden=reviewStatusLoaded||!reviewStatusError||accessLost;
+  reviewSubmissionNotice.textContent=reviewStatusError||
+    (latest?'ฉบับร่าง '+latest.draftRevision+' · '+reviewSubmissionStatus(latest.status):
+      reviewStatusLoaded?'':'กำลังตรวจสถานะร่างที่ส่ง…');
+}
+
+async function loadReviewSubmission(){
+  if(!embedded||!draft||accessLost)return;
+  reviewStatusRequest?.abort();
+  const request=new AbortController();
+  reviewStatusRequest=request;
+  reviewStatusError='';
+  updateReviewSubmissionControls();
+  try{
+    const response=await fetchEditorEmbed(endpoint+'/review-submissions',{
+      signal:AbortSignal.any([request.signal,AbortSignal.timeout(15000)])
+    });
+    if(request.signal.aborted)return;
+    if([401,403,404].includes(response.status)){stopCompanyEditing();return;}
+    if(!response.ok)throw Error('Review status unavailable');
+    const result=await response.json() as {items:ReviewSubmission[]};
+    if(request.signal.aborted)return;
+    latestReviewSubmission=result.items
+      .filter(item=>item.draftId===embedded.draftId)
+      .sort((left,right)=>right.draftRevision-left.draftRevision||right.submittedAt.localeCompare(left.submittedAt))[0];
+    reviewStatusLoaded=true;
+  }catch{
+    if(!request.signal.aborted){
+      reviewStatusLoaded=false;
+      reviewStatusError='โหลดสถานะร่างที่ส่งไม่สำเร็จ';
+    }
+  }finally{
+    if(reviewStatusRequest===request)updateReviewSubmissionControls();
+  }
+}
+
+submitReviewDraft.onclick=async()=>{
+  if(!embedded||submitReviewDraft.disabled)return;
+  if(literalEdit&&!finishPaperLiteral(true))return;
+  if(isDirty()||pendingSave)return;
+  const draftRevision=draft.revision;
+  sendingReviewSubmission=true;
+  reviewStatusError='';
+  updateReviewSubmissionControls();
+  try{
+    const response=await fetchEditorEmbed(endpoint+'/review-submissions',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({draftRevision}),signal:AbortSignal.timeout(15000)
+    });
+    if([401,403,404].includes(response.status)){stopCompanyEditing();return;}
+    if(!response.ok)throw Error('Review submission failed');
+    const result=await response.json() as Omit<ReviewSubmission,'sourceVersion'|'submittedBy'>;
+    if(result.draftId!==embedded.draftId||result.draftRevision!==draftRevision||
+       result.status!=='pending_review'||!result.submissionId)throw Error('Review submission unavailable');
+    latestReviewSubmission={...result,sourceVersion:embedded.sourceVersion,submittedBy:''};
+    void loadReviewSubmission();
+  }catch{reviewStatusError='ยังยืนยันการส่งไม่ได้ กดส่งให้ตรวจอีกครั้ง';}
+  finally{sendingReviewSubmission=false;updateReviewSubmissionControls();}
+};
+retryReviewStatus.onclick=()=>void loadReviewSubmission();
+if(embedded)window.addEventListener('focus',()=>{if(!sendingReviewSubmission)void loadReviewSubmission();});
+
 function updateDraftHeader(){
   if(!draft||paperOnly||sharedPreview)return;
   const dirty=isDirty()||!!pendingSave;
   q('structure-pending').hidden=directPreview||!!draft.readOnly||(showingPreview&&!dirty);
-  const sourceVersion=embedded?.sourceVersion??draftContext?.source;
+  const sourceVersion=embedded?.sourceVersion??draft.sourceVersion??draftContext?.source;
   const origin=sourceVersion?'ร่างจากรุ่น '+sourceVersion:'ฉบับร่างปัจจุบัน';
   const state=accessLost?'ไม่มีสิทธิ์บันทึก':hasConflict?'มีฉบับใหม่กว่า':isSaving?'กำลังบันทึก':pendingSave?'รอยืนยันผลบันทึก':isDirty()?'มีการแก้ไขที่ยังไม่บันทึก':draft.revision?'บันทึกครั้งที่ '+draft.revision:'ยังไม่บันทึก';
-  q('revision').textContent=[origin,embedded?'ฉบับร่าง '+draft.revision:'',
-    !embedded||dirty||accessLost||hasConflict||isSaving?state:'',
+  q('revision').textContent=[origin,embedded||submissionId?'ฉบับร่าง '+draft.revision:'',
+    !(embedded||submissionId)||dirty||accessLost||hasConflict||isSaving?state:'',
     draftContext?.active?'ระบบรับงานใช้รุ่น '+draftContext.active:''].filter(Boolean).join(' · ');
   editorBadge.hidden=!draft.readOnly;
   editorBadge.textContent=draft.readOnly?'อ่านอย่างเดียว':'';
@@ -1781,6 +1865,7 @@ function updateDraftHeader(){
   compareSaved.hidden=directPreview||!draftContext?.active||!!draft.readOnly;
   compareSaved.disabled=dirty||isSaving||hasConflict||!draft.revision;
   compareSaved.title=compareSaved.disabled?'บันทึกร่างก่อนทาบ':'เทียบโครงที่บันทึกกับรุ่นที่ระบบรับงานใช้อยู่';
+  updateReviewSubmissionControls(dirty);
   workbar.hidden=false;
 }
 function updatePreviewAvailability(dirty=isDirty()||!!pendingSave){
@@ -1819,7 +1904,7 @@ function refreshButtons(){
 const measuredPaper=installMeasuredPaper(paper,ref=>{const item=outlines.get(refKey(ref));if(item)select(item,false);});
 let typedMeasurementTimer:number|undefined;
 function updateMeasuredDraft(data:Draft){
-  measuredPaper.update(data.definition,!embedded && data.tableMeasurement && templateId && !paperVersion && !paperOnly ? endpoint+(company?'/measurements':'/measured-paper') : '',data.revision);
+  measuredPaper.update(data.definition,!embedded && !submissionId && data.tableMeasurement && templateId && !paperVersion && !paperOnly ? endpoint+(company?'/measurements':'/measured-paper') : '',data.revision);
 }
 function showDraft(data: Draft, keep?: Ref) {
   clearParagraphCopies();
@@ -1829,7 +1914,8 @@ function showDraft(data: Draft, keep?: Ref) {
   q('revision').textContent=data.revision?'Model 20 · Revision '+data.revision:'Model 20 · ฉบับร่างใหม่';
   q('creation-steps').hidden=Boolean(templateId)||!creationMode();
   delete reviewButton.dataset.locked;
-  reviewNotice.textContent=!paperOnly&&company&&data.canReview&&data.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':'';
+  reviewNotice.textContent=!paperOnly&&company&&data.canReview&&data.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':
+    submissionId&&data.submissionStatus?reviewSubmissionStatus(data.submissionStatus):'';
   if(directPreview){
     editor.hidden=true;
     editor.inert=true;
@@ -1910,7 +1996,8 @@ reviewButton.onclick=async()=>{
   try{
     const response=await fetch(endpoint+'/reviews',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:reviewed.revision})});
     if(draft!==reviewed||!reviewButton.isConnected)return;
-    reviewNotice.textContent=response.ok?'บันทึกการตรวจร่าง '+reviewed.revision+' แล้ว':response.status===403?'สิทธิ์ตรวจร่างถูกถอนแล้ว':response.status===409?'ร่างเปลี่ยนรุ่นแล้ว กรุณาเปิดใหม่':'บันทึกการตรวจไม่ได้';
+    if(submissionId&&response.ok){draft.canReview=false;draft.submissionStatus='reviewed';}
+    reviewNotice.textContent=response.ok?'บันทึกการตรวจร่าง '+reviewed.revision+' แล้ว':response.status===403?'สิทธิ์ตรวจร่างถูกถอนแล้ว':response.status===409?(submissionId?'ร่างนี้ตรวจไม่ได้แล้ว กรุณาเปิดรายการล่าสุด':'ร่างเปลี่ยนรุ่นแล้ว กรุณาเปิดใหม่'):'บันทึกการตรวจไม่ได้';
     reviewButton.dataset.locked=String(response.status===403||response.status===409);
   }catch{
     if(draft!==reviewed||!reviewButton.isConnected)return;
@@ -4346,16 +4433,18 @@ async function checkEditingAccess(){
   if(!company||paperOnly||sharedPreview||!templateId||!draft||document.hidden||isSaving||readLost||checkingAccess)return;
   checkingAccess=true;
   const checkedDraft=draft;
+  const checkedSubmissionStatus=draft.submissionStatus;
   try{
     const response=await fetch(endpoint+'/access',{cache:'no-store',headers:editorAccountHeaders,signal:AbortSignal.timeout(5000)});
-    const denied=response.status===403||response.status===404;
+    const denied=response.status===403||response.status===404||Boolean(submissionId&&response.status===401);
     if(!denied&&!response.ok)return;
-    const rights:{canRead:boolean;reviewBlocked?:boolean;canReview:boolean;readOnly:boolean}|undefined=denied?undefined:await response.json();
-    if(checkedDraft!==draft||isSaving)return;
+    const rights:{canRead:boolean;reviewBlocked?:boolean;canReview:boolean;readOnly:boolean;submissionStatus?:ReviewSubmission['status']}|undefined=
+      denied?undefined:await response.json();
+    if(checkedDraft!==draft||isSaving||(submissionId&&draft.submissionStatus!==checkedSubmissionStatus))return;
     const unsaved=isDirty()||pendingLiteralText()!==undefined;
     if(!rights?.canRead){
       if(unsaved||accessLost)closeRevokedDraft();
-      else location.replace('/library.html?'+new URLSearchParams({phase1:'1',company}));
+      else location.replace((submissionId&&editorDetailsLink?.href)||('/library.html?'+new URLSearchParams({phase1:'1',company})));
       return;
     }
     if(hasConflict)return;
@@ -4364,11 +4453,15 @@ async function checkEditingAccess(){
       else if(!unsaved)location.reload();
       return;
     }
-    if(rights.canReview!==!!draft.canReview||!!rights.reviewBlocked!==!!draft.reviewBlocked){
+    if(rights.canReview!==!!draft.canReview||!!rights.reviewBlocked!==!!draft.reviewBlocked||
+      (submissionId&&rights.submissionStatus&&rights.submissionStatus!==draft.submissionStatus)){
       draft.reviewBlocked=rights.reviewBlocked;
       draft.canReview=rights.canReview;
+      if(submissionId&&rights.submissionStatus)draft.submissionStatus=rights.submissionStatus;
       delete reviewButton.dataset.locked;
-      reviewNotice.textContent=rights.canReview&&rights.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':rights.canReview?'คุณยืนยันตรวจร่างนี้ได้แล้ว':'สิทธิ์ตรวจร่างถูกถอนแล้ว';
+      reviewNotice.textContent=rights.canReview&&rights.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':
+        submissionId&&draft.submissionStatus?reviewSubmissionStatus(draft.submissionStatus):
+        rights.canReview?'คุณยืนยันตรวจร่างนี้ได้แล้ว':'สิทธิ์ตรวจร่างถูกถอนแล้ว';
       updateDraftHeader();
     }
   }catch{/* A network interruption cannot establish a change in permissions. */}
@@ -4494,6 +4587,7 @@ async function saveStructure(){
       ...(result.value.docKey?{docKey:result.value.docKey}:{})}:savedDefinition;
     await readSectionBackgrounds().catch(()=>{sectionBackgroundEnabled=false;sectionBackgrounds={};});
     showDraft({...result.value,definition,excelPreview:result.value.excelPreview??draft.excelPreview,importSample:draft.importSample,importImages:draft.importImages},keep);
+    if(embedded)void loadReviewSubmission();
     if(showingPreview)openPreview();
     status.textContent=newer?'ยืนยันการบันทึกครั้งก่อนแล้ว · ยังมีการแก้ไขใหม่ที่ต้องบันทึก':'บันทึกร่างแล้ว · ครั้งที่ '+draft.revision;
     afterPaint('flowdoc:structure-save',started,{revision:draft.revision});
@@ -4509,6 +4603,8 @@ async function readDraft() {
   if(sharedPreview&&response.status===410)throw Error(shareUnavailable);
   const reply=await response.json() as ServiceReply;
   if(!response.ok||!reply.ok||!reply.value||(!sharedPreview&&reply.value.templateId!==templateId)||
+    (submissionId&&(!reply.value.readOnly||reply.value.originalTemplateId!==submittedTemplateId||
+      reply.value.submissionId!==submissionId))||
     reply.value.definition.nodeModelVersion!==20||!reply.value.definition.sections.length)throw Error('Draft unavailable');
   if(sharedPreview&&reply.expiresAt){
     const time=new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short'}).format(new Date(reply.expiresAt));
@@ -4572,6 +4668,7 @@ async function load() {
     const openForPreview=directPreview&&data.revision>0;
     previewInputsPending=true;
     showDraft(data);
+    if(embedded)void loadReviewSubmission();
     delete document.body.dataset.editorOpening;
     let fromCard=0;
     if(!embedded)try{
@@ -4591,7 +4688,7 @@ async function load() {
       updateSheetBackgrounds();
       if(selection?.type==='section')showActions(selection);
     });
-    const sample=company&&data.excelPreview?fetch(endpoint+'/temporary-data',{cache:'no-store',signal:AbortSignal.timeout(8000)})
+    const sample=company&&!submissionId&&data.excelPreview?fetch(endpoint+'/temporary-data',{cache:'no-store',signal:AbortSignal.timeout(8000)})
       .then(async response=>{if(response.ok){
         const values=await response.json();draft.importSample=values.importSample;draft.importImages=values.importImages;
       }}).catch(()=>{status.textContent='โหลดข้อมูลตัวอย่างไม่ได้ ยังแก้โครงได้';}):undefined;
@@ -6023,10 +6120,10 @@ printLayout.onclick=async()=>{
 editLayout.onclick=()=>setPrintLayout(false);
 
 const trialExport=q<HTMLDetailsElement>('trial-export');
-installPreviewShare(()=>!embedded&&!sharedPreview&&showingPreview&&draft.canSharePreview&&!isDirty()
+installPreviewShare(()=>!embedded&&!submissionId&&!sharedPreview&&showingPreview&&draft.canSharePreview&&!isDirty()
   ?{endpoint,revision:draft.revision,fingerprint:draft.fingerprint}:undefined);
 installTrialExport(trialExport,q('trial-export-status'),()=>{
-  if(embedded||!showingPreview||isDirty()||!trialForm||!draft.docKey||trialVersion!==templateId+'/'+draft.revision+'/'+draft.fingerprint)return;
+  if(embedded||submissionId||!showingPreview||isDirty()||!trialForm||!draft.docKey||trialVersion!==templateId+'/'+draft.revision+'/'+draft.fingerprint)return;
   return {url:endpoint+'/export',docKey:draft.docKey,revision:draft.revision,fingerprint:draft.fingerprint,
     headers:rendererHeaders,snapshot:trialForm.exportSnapshot};
 });
@@ -6159,11 +6256,11 @@ clearExcelDialog.addEventListener('close',async()=>{
   finally{excelClear.disabled=false;}
 });
 function openPreview(){
-  if(!embedded&&draft.importSourcePages&&!draft.excelPreview&&!workingPreview()){void openImportedPreview();return;}
+  if(!embedded&&!submissionId&&draft.importSourcePages&&!draft.excelPreview&&!workingPreview()){void openImportedPreview();return;}
   const custom=!benchmark||workingPreview();
-  trialExport.hidden=Boolean(embedded)||!custom||workingPreview();
+  trialExport.hidden=Boolean(embedded||submissionId)||!custom||workingPreview();
   q('trial-view').hidden=!custom||sharedPreview||!!draft.readOnly;
-  q('open-preview-share').hidden=Boolean(embedded)||workingPreview()||sharedPreview||!draft.canSharePreview||draft.revision<1;
+  q('open-preview-share').hidden=Boolean(embedded||submissionId)||workingPreview()||sharedPreview||!draft.canSharePreview||draft.revision<1;
   q('trial-input').hidden=!custom;
   q('legacy-preview-description').hidden=custom;
   q('trial-edit-hint').hidden=!custom;
@@ -6180,7 +6277,7 @@ function openPreview(){
     ?layoutRecoveryTrial:undefined;
   if(!reuseCurrentTrial)layoutRecoveryTrial=undefined;
   const sample=recoveryTrial?.sample??draft.importSample;
-  q('preview-excel').hidden=Boolean(embedded)||(!draft.excelPreview&&(!company||sharedPreview||draft.readOnly===true||draft.revision<1));
+  q('preview-excel').hidden=Boolean(embedded||submissionId)||(!draft.excelPreview&&(!company||sharedPreview||draft.readOnly===true||draft.revision<1));
   q<HTMLButtonElement>('excel-download').disabled=false;
   const records=sample?.sections??[];
   const hasRecords=draft.definition.sections.length===1 && records.length>0 &&
@@ -6274,7 +6371,7 @@ function changeMode(mode:'define'|'preview') {
   closePaperContext();closeInlineEditor();
   if(toPreview&&!showingPreview)previewBuildOrigin={ref:selection?.ref,top:paperViewport.scrollTop,left:paperViewport.scrollLeft};
   if(!toPreview)layoutRecoveryButton.hidden=true;
-  const imported=!embedded&&!!draft.importSourcePages&&!draft.excelPreview&&!workingPreview();
+  const imported=!embedded&&!submissionId&&!!draft.importSourcePages&&!draft.excelPreview&&!workingPreview();
   const switching=unifiedPaper&&!imported&&toPreview!==showingPreview;
   if(switching){
     if(toPreview)pendingPaperAnchor=paperAnchor(paperViewport,buildSheets());

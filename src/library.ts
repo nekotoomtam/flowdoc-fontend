@@ -2,6 +2,7 @@ import {pendingPublication,publishWithReceipt,type PublicationRequest} from './c
 import {confirmPublication} from './confirm-publication';
 import './library.css';
 import {openDraftReview} from './draft-review';
+import {reviewSubmissionStatus,type ReviewSubmission} from './editor-review-submissions';
 import {baselineCompare,paperView,type Paper} from './baseline-compare';
 import {showPublishedApi} from './published-api';
 import {setupPdfImportDialog} from './import-pdf-dialog';
@@ -936,6 +937,57 @@ function showOverview(item:TemplateSummary,panes:DetailPane[],readerPreview?:Pro
   });
 }
 
+function showCustomerReviewSubmissions(companyId:string,item:TemplateSummary){
+  const section=text('section','','template-stage');
+  section.id='customer-review-submissions';
+  const heading=text('h3','ร่างที่ลูกค้าส่ง');
+  heading.id='customer-review-submissions-heading';
+  section.setAttribute('aria-labelledby',heading.id);
+  const status=text('p','กำลังอ่านร่างที่ส่ง…');
+  status.setAttribute('role','status');
+  const list=text('ol','');
+  const retry=button('ลองโหลดรายการอีกครั้ง',()=>void loadSubmissions());
+  retry.hidden=true;
+  section.append(heading,status,list,retry);
+  detail.querySelector('#baseline-controls')!.prepend(section);
+
+  async function loadSubmissions(){
+    retry.hidden=true;
+    status.textContent='กำลังอ่านร่างที่ส่ง…';
+    try{
+      const url='/api/companies/'+encodeURIComponent(companyId)+'/drafts/'+encodeURIComponent(item.templateId)+'/review-submissions';
+      const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(15000)});
+      if(!section.isConnected)return;
+      if(response.status===403||response.status===404){section.remove();return;}
+      if(!response.ok)throw Error('Review submissions unavailable');
+      const result=await response.json() as {items:ReviewSubmission[]};
+      if(!section.isConnected)return;
+      const rows=result.items.slice().sort((a,b)=>b.submittedAt.localeCompare(a.submittedAt));
+      status.textContent=rows.length?'':'ยังไม่มีร่างที่ส่งให้ตรวจ';
+      list.replaceChildren(...rows.map((row,index)=>{
+        const details=['ฉบับร่าง '+row.draftRevision,'จากรุ่น '+row.sourceVersion,reviewSubmissionStatus(row.status)];
+        if(index===0)details.unshift('ล่าสุด');
+        const line=text('li','');
+        const title=text('strong',details.join(' · '));
+        const date=new Date(row.submittedAt);
+        const submittedAt=Number.isNaN(date.getTime())?'':new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short'}).format(date);
+        const metadata=text('span',[row.submittedBy,submittedAt].filter(Boolean).join(' · '));
+        const query=new URLSearchParams({company:companyId,id:row.draftId,submission:row.submissionId,template:item.templateId,view:'preview'});
+        const open=text('a','เปิดเพื่อตรวจร่าง');
+        open.href='/phase1-editor.html?'+query;
+        line.append(title,document.createTextNode(' '),metadata,document.createTextNode(' '),open);
+        return line;
+      }));
+    }catch{
+      if(!section.isConnected)return;
+      status.textContent='โหลดร่างที่ส่งไม่สำเร็จ';
+      retry.hidden=false;
+    }
+  }
+
+  void loadSubmissions();
+}
+
 let listScroll=0;
 function openDetails(item:TemplateSummary,updating=false,initialVersion?:number,targetPane?:DetailPane){
   if(!canOpenDetails(item))return;
@@ -989,6 +1041,7 @@ function openDetails(item:TemplateSummary,updating=false,initialVersion?:number,
   if(pane==='overview')showOverview(item,panes,readerPreview);
   else if(!company&&item.libraryVersions&&!item.readOnly)void showBaseline(item,pane);
   else showTemplate(item,selected,readerPreview,pane);
+  if(company&&pane==='draft')showCustomerReviewSubmissions(company,item);
   if(targetPane)detailTabs.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({preventScroll:true});
 }
 

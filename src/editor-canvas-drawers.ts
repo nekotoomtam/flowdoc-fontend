@@ -40,8 +40,8 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
   ruler.prepend(nav);
   fold.setAttribute('aria-controls',drawers.map(d => d.panel.id).join(' '));
 
-  function paint(initial=false) {
-    const restore=initial ? undefined : dock.capturePosition();
+  function paint(keepPaperPosition=false) {
+    const restore=keepPaperPosition ? undefined : dock.capturePosition();
     const last = order.at(-1);
     const leftOpen=order.some(key=>key!=='properties');
     leftTabs.hidden=!leftOpen;
@@ -84,6 +84,7 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
   function open(key:DrawerKey, keyboard=false) {
     const entry = drawers.find(d=>d.key===key);
     if(!entry || entry.panel.hidden || entry.toggle.hidden || key==='add'&&narrow.matches) return;
+    const swappingLeftTab=!narrow.matches&&key!=='properties'&&order.some(open=>open!=='properties'&&open!==key);
     if(narrow.matches) order.splice(0);
     else for(const other of drawers){
       if(other.panel.dataset.drawerSide!==entry.panel.dataset.drawerSide)continue;
@@ -91,7 +92,7 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
       if(i>=0)order.splice(i,1);
     }
     if(key!=='properties')lastLeft=key;
-    order.push(key);paint();
+    order.push(key);paint(swappingLeftTab);
     if(keyboard)entry.panel.focus({preventScroll:true});
   }
   function closeAll(restore=false) {

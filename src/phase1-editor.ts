@@ -1857,7 +1857,7 @@ function refreshButtons(){
     if(unavailable)buildDrawers?.close('add');
     editorAddPanel.hidden=editorAddToggle.hidden=unavailable;
     const disabled=isSaving||hasConflict||unavailable;
-    for(const id of ['add-cell-text','add-table-column','add-image','add-table'])q<HTMLButtonElement>(id).disabled=disabled;
+    for(const id of ['add-cell-text','add-table-column','add-image','add-table','add-two-columns','add-page-break','add-line'])q<HTMLButtonElement>(id).disabled=disabled;
     updateAddOwner();
     if(disabled)cellAdd.cancel();
   }
@@ -3931,15 +3931,23 @@ function addAreaOwner(item:Outline|undefined){
   if(item.type==='section'&&!hasLinkedBodyGrid(item.section))return item;
   if(item.type==='table-cell'&&cellTextChildIds(draft.definition,item.ref))return item;
 }
+function addFormatOwner(item:Outline|undefined){
+  for(let owner=item;owner;owner=owner.parent){
+    if(owner.type==='area')return owner;
+  }
+}
 function updateAddOwner(){
-  const area=q<HTMLButtonElement>('add-area'),caption=q('add-owner-caption');
-  caption.textContent=selection?outlinePath(selection):'เลือกตำแหน่งบนกระดาษหรือในโครงสร้าง';
-  const owner=draft&&addAreaOwner(selection);
-  area.disabled=!owner||!canUsePaperCommands();
-  const tip=selection?.type==='section'&&draft&&hasLinkedBodyGrid(selection.section)
-    ?'Section นี้มีตารางที่ใช้แนวเส้นร่วมกัน เลือก Section อื่นเพื่อเพิ่ม Area'
-    :'เลือก Section หรือเซลล์เนื้อหาที่รองรับ';
-  q('add-area-help').textContent=owner?'เพิ่ม Area ใน '+owner.label:tip;
+  const area=q<HTMLButtonElement>('add-area'),format=q<HTMLButtonElement>('add-format');
+  const areaOwner=draft&&addAreaOwner(selection),formatOwner=addFormatOwner(selection);
+  const enabled=Boolean(draft)&&canUsePaperCommands();
+  q('add-owner-caption').textContent=selection?outlinePath(selection):'เลือกตำแหน่งบนกระดาษหรือในโครงสร้าง';
+  area.hidden=!areaOwner;
+  area.disabled=!enabled;
+  area.title=areaOwner?'เพิ่ม Area ใน '+areaOwner.label:'';
+  format.hidden=!formatOwner;
+  format.disabled=!enabled;
+  format.title=formatOwner?'เพิ่ม Format ใน '+formatOwner.label:'';
+  q('add-context-actions').hidden=!areaOwner&&!formatOwner;
 }
 q('add-area').addEventListener('click',()=>{
   if(!canUsePaperCommands()||!finishPaperLiteral(true))return;
@@ -3948,12 +3956,22 @@ q('add-area').addEventListener('click',()=>{
   cellAdd?.cancel();
   askArea(owner.ref);
 });
+q('add-format').addEventListener('click',()=>{
+  if(!canUsePaperCommands()||!finishPaperLiteral(true))return;
+  const owner=addFormatOwner(selection);
+  if(!owner)return;
+  cellAdd?.cancel();
+  askFormat(owner);
+});
 const workspace=paperViewport.closest<HTMLElement>('.workspace')!;
 cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
   text:q<HTMLButtonElement>('add-cell-text'),
   column:q<HTMLButtonElement>('add-table-column'),
   image:q<HTMLButtonElement>('add-image'),
   table:q<HTMLButtonElement>('add-table'),
+  'two-columns':q<HTMLButtonElement>('add-two-columns'),
+  'page-break':q<HTMLButtonElement>('add-page-break'),
+  line:q<HTMLButtonElement>('add-line'),
 },{
   enabled:()=>Boolean(draft)&&canUsePaperCommands()&&!compactWorkbench.matches&&!editor.hidden&&!editor.inert&&!workspace.inert&&!paper.hidden&&!editorAddPanel.inert,
   start(){
@@ -3973,7 +3991,10 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
   },
   blockTarget(key,type,position){
     const owner=outlines.get(key);
-    if(!owner||!nodeOptions(owner).some(([kind])=>kind===type))return;
+    if(!owner)return;
+    if(type==='two-columns'){
+      if(owner.type!=='section')return;
+    }else if(!nodeOptions(owner).some(([kind])=>kind===type))return;
     if(owner.type==='section'&&hasLinkedBodyGrid(owner.section))return;
     if(owner.type==='table-cell'&&!cellTextChildIds(draft.definition,owner.ref))return;
     if(position){
@@ -3988,6 +4009,7 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
     const owner=outlines.get(refKey(at));
     if(!owner)return;
     if(type==='image')addNodeAt(owner,type,position);
+    else if(type==='two-columns')tryStage({kind:'node',at,type:'table',tablePreset:'two-columns',position});
     else tryStage({kind:'node',at,type,position});
   },
   place:tryStage,

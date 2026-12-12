@@ -1,6 +1,7 @@
 import type { Change, Ref } from './editor-structure';
 
-type BlockTool = 'image' | 'table';
+const blockTools = ['image', 'table', 'two-columns', 'page-break', 'line'] as const;
+type BlockTool = typeof blockTools[number];
 type Tool = 'text' | 'column' | BlockTool;
 type Side = 'before' | 'after';
 type Placement = { tool: BlockTool; at: Ref; position?: Position; line: { left: number; right: number; top: number } } | ({ cell: HTMLTableCellElement } & (
@@ -29,7 +30,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
   const viewport = paper.parentElement!;
   const guides = { text: makeGuide('cell-text-drop-guide'), column: makeGuide('table-column-drop-guide') };
   const blockGuide = makeGuide('block-add-guide');
-  const tools = ['text', 'column', 'image', 'table'] as const;
+  const tools = ['text', 'column', ...blockTools] as const;
   let mode: { tool: Tool; method: 'drag' | 'pick' } | undefined;
   let point: { x: number; y: number } | undefined;
 
@@ -48,7 +49,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
 
   function placement(hit: Element | null, x: number, y: number): Placement | undefined {
     if (!mode || !hooks.enabled()) return;
-    if (mode.tool === 'image' || mode.tool === 'table') {
+    if (mode.tool !== 'text' && mode.tool !== 'column') {
       const owner = hit?.closest<HTMLElement>('[data-add-owner],td[data-build-cell]');
       const key = owner?.dataset.addOwner ?? owner?.dataset.buildCell;
       if (!owner || !key || !paper.contains(owner)) return;

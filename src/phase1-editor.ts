@@ -105,8 +105,6 @@ if(paperAuthoring){
   for(const modePanel of [editor,previewPanel]) modeVisibility.observe(modePanel,{attributeFilter:['hidden']});
   placeNotices();
   q('paper-view-menu').prepend(q('tag-view'));
-  paper.classList.remove('show-guides');
-  q('show-guides').setAttribute('aria-pressed','false');
   q('guide-legend').hidden=true;
 }
 const buildRuler=editor.querySelector<HTMLElement>('.paper-toolbar')!;
@@ -1052,6 +1050,14 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const metadata=item.children.filter(child=>child.type!=='table-row');
       if(metadata.length){const controls=element('div');controls.className='definition-meta';
         controls.append(...metadata.map(item=>choose(item,item.label,'definition-marker')));block.append(controls);}
+      const sides=['top','right','bottom','left'] as const;
+      const stroke=(edge:TableEdge)=>props?.borders?.[edge]??(edge==='headerBottom'?props?.borders?.insideHorizontal:undefined);
+      const edgeStyle=(edge:TableEdge)=>stroke(edge)?.style??props?.borderStyle??'single';
+      const edgeWidth=(edge:TableEdge)=>stroke(edge)?.width??props?.borderWidth??{unit:'pt' as const,value:.5};
+      const authoredBorders=Boolean(props?.borders||props?.borderStyle);
+      const hasBorder=(edge:TableEdge)=>!authoredBorders||(edgeStyle(edge)!=='none'&&edgeWidth(edge).value>0);
+      const guideOutline=paperAuthoring&&!sides.some(hasBorder);
+      if(guideOutline)table.dataset.guideOutline='';
       for(const [index,row] of item.children.filter(child=>child.type==='table-row').entries()){
         const tr=element('tr');tr.dataset.authoredRow=String(index+1);
         const rowButton=choose(row,row.label,'definition-marker definition-row');
@@ -1067,24 +1073,32 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           td.style.backgroundColor=hex(cellProps?.fillColor??(index<(props?.headerRowCount??0)?props?.headerFillColor:undefined));
           td.style.borderColor=hex(props?.borderColor);
           if(props?.borderWidth)td.style.borderWidth=length(props.borderWidth);
-          for(const side of ['top','right','bottom','left'] as const){
-            if(props?.borders||props?.borderStyle){
-              const start=cellProps?.columnIndex??cellIndex, endRow=index+td.rowSpan;
-              const edge:TableEdge=side==='left'?(start===0?'left':'insideVertical'):
-                side==='right'?(start+td.colSpan===widths.length?'right':'insideVertical'):
-                side==='top'?(index===0?'top':index===props.headerRowCount?'headerBottom':'insideHorizontal'):
-                endRow===item.node?.rowIds?.length?'bottom':endRow===props.headerRowCount?'headerBottom':'insideHorizontal';
-              const stroke=props.borders?.[edge]??(edge==='headerBottom'?props.borders?.insideHorizontal:undefined);
-              const style=stroke?.style??props.borderStyle??'single';
+          const start=cellProps?.columnIndex??cellIndex, endRow=index+td.rowSpan;
+          const edges:Record<typeof sides[number],TableEdge>={
+            left:start===0?'left':'insideVertical',
+            right:start+td.colSpan===widths.length?'right':'insideVertical',
+            top:index===0?'top':index===props?.headerRowCount?'headerBottom':'insideHorizontal',
+            bottom:endRow===item.node?.rowIds?.length?'bottom':endRow===props?.headerRowCount?'headerBottom':'insideHorizontal'
+          };
+          const guideEdges=[];
+          for(const side of sides){
+            const edge=edges[side];
+            if(authoredBorders){
+              const style=edgeStyle(edge);
               td.style.setProperty('border-'+side+'-style',({single:'solid',dashSmallGap:'dashed',thickThinWideGap:'double'} as Partial<Record<StrokeStyle,string>>)[style]??style);
-              td.style.setProperty('border-'+side+'-width',length(stroke?.width??props.borderWidth??{unit:'pt',value:.5}));
-              td.style.setProperty('border-'+side+'-color',hex(stroke?.color??props.borderColor??'000000'));
+              td.style.setProperty('border-'+side+'-width',length(edgeWidth(edge)));
+              td.style.setProperty('border-'+side+'-color',hex(stroke(edge)?.color??props?.borderColor??'000000'));
             }
+            // Each shared edge is painted by one cell. Use the span's actual edge.
+            const ownsGuide=edge===side?!guideOutline:side==='right'||side==='bottom';
+            if(paperAuthoring&&ownsGuide&&!hasBorder(edge))guideEdges.push(side);
             const padding=cellProps?.padding?.[side];
             td.style.setProperty('padding-'+side,padding?length(padding):unit(defaultCellPadding));
           }
+          if(guideEdges.length)td.dataset.guideEdges=guideEdges.join(' ');
           const cellControl=choose(cell,cell.label,'definition-cell-control');
           cellControl.title='เลือก'+cell.label;
+          if(paperAuthoring)cellControl.dataset.guideLabel=cell.label;
           cellControl.addEventListener('click',()=>{
             if(!paperOnly&&q('styles-view').getAttribute('aria-pressed')==='true')q('item-view').click();
           });
@@ -4345,7 +4359,7 @@ q('show-guides').addEventListener('click',()=>{
   const control=q('show-guides'),show=control.getAttribute('aria-pressed')!=='true';
   control.setAttribute('aria-pressed',String(show));
   paper.classList.toggle('show-guides',show);
-  q('guide-legend').hidden=!show;
+  q('guide-legend').hidden=paperAuthoring||!show;
 });
 q('show-handles').addEventListener('click',()=>{
   const control=q('show-handles'),show=control.getAttribute('aria-pressed')!=='true';

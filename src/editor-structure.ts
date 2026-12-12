@@ -59,6 +59,7 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'row-break';at:Ref;allowBreak:boolean}
   | {kind:'table-divider';at:Ref;header?:Ref;cell:Ref;left:number;fraction:number;frameOwner?:true}
   | {kind:'column-width';at:Ref;column:number;length:Length}
+  | {kind:'linked-column-widths';at:Ref;widths:number[]}
   | {kind:'horizontal-align';at:Ref;align:'left'|'center'|'right'}
   | {kind:'side-frame';at:Ref;enabled:boolean} | {kind:'to-band';at:Ref;band:'header'|'footer';prefix:string}
   | {kind:'split-cell-at-content';at:Ref}
@@ -576,6 +577,87 @@ function widthPoints(length:Length|undefined,whenAbsent:number){
     ?lengthInPoints(length):NaN;
 }
 
+type LinkedTable={at:Ref;table:DocNode;fragment:Fragment};
+type LinkedGrid={body:LinkedTable;ending:LinkedTable;available:number};
+
+const linkedWidthTolerance=1e-6;
+
+function linkedGrid(def:Definition,section:Section):LinkedGrid|undefined{
+  const fragment=section.source.fragment;
+  if(!fragment||fragment.rootIds.length!==2)return;
+  const [bodyId,endingId]=fragment.rootIds;
+  const root=fragment.nodes[bodyId],endingRoot=fragment.nodes[endingId];
+  if(endingRoot?.type!=='area'||endingRoot.props?.verticalAlign!=='bottom')return;
+  const tableFor=(node:DocNode|undefined):LinkedTable|undefined=>{
+    if(node?.type==='table')return {at:{sectionId:section.id,nodeId:node.id},table:node,fragment};
+    if(node?.type!=='area'||!node.props?.areaId)return;
+    const formats=formatsFor(def,node.props.areaId);
+    if(formats.length!==1)return;
+    const [[formatId,format]]=formats;
+    const [tableId]=format.fragment.rootIds;
+    const table=format.fragment.nodes[tableId];
+    if(format.fragment.rootIds.length===1&&table?.type==='table')
+      return {at:{sectionId:section.id,formatId,nodeId:table.id},table,fragment:format.fragment};
+  };
+  const body=tableFor(root),ending=tableFor(endingRoot);
+  if(!body?.table.props?.extendVerticalBordersToBodyEnd||!ending)return;
+  const page=def.pageLayouts?.[section.pageLayoutId??def.book.defaultPageLayoutId]?.page;
+  const size=paperSizes[page?.size??'A4'];
+  if(!size)return;
+  const available=size[page?.orientation==='landscape'?1:0]
+    -widthPoints(page?.margin?.left,0)-widthPoints(page?.margin?.right,0);
+  return {body,ending,available};
+}
+
+export function linkedGridFor(def:Definition,at:Ref){
+  const section=def.sections.find(item=>item.id===at.sectionId);
+  const pair=section&&linkedGrid(def,section);
+  const key=refKey(at);
+  if(pair&&(key===refKey(pair.body.at)||key===refKey(pair.ending.at)))return pair;
+}
+
+function linkedWidths(member:LinkedTable){
+  return (member.table.columns??[]).map(column=>widthPoints(column.width,NaN));
+}
+
+function checkLinkedWidths(pair:LinkedGrid,widths:number[],endingWidths:number[]){
+  if(!widths.length||widths.length!==endingWidths.length)
+    return 'ตารางเนื้อหากับตารางท้าย Section ต้องมีจำนวนคอลัมน์เท่ากัน';
+  for(const [index,width] of widths.entries()){
+    const column='คอลัมน์ '+(index+1);
+    if(!Number.isFinite(width)||width<=0||!Number.isFinite(endingWidths[index])||endingWidths[index]<=0)
+      return column+' ต้องกว้างกว่า 0 pt ทั้งสองตาราง';
+    if(Math.abs(width-endingWidths[index])>=linkedWidthTolerance)
+      return column+' กว้างต่างกัน · เนื้อหา '+width+' pt / ท้าย Section '+endingWidths[index]+' pt';
+  }
+  const total=widths.reduce((sum,width)=>sum+width,0);
+  const endingTotal=endingWidths.reduce((sum,width)=>sum+width,0);
+  if(Math.max(total,endingTotal)>pair.available+linkedWidthTolerance)
+    return 'ความกว้างรวม '+Math.max(total,endingTotal).toFixed(2)+' pt เกินพื้นที่ '+pair.available.toFixed(2)+' pt · ลดความกว้างคอลัมน์อื่นเพื่อชดเชย';
+  for(const [member,values] of [[pair.body,widths],[pair.ending,endingWidths]] as const){
+    for(const rowId of member.table.rowIds??[]){
+      const row=member.fragment.nodes[rowId];
+      for(const [index,cellId] of (row?.cellIds??[]).entries()){
+        const props=member.fragment.nodes[cellId]?.props;
+        const start=props?.columnIndex??index;
+        const width=values.slice(start,start+(props?.colSpan??1)).reduce((sum,value)=>sum+value,0);
+        const padding=widthPoints(props?.padding?.left,defaultCellPadding)+widthPoints(props?.padding?.right,defaultCellPadding);
+        if(!Number.isFinite(padding)||width<=padding)
+          return 'คอลัมน์ '+(start+1)+' แคบเกินไป · ต้องมากกว่า '+padding+' pt เพื่อเหลือพื้นที่หลังหักขอบเซลล์';
+      }
+    }
+  }
+}
+
+export function linkedColumnIssue(def:Definition){
+  for(const section of def.sections){
+    const pair=linkedGrid(def,section);
+    if(!pair)continue;
+    const message=checkLinkedWidths(pair,linkedWidths(pair.body),linkedWidths(pair.ending));
+    if(message)return {at:pair.body.at,message};
+  }
+}
+
 type WidthContext={definition:Definition;at:Ref};
 type WidthStyle={fontSize?:Length;fontFamilyKey?:string;fontWeight?:string;fontStyle?:string;
   font?:{releaseId?:string;weight?:number;style?:string}};
@@ -895,6 +977,11 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     affected.add(change.at.sectionId);
     if(change.at.formatId)formats.add(change.at.formatId);
   }
+  if(change.kind==='linked-column-widths'){
+    const pair=linkedGridFor(source,change.at);
+    if(!pair)return fail('เลือกตารางที่ใช้แนวคอลัมน์ร่วม');
+    for(const {at} of [pair.body,pair.ending])if(at.formatId)formats.add(at.formatId);
+  }
   if(change.kind==='move'){
     affected.add(change.to.sectionId);
     if(change.bindings){
@@ -1041,6 +1128,17 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
       ensureCellContentWidth(node,fragment);
     }
     selection=change.cell;
+  }else if(change.kind==='linked-column-widths'){
+    const pair=linkedGridFor(def,change.at)!;
+    const {widths}=change;
+    if(widths.length!==pair.body.table.columns?.length||widths.length!==pair.ending.table.columns?.length)
+      return fail('ตารางเนื้อหากับตารางท้าย Section ต้องมีจำนวนคอลัมน์เท่ากัน');
+    const problem=checkLinkedWidths(pair,widths,widths);
+    if(problem)return fail(problem);
+    for(const {table} of [pair.body,pair.ending]){
+      for(const [index,column] of table.columns!.entries())column.width=pt(widths[index]);
+    }
+    selection=change.at;
   }else if(change.kind==='column-width'){
     const {node,fragment}=resolve(def,change.at);
     const column=node?.columns?.[change.column];

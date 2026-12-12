@@ -1255,7 +1255,14 @@ body.paper-authoring #editor .definition-viewport{width:100%;box-sizing:border-b
 .add-owner-caption{margin:0 0 8px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .add-category{margin:12px 0 5px;color:var(--muted);font-size:12px;font-weight:650}
 .add-context-actions:not([hidden]){display:flex;gap:4px;flex-wrap:wrap;margin:6px 0 1px}
-.add-context-actions>button{min-height:29px;padding:3px 8px;font-size:12px}
+.add-context-actions>button{
+  max-inline-size:100%;min-height:29px;padding:3px 8px;font-size:12px;
+  white-space:normal;text-align:start;overflow-wrap:anywhere
+}
+.add-placement-status{
+  margin:0 0 8px;padding:5px 8px;border-inline-start:2px solid var(--paper-field-edge);
+  color:var(--muted);font-size:12px;line-height:1.4;overflow-wrap:anywhere
+}
 .cell-add-palette>button+button{margin-top:5px}
 #add-image{margin-top:6px}
 .add-image-icon,.add-symbol-icon{

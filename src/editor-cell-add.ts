@@ -17,6 +17,7 @@ type Hooks = {
   blockTarget: (key: string, tool: BlockTool, position?: Position) => Ref | undefined;
   placeBlock: (tool: BlockTool, at: Ref, position?: Position) => void;
   place: (change: Change) => void;
+  feedback?: (tool?: Tool, at?: Ref, position?: Position['side'], anchor?: string, ownerKey?: string) => void;
 };
 
 function makeGuide(id: string) {
@@ -45,6 +46,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     }
     paper.toggleAttribute('data-placing-cell', Boolean(mode));
     paper.toggleAttribute('data-placing-cell-text', mode?.tool === 'text');
+    hooks.feedback?.(mode?.tool);
   }
 
   function placement(hit: Element | null, x: number, y: number): Placement | undefined {
@@ -66,11 +68,12 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
       const at = hooks.blockTarget(key, mode.tool, position);
       if (!at) return;
       const bounds = anchor?.getBoundingClientRect();
-      return {tool: mode.tool, at, position, line: {
-        left: box.left + inset(style.borderLeftWidth) + inset(style.paddingLeft),
-        right: box.right - inset(style.borderRightWidth) - inset(style.paddingRight),
-        top: bounds ? (next ? bounds.top : bounds.bottom) : box.top + inset(style.paddingTop),
-      }};
+      const view = viewport.getBoundingClientRect();
+      const left = Math.max(view.left, box.left + inset(style.borderLeftWidth) + inset(style.paddingLeft));
+      const right = Math.min(view.right, box.right - inset(style.borderRightWidth) - inset(style.paddingRight));
+      const top = bounds ? (next ? bounds.top : bounds.bottom) : box.top + inset(style.paddingTop);
+      if (right <= left || top < view.top || top > view.bottom) return;
+      return {tool: mode.tool, at, position, line: {left, right, top}};
     }
     const cell = hit?.closest<HTMLTableCellElement>('td[data-build-cell]');
     if (!cell || !paper.contains(cell)) return;
@@ -103,7 +106,16 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     return { cell, tool: 'text', change, top: top - bounds.top - cell.clientTop };
   }
 
-  function draw(target?: Placement) {
+  function draw(target?: Placement, hit?: Element|null) {
+    if(target){
+      if('line' in target)hooks.feedback?.(target.tool,target.at,target.position?.side,target.position?.anchor);
+      else if(target.change.kind==='node')hooks.feedback?.(target.tool,target.change.at,
+        target.change.position?.side,target.change.position?.anchor);
+      else if(target.change.kind==='table-insert-column')hooks.feedback?.(target.tool,target.change.at,target.change.side);
+    }else if(mode){
+      const owner=hit?.closest<HTMLElement>('[data-add-owner],td[data-build-cell]');
+      hooks.feedback?.(mode.tool,undefined,undefined,undefined,owner?.dataset.addOwner??owner?.dataset.buildCell);
+    }
     if (!target) {
       blockGuide.remove();
       guides.text.remove();
@@ -112,14 +124,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     }
     if ('line' in target) {
       const {left, right, top} = target.line;
-      const view = viewport.getBoundingClientRect();
-      const start = Math.max(left, view.left);
-      const end = Math.min(right, view.right);
-      if (top < view.top || top > view.bottom || end <= start) {
-        blockGuide.remove();
-        return;
-      }
-      Object.assign(blockGuide.style, {left: start + 'px', width: (end - start) + 'px', top: top + 'px'});
+      Object.assign(blockGuide.style, {left: left + 'px', width: (right - left) + 'px', top: top + 'px'});
       if (!blockGuide.isConnected) document.body.append(blockGuide);
       return;
     }
@@ -135,8 +140,9 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
 
   function refreshGuide() {
     if (!point) return;
-    const target = placement(document.elementFromPoint(point.x, point.y), point.x, point.y);
-    draw(target);
+    const hit = document.elementFromPoint(point.x, point.y);
+    const target = placement(hit, point.x, point.y);
+    draw(target, hit);
     return target;
   }
 
@@ -199,7 +205,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
   paper.addEventListener('focusin', event => {
     if (mode?.method !== 'pick' || mode.tool === 'column' || !(event.target instanceof Element)) return;
     point = undefined;
-    draw(placement(event.target, Infinity, Infinity));
+    draw(placement(event.target, Infinity, Infinity), event.target);
   });
   paper.addEventListener('mousedown', event => {
     if (mode?.method === 'pick' && event.button === 0) {

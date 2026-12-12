@@ -1328,6 +1328,7 @@ body.paper-authoring #paper [data-author-inline=field-ref]{cursor:pointer}
 body.paper-authoring #paper [data-author-inline]:focus-visible{
   outline:2px solid var(--paper-field-edge);outline-offset:1px;
 }
+body.paper-authoring #editor:has(#paper[data-placing-cell]) .node-tools:not(.docked){visibility:hidden}
 body.paper-authoring #paper[data-placing-cell] :is(.node-selected-frame,[data-author-inline][aria-current=true]):not(:focus-visible){
   outline:none;box-shadow:none
 }

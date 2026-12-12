@@ -1252,6 +1252,23 @@ body.paper-authoring #editor .definition-viewport{width:100%;box-sizing:border-b
   background:var(--node-text-bg);color:var(--node-text-text);font:600 16px/1 serif
 }
 .add-text-grip{color:var(--muted)}
+.add-owner-caption{margin:0 0 8px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.add-category{margin:12px 0 5px;color:var(--muted);font-size:12px;font-weight:650}
+#add-image{margin-top:6px}
+#add-area{cursor:pointer}
+.add-image-icon,.add-area-icon{
+  display:grid;place-items:center;min-height:28px;border-radius:5px;
+  color:var(--node-grid-text);background:var(--node-grid-bg)
+}
+.add-image-icon::before,.add-area-icon::before{
+  content:"";width:16px;height:12px;border:1px solid currentColor;border-radius:2px
+}
+.add-image-icon::before{background:linear-gradient(132deg,transparent 53%,currentColor 54% 60%,transparent 61%) center / 100% 100%}
+.add-area-icon::before{border-style:dashed}
+.block-add-guide{
+  position:fixed;z-index:100;height:2px;background:var(--paper-field-edge);border-radius:1px;
+  transform:translateY(-50%);pointer-events:none
+}
 #add-table-column{margin-top:12px}
 .add-column-icon{
   display:grid;place-items:center;min-height:28px;border-radius:5px;

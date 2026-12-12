@@ -1020,6 +1020,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       if(active)block.append(contents(active));
     }else if(item.type==='format'){
       block.classList.add('definition-format');
+      block.dataset.addOwner=refKey(item.ref);
       if(!draft.readOnly&&!paperOnly){
         const label=choose(item,'Format '+item.label,'definition-current-format');
         const add=button('+ เพิ่มชิ้นงาน',()=>chooseNode(item,nodeOptions(item)));
@@ -1324,6 +1325,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   if(paperCover)sheet.style.height=unit(height);
   sheet.dataset.pageSize=layout?.size??'A4';
   const body=element('div');body.className='definition-body';
+  if(!formatWorkspace)body.dataset.addOwner=refKey(root.ref);
   if(root.section.source.kind==='blank'){
     const empty=element('div');empty.className='empty-authoring-paper';
     empty.append(element('strong','กระดาษเปล่า'),element('p','เลือกองค์ประกอบแรกของ Section นี้'),
@@ -1352,7 +1354,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       view.style.setProperty('--header-inset',length(placement?.left??margin.left) || '0px');
       handle.classList.add('header-edge');
     }else handle.append(element('span',item.label));
-    const content=element('div');content.className='definition-band-content';
+    const content=element('div');content.className='definition-band-content';content.dataset.addOwner=refKey(item.ref);
     content.append(...item.children.map(contents));
     view.append(handle,content);
     const slot=element('div');slot.className='definition-band-slot definition-band-'+item.ref.band;
@@ -1724,6 +1726,7 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
   if(inlineTarget&&inlineTarget!==item)closeInlineEditor();
   if(liveRef&&refKey(item.parent?.type==='text-block'?item.parent.ref:item.ref)!==refKey(liveRef))closePaperParagraph();
   selection=item;
+  updateAddOwner();
   const currentControl=treeNodes.get(treeItem(item));
   if(!currentControl||currentControl.closest("[hidden]")){
     reveal(treeItem(item));
@@ -1854,7 +1857,8 @@ function refreshButtons(){
     if(unavailable)buildDrawers?.close('add');
     editorAddPanel.hidden=editorAddToggle.hidden=unavailable;
     const disabled=isSaving||hasConflict||unavailable;
-    q<HTMLButtonElement>('add-cell-text').disabled=q<HTMLButtonElement>('add-table-column').disabled=disabled;
+    for(const id of ['add-cell-text','add-table-column','add-image','add-table'])q<HTMLButtonElement>(id).disabled=disabled;
+    updateAddOwner();
     if(disabled)cellAdd.cancel();
   }
   if(isSaving||hasConflict||draft.readOnly||accessLost){
@@ -2356,16 +2360,15 @@ function moveToBand(at:Ref){
     stageDefinition(result.definition,result.selection,'to-band');
   },'สร้างตัวแปรชุดใหม่ให้หัวหรือท้าย เช่น pageLogo แทน logo แล้วเอา Area เดิมออก ข้อมูลของ Area เดิมจะต้องกรอกใหม่');
 }
-function chooseNode(item:Outline,options:[string,string][],position?:{anchor:string;side:'before'|'after'}){
+function addNodeAt(item:Outline,type:string,position?:{anchor:string;side:'before'|'after'}){
   const at=item.ref;
-  ask((position?(position.side==='before'?'แทรกก่อน':'แทรกหลัง'):'เพิ่มใน')+' · '+item.label,[{key:'type',label:'ชนิดองค์ประกอบ',options}],v=>{
-    if(v.type==='image'){
+  if(type==='image'){
       const scopes:[string,Schema|undefined][]=[['global',draft.definition.globalSchema],['section',item.section.inputSchema],
         ['local',item.format?.inputSchema],...(item.ref.band?[[item.ref.band,item.band?.inputSchema] as [string,Schema|undefined]]:[])];
       const images=scopes.flatMap(([scope,schema])=>Object.entries(schema?.fields??{}).filter(([,f])=>f.type==='image')
         .map(([key])=>[scope+':'+key,scope+' › '+key] as [string,string]));
       const scope=item.format?'local':item.ref.band??'section';
-      queueMicrotask(()=>ask('กรอบภาพ',[
+      ask('กรอบภาพ',[
         {key:'source',label:'ตัวแปรภาพ',options:[...images,[':new','สร้างตัวแปรภาพใน '+scope]]},
         {key:'key',label:'ชื่อตัวแปรใหม่'},
         {key:'width',label:'ความกว้าง (pt)',numeric:true,value:'120'},
@@ -2379,8 +2382,13 @@ function chooseNode(item:Outline,options:[string,string][],position?:{anchor:str
         const name=controls.get('key')!,source=controls.get('source')!;
         const sync=()=>{name.disabled=source.value!==':new';name.required=!name.disabled;name.parentElement!.hidden=name.disabled;};
         source.addEventListener('change',sync);sync();
-      }));
-    }else stage({kind:'node',at,type:v.type,position});
+      });
+  }else stage({kind:'node',at,type,position});
+}
+function chooseNode(item:Outline,options:[string,string][],position?:{anchor:string;side:'before'|'after'}){
+  ask((position?(position.side==='before'?'แทรกก่อน':'แทรกหลัง'):'เพิ่มใน')+' · '+item.label,[{key:'type',label:'ชนิดองค์ประกอบ',options}],v=>{
+    if(v.type==='image')queueMicrotask(()=>addNodeAt(item,v.type,position));
+    else addNodeAt(item,v.type,position);
   });
 }
 function askBinding(item:Outline){
@@ -3908,10 +3916,44 @@ function fitView(mode:'width'|'page'){
 }
 q('zoom-fit').addEventListener('click',()=>fitView('page'));
 q('zoom-width').addEventListener('click',()=>fitView('width'));
+function hasLinkedBodyGrid(section:Outline['section']){
+  const fragment=section.source.fragment;
+  return fragment?.rootIds.some(id=>{
+    const node=fragment.nodes[id];
+    if(node.type==='table')return node.props?.extendVerticalBordersToBodyEnd;
+    return node.type==='area'&&Object.values(draft.definition.areaFormats??{}).some(format=>
+      format.ownerAreaId===node.props?.areaId&&format.fragment.rootIds.some(root=>
+        format.fragment.nodes[root]?.props?.extendVerticalBordersToBodyEnd));
+  })??false;
+}
+function addAreaOwner(item:Outline|undefined){
+  if(!item||item.ref.band||item.ref.formatId)return;
+  if(item.type==='section'&&!hasLinkedBodyGrid(item.section))return item;
+  if(item.type==='table-cell'&&cellTextChildIds(draft.definition,item.ref))return item;
+}
+function updateAddOwner(){
+  const area=q<HTMLButtonElement>('add-area'),caption=q('add-owner-caption');
+  caption.textContent=selection?outlinePath(selection):'เลือกตำแหน่งบนกระดาษหรือในโครงสร้าง';
+  const owner=draft&&addAreaOwner(selection);
+  area.disabled=!owner||!canUsePaperCommands();
+  const tip=selection?.type==='section'&&draft&&hasLinkedBodyGrid(selection.section)
+    ?'Section นี้มีตารางที่ใช้แนวเส้นร่วมกัน เลือก Section อื่นเพื่อเพิ่ม Area'
+    :'เลือก Section หรือเซลล์เนื้อหาที่รองรับ';
+  q('add-area-help').textContent=owner?'เพิ่ม Area ใน '+owner.label:tip;
+}
+q('add-area').addEventListener('click',()=>{
+  if(!canUsePaperCommands()||!finishPaperLiteral(true))return;
+  const owner=addAreaOwner(selection);
+  if(!owner)return;
+  cellAdd?.cancel();
+  askArea(owner.ref);
+});
 const workspace=paperViewport.closest<HTMLElement>('.workspace')!;
 cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
   text:q<HTMLButtonElement>('add-cell-text'),
   column:q<HTMLButtonElement>('add-table-column'),
+  image:q<HTMLButtonElement>('add-image'),
+  table:q<HTMLButtonElement>('add-table'),
 },{
   enabled:()=>Boolean(draft)&&canUsePaperCommands()&&!compactWorkbench.matches&&!editor.hidden&&!editor.inert&&!workspace.inert&&!paper.hidden&&!editorAddPanel.inert,
   start(){
@@ -3928,6 +3970,25 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
   columnTarget(key){
     const ref=outlines.get(key)?.ref;
     if(ref&&!tableColumnInsertProblem(draft.definition,ref))return ref;
+  },
+  blockTarget(key,type,position){
+    const owner=outlines.get(key);
+    if(!owner||!nodeOptions(owner).some(([kind])=>kind===type))return;
+    if(owner.type==='section'&&hasLinkedBodyGrid(owner.section))return;
+    if(owner.type==='table-cell'&&!cellTextChildIds(draft.definition,owner.ref))return;
+    if(position){
+      const anchor=owner.children.find(child=>child.ref.nodeId===position.anchor&&!child.ref.part);
+      if(!anchor||(position.side==='after'&&anchor.node?.props?.verticalAlign==='bottom'))return;
+      const host=owner.band??owner.format??owner.section.source;
+      if(host.cellRepeats?.some(repeat=>repeat.childTemplateIds.includes(position.anchor)))return;
+    }
+    return owner.ref;
+  },
+  placeBlock(type,at,position){
+    const owner=outlines.get(refKey(at));
+    if(!owner)return;
+    if(type==='image')addNodeAt(owner,type,position);
+    else tryStage({kind:'node',at,type,position});
   },
   place:tryStage,
 }):undefined;
@@ -6274,7 +6335,7 @@ function openPreview(){
   }
   if(reuseCurrentTrial){if((!preview||!issuePreviewId)&&!pendingPreview)trialForm?.refresh();return;}
   disposePreviewWorker();clearEditingPages();renderedTrial=undefined;trialStructureHasFormulas=requiresServiceFields(draft.definition);
-  const retained=!recoveryTrial&&trialDefinition&&trialTemplateId===templateId?trialForm?.draftValues():undefined;
+  const retained=!recoveryTrial&&trialDefinition&&trialTemplateId===templateId?trialForm?.captureDraft():undefined;
   trialVersion=version;trialDefinition=draft.definition;trialTemplateId=templateId;trialBase=undefined;
   formSelection=undefined;q('trial-location').textContent='';
   printAccurate=false;updatePreviewView(false);

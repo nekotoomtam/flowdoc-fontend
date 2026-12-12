@@ -1,16 +1,20 @@
 import type { Change, Ref } from './editor-structure';
 
-type Tool = 'text' | 'column';
+type BlockTool = 'image' | 'table';
+type Tool = 'text' | 'column' | BlockTool;
 type Side = 'before' | 'after';
-type Placement = { cell: HTMLTableCellElement } & (
+type Placement = { tool: BlockTool; at: Ref; position?: Position; line: { left: number; right: number; top: number } } | ({ cell: HTMLTableCellElement } & (
   { tool: 'text'; change: Change; top: number } |
   { tool: 'column'; change: Change; side: Side }
-);
+));
+type Position = { anchor: string; side: Side };
 type Hooks = {
   enabled: () => boolean;
   start: () => boolean;
   textTarget: (key: string) => { ref: Ref; childIds: readonly string[] } | undefined;
   columnTarget: (key: string) => Ref | undefined;
+  blockTarget: (key: string, tool: BlockTool, position?: Position) => Ref | undefined;
+  placeBlock: (tool: BlockTool, at: Ref, position?: Position) => void;
   place: (change: Change) => void;
 };
 
@@ -24,15 +28,18 @@ function makeGuide(id: string) {
 export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Record<Tool, HTMLButtonElement>, hooks: Hooks) {
   const viewport = paper.parentElement!;
   const guides = { text: makeGuide('cell-text-drop-guide'), column: makeGuide('table-column-drop-guide') };
-  const tools = ['text', 'column'] as const;
+  const blockGuide = makeGuide('block-add-guide');
+  const tools = ['text', 'column', 'image', 'table'] as const;
   let mode: { tool: Tool; method: 'drag' | 'pick' } | undefined;
   let point: { x: number; y: number } | undefined;
 
   function setMode(next?: typeof mode) {
     mode = next;
     point = undefined;
+    blockGuide.remove();
+    guides.text.remove();
+    guides.column.remove();
     for (const tool of tools) {
-      guides[tool].remove();
       tiles[tool].setAttribute('aria-pressed', String(tool === mode?.tool));
     }
     paper.toggleAttribute('data-placing-cell', Boolean(mode));
@@ -41,6 +48,29 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
 
   function placement(hit: Element | null, x: number, y: number): Placement | undefined {
     if (!mode || !hooks.enabled()) return;
+    if (mode.tool === 'image' || mode.tool === 'table') {
+      const owner = hit?.closest<HTMLElement>('[data-add-owner],td[data-build-cell]');
+      const key = owner?.dataset.addOwner ?? owner?.dataset.buildCell;
+      if (!owner || !key || !paper.contains(owner)) return;
+      const box = owner.getBoundingClientRect();
+      const style = getComputedStyle(owner);
+      const inset = (value: string) => Number.parseFloat(value) || 0;
+      const children = [...owner.querySelectorAll<HTMLElement>(':scope > [data-build-node]')];
+      const next = children.find(child => {
+        const bounds = child.getBoundingClientRect();
+        return y < (bounds.top + bounds.bottom) / 2;
+      });
+      const anchor = next ?? children.at(-1);
+      const position = anchor ? { anchor: anchor.dataset.buildNode!, side: next ? 'before' as const : 'after' as const } : undefined;
+      const at = hooks.blockTarget(key, mode.tool, position);
+      if (!at) return;
+      const bounds = anchor?.getBoundingClientRect();
+      return {tool: mode.tool, at, position, line: {
+        left: box.left + inset(style.borderLeftWidth) + inset(style.paddingLeft),
+        right: box.right - inset(style.borderRightWidth) - inset(style.paddingRight),
+        top: bounds ? (next ? bounds.top : bounds.bottom) : box.top + inset(style.paddingTop),
+      }};
+    }
     const cell = hit?.closest<HTMLTableCellElement>('td[data-build-cell]');
     if (!cell || !paper.contains(cell)) return;
     const key = cell.dataset.buildCell!;
@@ -74,7 +104,22 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
 
   function draw(target?: Placement) {
     if (!target) {
-      if (mode) guides[mode.tool].remove();
+      blockGuide.remove();
+      guides.text.remove();
+      guides.column.remove();
+      return;
+    }
+    if ('line' in target) {
+      const {left, right, top} = target.line;
+      const view = viewport.getBoundingClientRect();
+      const start = Math.max(left, view.left);
+      const end = Math.min(right, view.right);
+      if (top < view.top || top > view.bottom || end <= start) {
+        blockGuide.remove();
+        return;
+      }
+      Object.assign(blockGuide.style, {left: start + 'px', width: (end - start) + 'px', top: top + 'px'});
+      if (!blockGuide.isConnected) document.body.append(blockGuide);
       return;
     }
     const guide = guides[target.tool];
@@ -101,7 +146,8 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
 
   function place(target: Placement) {
     setMode();
-    hooks.place(target.change);
+    if ('line' in target) hooks.placeBlock(target.tool, target.at, target.position);
+    else hooks.place(target.change);
   }
 
   for (const tool of tools) {
@@ -113,14 +159,14 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
       }
       setMode({tool, method:'drag'});
       event.dataTransfer.effectAllowed = 'copy';
-      event.dataTransfer.setData('application/x-flowdoc-cell-' + tool, tool === 'text' ? 'text-block' : 'column');
+      event.dataTransfer.setData('application/x-flowdoc-cell-' + tool, tool === 'text' ? 'text-block' : tool);
     });
     tile.addEventListener('dragend', () => setMode());
     tile.addEventListener('click', () => {
       if (mode?.tool === tool) setMode();
       else if (hooks.enabled() && hooks.start()) {
         setMode({tool, method:'pick'});
-        if (tool === 'text') viewport.focus({ preventScroll: true });
+        if (tool !== 'column') viewport.focus({ preventScroll: true });
       }
     });
   }
@@ -150,7 +196,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
   paper.addEventListener('pointermove', event => { if (mode?.method === 'pick') update(event); });
   paper.addEventListener('pointerleave', () => { if (mode?.method === 'pick') clearPoint(); });
   paper.addEventListener('focusin', event => {
-    if (mode?.method !== 'pick' || mode.tool !== 'text' || !(event.target instanceof Element)) return;
+    if (mode?.method !== 'pick' || mode.tool === 'column' || !(event.target instanceof Element)) return;
     point = undefined;
     draw(placement(event.target, Infinity, Infinity));
   });
@@ -180,6 +226,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     if (mode?.method === 'pick' && event.target instanceof Node && !paper.contains(event.target) && !panel.contains(event.target)) setMode();
   });
   viewport.addEventListener('scroll', refreshGuide, { passive: true });
+  window.addEventListener('scroll', refreshGuide, { passive: true });
   window.addEventListener('resize', refreshGuide, { passive: true });
   window.addEventListener('blur', () => setMode());
   const visibility = new MutationObserver(() => { if (mode && !hooks.enabled()) setMode(); });

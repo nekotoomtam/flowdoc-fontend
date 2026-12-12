@@ -16,7 +16,7 @@ type Stroke={style?:StrokeStyle;width?:Length;color?:string};
 export type DocNode = {
   id:string; type:string; role?:{role:string};
   props?:{outline?:boolean;areaId?:string;verticalAlign?:string;colSpan?:number;rowSpan?:number;columnIndex?:number;
-    anchorId?:unknown;headerRowCount?:number;repeatHeaderRows?:boolean;allowBreak?:boolean;textStyleId?:string;heightMode?:'content'|'fixed';
+    anchorId?:unknown;headerRowCount?:number;extendVerticalBordersToBodyEnd?:boolean;repeatHeaderRows?:boolean;allowBreak?:boolean;textStyleId?:string;heightMode?:'content'|'fixed';
     borders?:Partial<Record<TableEdge,Stroke>>;borderStyle?:StrokeStyle;
     width?:Length;height?:Length;minHeight?:Length;gap?:Length;border?:{width?:Length;color?:string};
     borderWidth?:Length;borderColor?:string;headerFillColor?:string;fillColor?:string;

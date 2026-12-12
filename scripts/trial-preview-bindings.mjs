@@ -63,7 +63,7 @@ function sourceFields(definition,resolved){
       const fragment=section[band];
       if(!fragment)continue;
       const bandHost=host(authored[band].fragment,authored[band]);
-      for(const id of Object.keys(fragment.nodes))hosts.set(id,{source:fragment.sourceMap[id],host:bandHost});
+      for(const id of Object.keys(fragment.nodes))hosts.set(id,{source:fragment.sourceMap[id],host:bandHost,band});
     }
   }
   const formats=new Map(Object.entries(definition.areaFormats??{}).map(([id,f])=>[id,host(f.fragment,f)]));
@@ -80,7 +80,7 @@ function sourceFields(definition,resolved){
       local=[...scopePath(field?'section':'global',index), (field??global)[0],source.areaEntryIndex,'data'];
     }
     const block=owner?.fragment.nodes[source.sourceId];
-    return block&&{block,owner,source,index,local,repeatedBand:Boolean(band)};
+    return block&&{block,owner,source,index,local,sectionId:authored.id,band:band?.band,repeatedBand:Boolean(band)};
   }
   function inputPath(context,field){
     const {owner,source,index,local}=context;
@@ -103,6 +103,33 @@ function sourceFields(definition,resolved){
     return path&&[...path,field.key];
   }
   return {sourceFor,inputPath};
+}
+
+// Preview occurrences are composed node IDs, with an inline suffix only
+// when a paragraph has more than one editable field.
+export function authoredTrialField(definition,resolved,sample,key,occurrence){
+  const {sourceFor,inputPath}=sourceFields(definition,resolved);
+  let context=sourceFor(occurrence), inline;
+  if(!context){
+    const split=occurrence.lastIndexOf('::inline:');
+    if(split<0)return;
+    context=sourceFor(occurrence.slice(0,split));
+    inline=occurrence.slice(split+'::inline:'.length);
+  }
+  if(context?.block.type!=='text-block')return;
+  const fields=context.block.children.map((child,index)=>({child,index})).filter(({child})=>child.type==='field-ref');
+  const matching=fields.filter(({child})=>(inline===undefined?fields.length===1:child.id===inline)&&
+    JSON.stringify(inputPath(context,child))===key);
+  if(matching.length!==1)return;
+  const {child,index}=matching[0],path=inputPath(context,child);
+  const itemIndex=path.at(-2);
+  const collection=Number.isInteger(itemIndex)
+    ?path.slice(0,-2).reduce((current,part)=>current?.[part],sample):undefined;
+  return {
+    ref:{sectionId:context.sectionId,formatId:context.source.areaFormatId,band:context.band,
+      nodeId:context.source.sourceId,part:'inline:'+(child.id??index)},
+    repeat:Array.isArray(collection)?{number:itemIndex+1,count:collection.length}:undefined,
+  };
 }
 
 // Numeric inputs must stay numeric while Core binds and evaluates formulas.

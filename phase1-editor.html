@@ -256,6 +256,11 @@
         </div>
         <form id="trial-form"></form>
         <p id="trial-location" role="status"></p>
+        <div id="trial-template-actions" class="structure-tools" hidden>
+          <button id="trial-edit-template" type="button">แก้ต้นแบบ</button>
+          <div id="trial-template-locations" hidden></div>
+        </div>
+        <p id="trial-template-status" role="status"></p>
       </aside>
       <div id="trial-result" class="trial-result" role="region" aria-labelledby="trial-paper-heading">
         <div class="trial-paper-tools" id="trial-paper-tools">
@@ -312,6 +317,12 @@
     <iframe id="maersk-preview-frame" title="PDF ตัวอย่างจาก FlowDocMake" hidden></iframe>
   </section>
 </main>
+<section id="editor-session-locked" class="panel compact-build-notice" hidden aria-labelledby="editor-session-locked-title">
+  <h2 id="editor-session-locked-title">เซสชันหมดอายุ</h2>
+  <p id="editor-session-locked-message" role="status">งานยังอยู่ในแท็บนี้ กรุณาเข้าสู่บัญชีเดิมเพื่อทำต่อ</p>
+  <button id="editor-session-reopen" type="button" class="primary">เข้าสู่ระบบอีกครั้ง</button>
+  <a id="editor-session-exit" href="/library.html?phase1=1">ออกจากร่าง</a>
+</section>
 <dialog id="preview-clear-dialog" aria-labelledby="preview-clear-title">
   <h2 id="preview-clear-title">ล้างข้อมูลชั่วคราว</h2>
   <p>ข้อมูลที่กรอกและนำเข้าใน Preview นี้จะถูกล้าง</p>
@@ -348,8 +359,8 @@
   </form>
 </dialog>
 <dialog id="editor-session-dialog" aria-labelledby="editor-session-title">
-  <h2 id="editor-session-title">เข้าสู่ระบบเพื่อบันทึกร่าง</h2>
-  <p>การแก้ไขยังอยู่ในแท็บนี้ ใช้บัญชีเดิมเพื่อบันทึกต่อ</p>
+  <h2 id="editor-session-title">เข้าสู่ระบบเพื่อทำงานต่อ</h2>
+  <p>งานยังอยู่ในแท็บนี้ กรุณาเข้าสู่บัญชีเดิม</p>
   <form id="editor-session-form" method="post" action="/login">
     <label for="editor-session-login">บัญชี</label>
     <input id="editor-session-login" name="login" autocomplete="username" readonly>
@@ -358,7 +369,7 @@
     <p id="editor-session-status" role="status"></p>
     <div class="structure-tools">
       <button type="button" id="editor-session-cancel">ไว้ทีหลัง</button>
-      <button type="submit" class="primary">เข้าสู่ระบบและบันทึกต่อ</button>
+      <button type="submit" class="primary">เข้าสู่ระบบและทำงานต่อ</button>
     </div>
   </form>
 </dialog>

@@ -22,6 +22,7 @@ import {mountPaperTextToolbar} from './paper-text-toolbar';
 import {mountCanvasDrawers} from './editor-canvas-drawers';
 import {draftSaveRequest,draftChangedAfterRequest,draftSaveNeedsRetry} from './editor-draft-save';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
+import {authoredTrialField,previewInput} from '../scripts/trial-preview-bindings.mjs';
 import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 import type {Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
 
@@ -203,7 +204,7 @@ function showOpeningWorkspace(){
 showOpeningWorkspace();
 const workspaceRenderer=Boolean(company)||personalPreview;
 const personalPreviewUnavailable=Boolean(editorAccount)&&!company&&!personalPreview;
-const rendererHeaders={...sharedPreviewHeaders,...(personalPreview?editorAccountHeaders:{})};
+const rendererHeaders={...sharedPreviewHeaders,...(workspaceRenderer?editorAccountHeaders:{})};
 let formatWorkspace:Ref|undefined;
 let formatSizeObserver:ResizeObserver|undefined;
 const creationMode=()=>Boolean(formatWorkspace)||newMode||Boolean(draft?.importSourcePages||draft?.docKey?.startsWith('editor-draft-'));
@@ -4091,6 +4092,26 @@ const layerChoice=button('▱ ชั้น',()=>{
   if(!layerMenu.hidden)layerMenu.querySelector('button')?.focus();
 });
 layerChoice.setAttribute('aria-expanded','false');
+function selectPaperLayer(target:Outline,focus:HTMLButtonElement){
+  if(literalEdit&&!finishPaperLiteral(true))return;
+  const ref=refKey(target.ref);
+  const current=outlines.get(ref);
+  if(!current)return;
+  if(formatWorkspace&&!current.ref.formatId)switchFormatWorkspace(current);
+  else {
+    if(formatWorkspace&&current.ref.formatId!==formatWorkspace.formatId){
+      const owner=outlines.get(refKey({sectionId:current.ref.sectionId,formatId:current.ref.formatId}));
+      if(owner)switchFormatWorkspace(owner);
+    }
+    const item=outlines.get(ref);
+    if(item)select(item,false);
+  }
+  (focus.hidden?layerChoice:focus).focus({preventScroll:true});
+}
+const parentChoice=button('',()=>{
+  if(selection?.parent)selectPaperLayer(selection.parent,parentChoice);
+});
+parentChoice.hidden=true;
 const movementRole=element('small');movementRole.className='node-movement-role';
 const nodeCaption=element('span');nodeCaption.className='node-caption';
 const paperSelectionCaption=element('span');
@@ -4110,7 +4131,7 @@ const columnEdit=button('แก้คอลัมน์',()=>{
   columnEdit.setAttribute('aria-expanded',String(!columnMenu.hidden));
   layerChoice.setAttribute('aria-expanded','false');
 });
-layerTools.append(grip,nodeCaption,movementRole,backToFrame,columnEdit,layerChoice,layerMenu,columnMenu);workspace.append(layerTools);
+layerTools.append(grip,nodeCaption,movementRole,backToFrame,columnEdit,parentChoice,layerChoice,layerMenu,columnMenu);workspace.append(layerTools);
 let hitStack:Outline[]=[];
 let dragBox:Outline|undefined;
 let anchor:HTMLElement|undefined;
@@ -4119,6 +4140,17 @@ let pointerStart:{x:number;y:number}|undefined;
 let dragged=false;
 type PaperDrop={target:Outline;change:Change;label:string;blocked?:string;fields?:MoveBinding[];edge?:'before'|'after'};
 const dropCells=new Map<HTMLElement,PaperDrop>();
+const hoverLabel=element('span');
+hoverLabel.className='node-hover-label';
+hoverLabel.hidden=true;
+hoverLabel.setAttribute('aria-hidden','true');
+workspace.append(hoverLabel);
+let hoverFrame:HTMLElement|undefined;
+function clearPaperHover(){
+  hoverFrame?.classList.remove('node-hover-frame');
+  hoverFrame=undefined;
+  hoverLabel.hidden=true;
+}
 const dropReason=element('p');dropReason.className='node-drop-reason';dropReason.hidden=true;
 dropReason.setAttribute('role','status');workspace.append(dropReason);
 function explainDrop(target?:PaperDrop){
@@ -4209,6 +4241,7 @@ function positionNodeTools(){
   layerMenu.style.maxHeight=Math.max(70,v.bottom-w.top-parseFloat(layerTools.style.top)-layerTools.offsetHeight-4)+'px';
 }
 paper.addEventListener('click',event=>{
+  clearPaperHover();
   pointHits=[];
   for(const hit of document.elementsFromPoint(event.clientX,event.clientY)){
     if(!paper.contains(hit))continue;
@@ -4219,11 +4252,45 @@ paper.addEventListener('click',event=>{
   }
   queueMicrotask(()=>{pointHits=[];});
 },true);
+paper.addEventListener('pointermove',event=>{
+  if(!paperAuthoring||event.pointerType==='touch'||event.buttons||literalEdit||
+      dropCells.size||paper.hasAttribute('data-placing-cell')||!paper.classList.contains('show-guides')){
+    clearPaperHover();
+    return;
+  }
+  const target=event.target as Element;
+  const direct=target.closest<HTMLElement>('[data-paper-ref]');
+  const frame=target.closest<HTMLElement>('.definition-text,td,.definition-table');
+  const control=direct??frame?.querySelector<HTMLElement>(
+    ':scope > .definition-marker, :scope > .definition-cell-control, :scope > .definition-table-handle');
+  const item=control&&outlines.get(control.dataset.paperRef??'');
+  if(!control||!item||item===selection){clearPaperHover();return;}
+  const box=paperFrame(control);
+  if(box===hoverFrame)return;
+  clearPaperHover();
+  hoverFrame=box;
+  box.classList.add('node-hover-frame');
+  hoverLabel.textContent=itemType(item);
+  hoverLabel.hidden=false;
+  const bounds=box.getBoundingClientRect(),view=paperViewport.getBoundingClientRect();
+  hoverLabel.style.left=Math.max(view.left,Math.min(bounds.left,view.right-hoverLabel.offsetWidth))+'px';
+  hoverLabel.style.top=Math.max(view.top,bounds.top-hoverLabel.offsetHeight-2)+'px';
+},{passive:true});
+paper.addEventListener('pointerleave',()=>{
+  clearPaperHover();
+  for(const el of dropCells.keys())el.classList.remove('node-drop-over');
+});
+paper.addEventListener('pointercancel',clearPaperHover);
+paperViewport.addEventListener('scroll',clearPaperHover,{passive:true});
+new MutationObserver(()=>{
+  if(paper.hasAttribute('data-placing-cell')||!paper.classList.contains('show-guides'))clearPaperHover();
+}).observe(paper,{attributeFilter:['data-placing-cell','class']});
 function stopPaperMove(){
   explainDrop();
   for(const el of dropCells.keys()){el.classList.remove('node-drop','node-drop-over');el.removeAttribute('data-drop-label');el.removeAttribute('data-drop-edge');el.removeAttribute('data-drop-blocked');if(!(el instanceof HTMLButtonElement))el.removeAttribute('tabindex');}
   dropCells.clear();workspace.querySelector('.node-drag-source')?.classList.remove('node-drag-source');
-  layerTools.classList.remove('moving');grip.textContent='⠿ '+nodeCaption.textContent;layerChoice.disabled=false;
+  delete paper.dataset.movingNode;
+  layerTools.classList.remove('moving');grip.textContent='⠿ '+nodeCaption.textContent;layerChoice.disabled=parentChoice.disabled=false;
 }
 function editColumn(item:Outline){
   columnMenu.hidden=true;columnMenu.replaceChildren();columnEdit.setAttribute('aria-expanded','false');
@@ -4336,6 +4403,7 @@ function mountTableDivider(selected:Outline,frameOwner=false){
 }
 let clearColumnEdges:(()=>void)|undefined;
 function updatePaperTools(item:Outline){
+  clearPaperHover();
   if(frameParentLayer?.ownerKey!==refKey(item.ref) || !canUsePaperCommands())frameParentLayer=undefined;
   backToFrame.hidden=!frameParentLayer;
   layerTools.toggleAttribute('data-frame-parent-tools',!!frameParentLayer);
@@ -4386,8 +4454,17 @@ function updatePaperTools(item:Outline){
   }
   hitStack=[...new Set([item,...pointHits])];
   for(let parent=item.parent;parent;parent=parent.parent)if(!hitStack.includes(parent))hitStack.push(parent);
+  parentChoice.hidden=!item.parent;
+  parentChoice.textContent=item.parent?'เลือก'+itemType(item.parent):'';
+  if(item.parent&&item.parent.label!==itemType(item.parent)){
+    const label=item.parent.label;
+    parentChoice.title=label;
+    if(item.parent.type==='table-cell'||item.parent.type==='table-row'||item.parent.type==='column'){
+      parentChoice.textContent='เลือก'+label;
+    }
+  }else parentChoice.removeAttribute('title');
   layerMenu.replaceChildren(...hitStack.map(candidate=>button(itemType(candidate)+(candidate.label===itemType(candidate)?'':' · '+candidate.label),()=>{
-    select(candidate,false);layerChoice.focus({preventScroll:true});
+    selectPaperLayer(candidate,layerChoice);
   })));
   positionNodeTools();
 }
@@ -4407,11 +4484,13 @@ function startPaperMove(){
     if(drop.blocked)el.dataset.dropBlocked=drop.blocked;
   }
   if(!dropCells.size)return;
+  clearPaperHover();
+  paper.dataset.movingNode='';
   paperFrame(source).classList.add('node-drag-source');layerTools.classList.add('moving');
   const row=box.parent?.parent;
   const host=box.format??box.band??box.section.source;
   const repeat=row&&host.repeats?.some(rule=>rule.rowTemplateId===row.id);
-  grip.textContent='⠿ '+box.label+(repeat?' · ทุกแถวที่วนซ้ำ':'');layerChoice.disabled=true;positionNodeTools();
+  grip.textContent='⠿ '+box.label+(repeat?' · ทุกแถวที่วนซ้ำ':'');layerChoice.disabled=parentChoice.disabled=true;positionNodeTools();
 }
 function placePaperBox(cell?:HTMLElement){
   const target=cell&&dropCells.get(cell),source=dragBox;
@@ -4469,10 +4548,27 @@ grip.addEventListener('click',()=>{
   dragged=false;
 });
 paper.addEventListener('focusin',e=>{
-  if(dropCells.size)explainDrop(dropCells.get(e.target as HTMLElement));
+  if(dropCells.size){
+    const target=dropUnder(e.target as HTMLElement);
+    explainDrop(target&&dropCells.get(target));
+    for(const el of dropCells.keys())el.classList.toggle('node-drop-over',el===target);
+  }
 });
 paper.addEventListener('pointerover',e=>{
-  if(dropCells.size){const el=dropUnder(e.target as Element);explainDrop(el&&dropCells.get(el));}
+  if(dropCells.size){
+    const target=dropUnder(e.target as Element);
+    explainDrop(target&&dropCells.get(target));
+    for(const el of dropCells.keys())el.classList.toggle('node-drop-over',el===target);
+  }
+});
+q('build-left-tabs').addEventListener('click',()=>{
+  pointerStart=undefined;
+  stopPaperMove();
+  clearPaperHover();
+});
+document.addEventListener('pointerdown',event=>{
+  if(!dropCells.size||dragged||!(event.target instanceof Node))return;
+  if(!paper.contains(event.target)&&!layerTools.contains(event.target))stopPaperMove();
 });
 paper.addEventListener('click',e=>{
   if(!dropCells.size)return;
@@ -4576,7 +4672,7 @@ q('copy-recovery').onclick=async()=>{
   catch{field.focus();field.select();q('recovery-result').textContent='เลือกข้อความไว้แล้ว ใช้คำสั่งคัดลอกของเครื่อง';}
 };
 let readLost=false;
-function closeRevokedDraft(){
+function closeRevokedDraft(showUnsavedText=true){
   if(readLost)return;
   readLost=true;
   const recovery=q('draft-recovery');
@@ -4588,21 +4684,28 @@ function closeRevokedDraft(){
     if(value)for(const chunk of chunks)if(value.includes(chunk.text))changed.push(chunk.text);
   }
   localParagraphInput.clear();
-  q<HTMLTextAreaElement>('recovery-text').value=changed.join('\n\n');
-  q('recovery-label').hidden=q('copy-recovery').hidden=!changed.length;
-  recovery.querySelector('[role=alert]')!.textContent=changed.length?'สิทธิ์เปิดโครงนี้สิ้นสุดลง เก็บข้อความที่แก้ก่อนออกจากหน้านี้':
+  const recoveryText=showUnsavedText?changed.join('\n\n'):'';
+  q<HTMLTextAreaElement>('recovery-text').value=recoveryText;
+  q('recovery-label').hidden=q('copy-recovery').hidden=!recoveryText;
+  recovery.querySelector('[role=alert]')!.textContent=recoveryText?'สิทธิ์เปิดโครงนี้สิ้นสุดลง เก็บข้อความที่แก้ก่อนออกจากหน้านี้':
     readPreviewRequested?'เปิด Preview ไม่ได้ กรุณาตรวจสิทธิ์จากคลังโครงเอกสาร':'สิทธิ์เปิดโครงนี้สิ้นสุดลง';
   const home=document.createElement('a');
-  home.href=readPreviewRequested?(editorDetailsLink?.href??editorLibraryLink.href):'/library.html?phase1=1';
-  home.textContent=readPreviewRequested?(editorDetailsLink?'กลับรายละเอียดโครงเอกสาร':'กลับคลังโครงเอกสาร'):'กลับคลังส่วนตัว';
+  home.href=readPreviewRequested?(editorDetailsLink?.href??editorLibraryLink.href):editorLibraryLink.href;
+  home.textContent=readPreviewRequested&&editorDetailsLink?'กลับรายละเอียดโครงเอกสาร':'กลับคลังโครงเอกสาร';
   recovery.append(home);recovery.hidden=false;
   document.querySelectorAll('dialog[open]').forEach(dialog=>(dialog as HTMLDialogElement).close());
   document.body.replaceChildren(recovery);document.title='สิทธิ์เปิดโครงสิ้นสุดลง · FlowDoc';
   history.length=0;
+  if(!showUnsavedText){
+    editorSession=undefined;
+    trialForm?.dispose();
+    trialForm=undefined;
+    pendingSave=undefined;
+  }
 }
 let checkingAccess=false;
 async function checkEditingAccess(){
-  if(!company||paperOnly||sharedPreview||!templateId||!draft||document.hidden||isSaving||readLost||checkingAccess)return;
+  if(!company||paperOnly||sharedPreview||!templateId||!draft||document.hidden||isSaving||readLost||checkingAccess||editorSession)return;
   checkingAccess=true;
   const checkedDraft=draft;
   try{
@@ -4610,7 +4713,7 @@ async function checkEditingAccess(){
     const denied=response.status===403||response.status===404;
     if(!denied&&!response.ok)return;
     const rights:{canRead:boolean;reviewBlocked?:boolean;canReview:boolean;readOnly:boolean}|undefined=denied?undefined:await response.json();
-    if(checkedDraft!==draft||isSaving)return;
+    if(checkedDraft!==draft||isSaving||editorSession)return;
     const unsaved=isDirty()||pendingLiteralText()!==undefined;
     if(!rights?.canRead){
       if(unsaved||accessLost)closeRevokedDraft();
@@ -4646,6 +4749,13 @@ const draftKeyForm=q<HTMLFormElement>('draft-key-form');
 const draftKeyInput=q<HTMLInputElement>('draft-key-input');
 const draftKeyPrefix='editor-draft-';
 let signingIn=false;
+type SessionAction='preview'|'save';
+let editorSession:{action:SessionAction;draft:Draft;endpoint:string;templateId:string|null}|undefined;
+const sessionLocked=q('editor-session-locked');
+const sessionLockedMessage=q('editor-session-locked-message');
+const sessionReopen=q<HTMLButtonElement>('editor-session-reopen');
+const editorMain=document.querySelector('main')!;
+let resumingPreviewSession=false;
 function recoverDraftKey(){
   draftKeyInput.setCustomValidity('');
   const current=draft.docKey??'';
@@ -4675,19 +4785,66 @@ draftKeyForm.onsubmit=event=>{
   draftKeyDialog.close();
   void saveStructure();
 };
-function resumeEditorSession(){
-  status.textContent='เซสชันสิ้นสุดลง · การแก้ไขยังอยู่ในแท็บนี้';
-  if(!editorAccount||!editorLogin||sessionDialog.open)return;
+function openSessionDialog(){
+  if(!editorSession||!editorLogin||sessionDialog.open||signingIn)return;
   q<HTMLInputElement>('editor-session-login').value=decodeURIComponent(editorLogin);
   sessionStatus.textContent='';
   sessionDialog.showModal();
   sessionPassword.focus();
 }
+function resumeEditorSession(action:SessionAction,openDialog=true){
+  if(editorSession)return;
+  if(!editorAccount||!editorLogin){
+    status.textContent='เซสชันหมดอายุ กรุณาเปิดร่างจากคลังโครงเอกสาร';
+    return;
+  }
+  editorSession={action,draft,endpoint,templateId};
+  if(action==='preview'&&paperEdit&&!pendingTrialReturn){
+    const {key,occurrence,pageIndex}=paperEdit;
+    const caret=trialPaperValue.selectionStart;
+    pendingTrialReturn={point:{key,occurrence,pageIndex,offset:caret},template:templateId,
+      shape:previewInputShape(draft.definition),caret};
+  }
+  const previewPosition=showingPreview?paperAnchor(previewPaper,previewSheets()):undefined;
+  cancelPreview();
+  pendingPaperAnchor=previewPosition??pendingPaperAnchor;
+  document.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach(dialog=>dialog.close());
+  editorMain.hidden=editorMain.inert=true;
+  sessionLocked.hidden=false;
+  sessionReopen.hidden=false;
+  sessionLockedMessage.textContent='งานยังอยู่ในแท็บนี้ กรุณาเข้าสู่บัญชีเดิมเพื่อทำต่อ';
+  if(openDialog)openSessionDialog();
+  else sessionReopen.focus();
+}
+function handleWorkspacePreviewAccess(response:Response){
+  if(!workspaceRenderer)return false;
+  const retry=resumingPreviewSession;
+  resumingPreviewSession=false;
+  if(response.status===401&&editorAccount&&!sharedPreview&&!paperOnly){
+    resumeEditorSession('preview',!signingIn&&!retry);
+    return true;
+  }
+  if([401,403,404].includes(response.status)){
+    cancelPreview();
+    closeRevokedDraft(false);
+    return true;
+  }
+  return false;
+}
+sessionReopen.onclick=openSessionDialog;
+q<HTMLAnchorElement>('editor-session-exit').href=editorLibraryLink.href;
+q('editor-session-exit').onclick=event=>{
+  if(!window.confirm('ออกจากร่างและทิ้งงานที่ยังอยู่ในแท็บนี้หรือไม่'))event.preventDefault();
+};
 q('editor-session-cancel').onclick=()=>sessionDialog.close();
-sessionDialog.addEventListener('close',()=>{sessionPassword.value='';});
+sessionDialog.addEventListener('close',()=>{
+  sessionPassword.value='';
+  if(editorSession)sessionReopen.focus();
+});
 sessionForm.addEventListener('submit',async event=>{
   event.preventDefault();
-  if(signingIn)return;
+  const recovery=editorSession;
+  if(signingIn||!recovery)return;
   signingIn=true;
   const submit=sessionForm.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   submit.disabled=true;
@@ -4697,20 +4854,56 @@ sessionForm.addEventListener('submit',async event=>{
     sessionPassword.value='';
     const response=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json',...editorAccountHeaders},
       body,signal:AbortSignal.timeout(15000)});
-    if(!sessionDialog.open)return;
+    if(!sessionDialog.open||editorSession!==recovery)return;
     if(!response.ok){
       sessionStatus.textContent=response.status===401?'เข้าสู่บัญชีเดิมไม่สำเร็จ กรุณาตรวจรหัสผ่าน':
         response.status===429?'ลองหลายครั้งแล้ว กรุณารอสักครู่':'เข้าสู่ระบบไม่ได้ในขณะนี้ การแก้ไขยังอยู่';
       sessionPassword.focus();
       return;
     }
+    if(recovery.templateId){
+      const check=await fetch(recovery.endpoint,{headers:editorAccountHeaders,cache:'no-store',signal:AbortSignal.timeout(15000)});
+      if(!sessionDialog.open||editorSession!==recovery)return;
+      if(check.status===403||check.status===404){
+        closeRevokedDraft(false);
+        return;
+      }
+      if(!check.ok){
+        sessionStatus.textContent='ยังยืนยันสิทธิ์ของร่างไม่ได้ กรุณาลองอีกครั้ง';
+        return;
+      }
+      const reply=await check.json() as ServiceReply;
+      if(!sessionDialog.open||editorSession!==recovery)return;
+      const authorized=reply.ok?reply.value:undefined;
+      if(!authorized||authorized.templateId!==recovery.templateId||draft!==recovery.draft){
+        sessionStatus.textContent='ยังระบุร่างเดิมไม่ได้ กรุณาตรวจจากคลังโครงเอกสาร';
+        return;
+      }
+      if(!recovery.draft.readOnly&&authorized.readOnly){
+        closeRevokedDraft(false);
+        return;
+      }
+      if(recovery.action==='preview'&&(authorized.revision!==draft.revision||authorized.fingerprint!==draft.fingerprint)){
+        sessionStatus.textContent='ร่างมีรุ่นใหม่แล้ว งานในแท็บนี้ยังอยู่ เปิดคลังในอีกแท็บเพื่อตรวจรุ่นล่าสุด';
+        return;
+      }
+    }
+    editorSession=undefined;
     sessionDialog.close();
-    await saveStructure();
+    sessionLocked.hidden=true;
+    editorMain.hidden=editorMain.inert=false;
+    if(recovery.action==='save')await saveStructure();
+    else {
+      status.textContent='กลับเข้าใช้งานแล้ว';
+      resumingPreviewSession=true;
+      if(trialForm)trialForm.refresh();
+      else await loadPreview();
+    }
   }catch{sessionStatus.textContent='ติดต่อระบบไม่ได้ การแก้ไขยังอยู่';}
   finally{signingIn=false;submit.disabled=false;}
 });
 async function saveStructure(){
-  if(compactPreviewOnly())return;
+  if(compactPreviewOnly()||editorSession)return;
   if(literalEdit&&!finishPaperLiteral(true))return;
   if((!isDirty()&&!pendingSave)||isSaving||hasConflict||draft.readOnly||!!invalidInspector)return;
   const linkedIssue=linkedColumnIssue(draft.definition);
@@ -4728,7 +4921,7 @@ async function saveStructure(){
       templateId?'PUT':'POST',draft.definition,draft.revision);
     const response=await fetch(attempt.url,{method:attempt.method,headers:{'Content-Type':'application/json',...editorAccountHeaders},
       body:attempt.body,signal:AbortSignal.timeout(20000)});
-    if(response.status===401){resumeEditorSession();return;}
+    if(response.status===401){resumeEditorSession('save',!signingIn);return;}
     if(!draftSaveNeedsRetry(response.status))pendingSave=undefined;
     if(company&&(response.status===403||response.status===404)){
       stopCompanyEditing();return;
@@ -5132,6 +5325,8 @@ function beginPaperEdit(edit:PreviewEdit,offset:number|'end',index:number){
   if(paperInteractionBlocked)return;
   const value=trialForm?.read(edit.key);
   if(value===undefined)return;
+  pendingTrialReturn=undefined;
+  trialSelectionVersion++;
   paperEdit={key:edit.key,occurrence:edit.occurrence,pageIndex:index,affinity:offset==='end'?'before':paperAffinity(edit,offset),
     composing:false,previous:edit.previous,next:edit.next};
   if(trialPaperValue.value!==value)trialPaperValue.value=value;
@@ -5140,6 +5335,8 @@ function beginPaperEdit(edit:PreviewEdit,offset:number|'end',index:number){
   trialPaperValue.hidden=false;
   const caret=offset==='end'?value.length:paperOffsets(edit.key,value,index).toInput(offset);
   trialPaperValue.setSelectionRange(caret,caret);
+  previewTemplatePoint={key:edit.key,occurrence:edit.occurrence,pageIndex:index,offset:caret};
+  refreshPreviewTemplateCommand();
   positionPaperEditor();
   trialPaperValue.focus({preventScroll:true});
 }
@@ -5321,7 +5518,14 @@ function drawFormSelection(sheet:SVGElement){
 }
 async function locateFormField(key:string,label:string,scroll=true,fromPage=pageIndex){
   if(printAccurate)return;
+  if(scroll){
+    trialSelectionVersion++;
+    previewTemplatePoint=undefined;
+    pendingTrialReturn=undefined;
+    templateLocations.hidden=true;
+  }
   formSelection={key,label};
+  refreshPreviewTemplateCommand();
   const result=preview;
   const status=q('trial-location');
   if(!result)return;
@@ -5567,7 +5771,10 @@ function ensurePage(index:number):Promise<boolean>{
           const local=await workerPage(result.previewId!,index);page=local.page;if(result.pageKeys)result.pageKeys[index]=local.key;
         }else{
         const route=result.previewId?'/preview-runs/'+encodeURIComponent(result.previewId)+'/pages/'+index:'/preview-pages/'+result.revision+'/'+index;
-        const response=await fetch(endpoint+route,{headers:sharedPreviewHeaders,signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])});
+        const response=await fetch(endpoint+route,{headers:rendererHeaders,signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])});
+        if(controller.signal.aborted||preview!==result||editorSession)return false;
+        // A page run can expire independently of the account session.
+        if(response.status===401&&handleWorkspacePreviewAccess(response))return false;
         if(response.status===410){previewStatus.textContent=shareUnavailable;return false;}
         const data=await response.json();
         refreshSharedPage=sharedPreview&&response.status===404&&data.error==='PREVIEW_EXPIRED';
@@ -5879,6 +6086,150 @@ function previewInputShape(definition:Definition){
     Object.entries(definition.areaFormats??{}).map(([id,format])=>[id,format.ownerAreaId,format.key,format.inputSchema]),
   ]);
 }
+type TrialPoint=NonNullable<Trial['focus']>;
+type TrialReturn={point:TrialPoint;template:string|null;shape:string;ref?:Ref;caret?:number};
+let previewTemplatePoint:TrialPoint|undefined;
+let pendingTrialReturn:TrialReturn|undefined;
+let openingTemplate=false;
+let trialSelectionVersion=0;
+const templateActions=q('trial-template-actions');
+const templateAction=q<HTMLButtonElement>('trial-edit-template');
+const templateLocations=q('trial-template-locations');
+const templateStatus=q('trial-template-status');
+
+function canOpenPreviewTemplate(){
+  return showingPreview&&Boolean(draft&&templateId&&!draft.readOnly)&&!printAccurate&&!paperOnly&&
+    !directPreview&&!sharedPreview&&!compactPreviewOnly()&&!editorSession&&!accessLost&&!isSaving&&!hasConflict;
+}
+function templatePoints():TrialPoint[]{
+  if(!preview)return [];
+  if(previewTemplatePoint)return [previewTemplatePoint];
+  const key=formSelection?.key;
+  if(!key||preview.paged)return [];
+  const points=new Map<string,TrialPoint>();
+  preview.pages.forEach((page,pageIndex)=>{
+    for(const {edit} of page.lines)if(edit&&edit.key===key&&!points.has(edit.occurrence)){
+      points.set(edit.occurrence,{key,occurrence:edit.occurrence,pageIndex,offset:edit.start});
+    }
+  });
+  return [...points.values()];
+}
+function refreshPreviewTemplateCommand(){
+  templateActions.hidden=!canOpenPreviewTemplate()||(!previewTemplatePoint&&!formSelection);
+  const point=previewTemplatePoint;
+  const path=point?JSON.parse(point.key):undefined;
+  templateAction.textContent=Number.isInteger(path?.at(-2))?'แก้ต้นแบบทุกแถว':'แก้ต้นแบบ';
+  templateAction.disabled=openingTemplate;
+}
+templateAction.addEventListener('pointerdown',event=>{
+  if(document.activeElement===trialPaperValue)event.preventDefault();
+});
+templateAction.onclick=()=>{
+  const targets=templatePoints();
+  templateLocations.replaceChildren();
+  templateLocations.hidden=true;
+  if(targets.length===1)void openPreviewTemplate(targets[0]);
+  else if(targets.length){
+    for(const [index,target] of targets.entries()){
+      templateLocations.append(button('จุดที่ '+(index+1)+' · หน้า '+(target.pageIndex+1),()=>void openPreviewTemplate(target)));
+    }
+    templateLocations.hidden=false;
+    templateLocations.querySelector('button')?.focus();
+  }else templateStatus.textContent='เลือกตำแหน่งของตัวแปรบนกระดาษเพื่อแก้ต้นแบบ';
+};
+async function openPreviewTemplate(point:TrialPoint){
+  if(openingTemplate||!canOpenPreviewTemplate())return;
+  if(paperEdit?.composing){
+    templateStatus.textContent='ยืนยันคำที่กำลังพิมพ์ก่อนเปิดต้นแบบ';
+    return;
+  }
+  const source=draft,result=preview,sample=renderedTrial,form=trialForm,selected=trialSelectionVersion;
+  const hits=result?.paged?pagePaperHits(point.pageIndex)?.get(point.occurrence)?.map(hit=>hit.edit):
+    result?.pages[point.pageIndex]?.lines.map(line=>line.edit);
+  if(!result||!sample||!hits?.some(hit=>hit?.key===point.key&&hit.occurrence===point.occurrence)||
+      result.revision!==source.revision||result.fingerprint!==source.fingerprint||
+      ![__FLOWDOC_WORKER_CORE_VERSION__,__FLOWDOC_WORKER_CORE_VERSION__+' / WASM'].includes(result.engineVersion)){
+    templateStatus.textContent='ยังระบุต้นแบบจากผลจัดหน้านี้ไม่ได้ กรุณาเลือกจุดบนกระดาษอีกครั้ง';
+    return;
+  }
+  openingTemplate=true;
+  refreshPreviewTemplateCommand();
+  try{
+    trialForm?.flushPaperValue();
+    const coreUrl=new URL('/worker-engine/core.mjs',location.origin).href;
+    const core=await import(/* @vite-ignore */ coreUrl);
+    const {fingerprint}=source;
+    const definition=source.definition as Definition & {docKey:string;version:string};
+    const input={docKey:definition.docKey,version:definition.version,data:sample.data,sections:sample.sections};
+    const {input:marked}=previewInput(input,sample.blanks,definition);
+    const prepared=core.prepareGeneration({definition,fingerprint},marked);
+    if(!prepared.ok)throw Error('Trial data unavailable');
+    const composition=core.composeDocument({definition,fingerprint},prepared.value);
+    if(!composition.ok)throw Error('Trial sources unavailable');
+    const authored=authoredTrialField(definition,composition.value,input,point.key,point.occurrence);
+    if(!canOpenPreviewTemplate()||draft!==source||form!==trialForm||selected!==trialSelectionVersion)return;
+    if(previewTemplatePoint&&previewTemplatePoint.occurrence!==point.occurrence)return;
+    if(formSelection?.key!==point.key)return;
+    if(!authored)throw Error('Trial source unavailable');
+    const item=outlines.get(refKey(authored.ref));
+    if(item?.inline?.type!=='field-ref')throw Error('Draft field unavailable');
+    const returnPoint={point,template:templateId,shape:previewInputShape(definition),ref:item.ref};
+    changeMode('define');
+    selectPaperLayer(item,layerChoice);
+    if(selection&&refKey(selection.ref)===refKey(item.ref)){
+      pendingTrialReturn=returnPoint;
+      previewTab.textContent='กลับ Preview';
+      if(authored.repeat){
+        const message=item.inline.key+' · ต้นแบบแถว · ใช้กับ '+authored.repeat.count+' รายการ';
+        paperSelectionCaption.textContent=message;
+        nodeCaption.textContent=message;
+        status.textContent=message;
+      }
+    }
+  }catch{
+    if(showingPreview)templateStatus.textContent='ยังระบุต้นแบบจุดนี้ไม่ได้ เปิดแก้โครงเพื่อเลือกตำแหน่งเอง';
+  }finally{
+    openingTemplate=false;
+    refreshPreviewTemplateCommand();
+  }
+}
+async function restoreTrialPoint(result:Preview){
+  const restore=pendingTrialReturn;
+  if(!restore||!showingPreview)return;
+  const {point,ref}=restore;
+  const applicable=restore.template===templateId&&restore.shape===previewInputShape(draft.definition)&&
+    (!ref||outlines.has(refKey(ref)));
+  const contains=(page:DrawPage)=>page.lines.some(line=>line.edit?.key===point.key&&line.edit.occurrence===point.occurrence);
+  const index=applicable?(result.paged
+    ?[...(result.priorityPages??[]),[result.pageIndex??0,result.pages[0]] as [number,DrawPage]].find(([,page])=>contains(page))?.[0]
+    :result.pages.findIndex(contains)):undefined;
+  if(index!==undefined&&index>=0){
+    const mounted=await ensurePage(index);
+    if(pendingTrialReturn!==restore||preview!==result||!showingPreview||editorSession)return;
+    const target=mounted?pagePaperHits(index)?.get(point.occurrence)?.find(hit=>hit.edit.key===point.key):undefined;
+    if(target){
+      pendingTrialReturn=undefined;
+      target.element.scrollIntoView({block:'nearest',inline:'nearest'});
+      reportPage(index);
+      if(restore.caret!==undefined){
+        beginPaperEdit(target.edit,'end',index);
+        trialPaperValue.setSelectionRange(restore.caret,restore.caret);
+        positionPaperEditor();
+      }else{
+        const label=trialForm?.reveal(point.key);
+        if(label)void locateFormField(point.key,label,false,index);
+        previewTemplatePoint={...point,pageIndex:index};
+        target.element.focus({preventScroll:true});
+        refreshPreviewTemplateCommand();
+      }
+      templateStatus.textContent='กลับมาที่ตำแหน่งเดิมแล้ว';
+      return;
+    }
+  }
+  if(pendingTrialReturn!==restore||preview!==result||!showingPreview)return;
+  pendingTrialReturn=undefined;
+  templateStatus.textContent='ไม่พบตำแหน่งเดิมในฉบับนี้';
+}
 async function returnFromLayoutFailure(){
   if(!showingPreview||directPreview||compactPreviewOnly()||sharedPreview||draft.readOnly)return;
   const template=templateId, origin=previewBuildOrigin;
@@ -6083,7 +6434,7 @@ function queueWorkerPreview(trial:Trial,current:()=>boolean,usable:()=>boolean,p
   else sendWorkerPreview(task);
 }
 async function loadPreview(trial?:Trial,current=()=>true,usable=current,structure=0,fields?:ReadonlyMap<string,HTMLTextAreaElement>) {
-  if(!draft||pendingPreview||!showingPreview||(isDirty()&&!workingPreview()))return;
+  if(!draft||editorSession||readLost||pendingPreview||!showingPreview||(isDirty()&&!workingPreview()))return;
   layoutRecoveryButton.hidden=true;
   const started=performance.now(), revision=draft.revision, fingerprint=draft.fingerprint;
   const readerPreview=readPreviewRequested&&draft.readOnly&&!draft.canReview;
@@ -6121,9 +6472,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     const patch=changes&&base&&trial?{trialPatch:{basePreviewId:base.previewId,changes,pageIndex:trial.pageIndex,focus:trial.focus}}:undefined;
     let response=await post(patch??full);
     if(!usable()||pendingPreview!==request)return;
-    if(workspaceRenderer&&[401,403,404].includes(response.status)){
-      cancelPreview();closeRevokedDraft();return;
-    }
+    if(handleWorkspacePreviewAccess(response))return;
     if(stale())return;
     let data=await response.json() as Preview & {error?:string;issues?:{code:string;path?:string;message?:string;reason?:string}[]};
     if(patch&&response.status===409&&data.error==='trial_base_unavailable'){
@@ -6132,6 +6481,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       if(!current())return;
       response=await post(full);
       if(!usable()||pendingPreview!==request)return;
+      if(handleWorkspacePreviewAccess(response))return;
       data=await response.json() as typeof data;
     }
     if(!usable()||pendingPreview!==request||stale())return;
@@ -6201,6 +6551,8 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     if(current()&&trial)probeWorker(data,trial);
     if(current())trialForm?.setFormulaResults(data.formulaResults??[]);
     if(formSelection)void locateFormField(formSelection.key,formSelection.label,false);
+    refreshPreviewTemplateCommand();
+    if(pendingTrialReturn&&current()&&preview===data)void restoreTrialPoint(data);
     issuePreviewId=trial&&current()?data.previewId:undefined;
     previewHasBlankMarkers=!!trial?.blanks.length&&!data.blankMarkersOmitted;
     if(pendingPreview!==request)return;
@@ -6239,6 +6591,9 @@ function setPrintLayout(on:boolean){
   if(printAccurate===on||compactPreviewOnly()&&on)return;
   clearPreviewIssue();issuePreviewId=undefined;
   printAccurate=on;
+  pendingTrialReturn=undefined;
+  previewTemplatePoint=undefined;
+  refreshPreviewTemplateCommand();
   updatePreviewView(on);
   cancelPreview();
   if(showingPreview)trialForm?.refresh();
@@ -6444,6 +6799,11 @@ function openPreview(){
     clearPreviewIssue();issuePreviewId=undefined;
     stopScheduledServicePreview();
     if(structural){
+      pendingTrialReturn=undefined;
+      previewTemplatePoint=undefined;
+      trialSelectionVersion++;
+      templateLocations.hidden=true;
+      refreshPreviewTemplateCommand();
       setWaitingPaperField();
       formSelection=undefined;q('trial-location').textContent='';
       previewPaper.querySelectorAll('.form-field-mark').forEach(mark=>mark.remove());
@@ -6462,8 +6822,10 @@ function openPreview(){
       if(!current()||!usable()||!printAccurate||!showingPreview)return;
       await loadPreview({...snapshot,blanks:[],pageIndex},current,usable,structure,fields);
     }else{
-      const snapshot={...trial,pageIndex};
-      if(workerActive&&eligibleWorkerTrial(snapshot)){
+      const returning=pendingTrialReturn;
+      const target=returning?.template===templateId?returning?.point:undefined;
+      const snapshot={...trial,pageIndex,focus:target??trial.focus};
+      if(workerActive&&!target&&eligibleWorkerTrial(snapshot)){
         queueWorkerPreview(snapshot,current,usable,pendingTail);
         const verify=async()=>{if(current()&&showingPreview)await loadPreview(snapshot,current,usable,structure,fields);};
         if(trial.focus||legacyWorker())scheduleSettledServicePreview(verify);
@@ -6501,6 +6863,10 @@ function showPreviewIssue(){
   q('preview-issue-slot').append(issuePanel(context,previewIssueRequest.signal,'preview'));
 }
 function changeMode(mode:'define'|'preview') {
+  if(editorSession)return;
+  clearPaperHover();
+  pointerStart=undefined;
+  stopPaperMove();
   const toPreview=mode==='preview';
   if(!toPreview&&(directPreview||compactPreviewOnly()))return;
   if(toPreview&&literalEdit&&(!finishPaperLiteral(true)||previewTab.disabled))return;
@@ -6510,6 +6876,13 @@ function changeMode(mode:'define'|'preview') {
     if(frameParentLayer){clearColumnEdges?.();clearColumnEdges=undefined;}
   }
   closePaperContext();closeInlineEditor();
+  if(!toPreview){
+    pendingTrialReturn=undefined;
+    previewTemplatePoint=undefined;
+    templateLocations.hidden=true;
+    templateStatus.textContent='';
+    trialSelectionVersion++;
+  }else previewTab.textContent='Preview';
   if(toPreview&&!showingPreview)previewBuildOrigin={ref:selection?.ref,top:paperViewport.scrollTop,left:paperViewport.scrollLeft};
   if(!toPreview)layoutRecoveryButton.hidden=true;
   const imported=!!draft.importSourcePages&&!draft.excelPreview&&!workingPreview();
@@ -6523,7 +6896,12 @@ function changeMode(mode:'define'|'preview') {
   q('maersk-import-preview').hidden=!toPreview||!imported;
   defineTab.setAttribute('aria-pressed',String(mode==='define'));previewTab.setAttribute('aria-pressed',String(toPreview));
   updateDraftHeader();
-  if(toPreview){openPreview();if(!imported){positionPaperEditor();pumpPages();showPreviewIssue();}}
+  if(toPreview){
+    openPreview();
+    if(pendingTrialReturn&&preview&&issuePreviewId&&preview.revision===draft.revision&&!isDirty())void restoreTrialPoint(preview);
+    if(!imported){positionPaperEditor();pumpPages();showPreviewIssue();}
+    refreshPreviewTemplateCommand();
+  }
   else {clearPreviewIssue();if(imported)stopImportedPreview();}
   if(!toPreview){
     updateMeasuredDraft(draft);measuredPaper.showStructure();closePaperEdit();

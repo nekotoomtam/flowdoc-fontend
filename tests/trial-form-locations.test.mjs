@@ -1,6 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {trialBindings} from '../scripts/trial-preview-bindings.mjs';
+import {authoredTrialField,trialBindings} from '../scripts/trial-preview-bindings.mjs';
+
+test('a repeat occurrence resolves only to its exact input row and inline source',()=>{
+  const field={id:'goods-a',type:'field-ref',scope:'item',key:'goods'};
+  const nodes={
+    row:{id:'row',cellIds:['cell']},
+    cell:{id:'cell',childIds:['text']},
+    text:{id:'text',type:'text-block',children:[field,{...field,id:'goods-b'}]},
+  };
+  const definition={
+    globalSchema:{fields:{}},
+    sections:[{id:'doc',source:{fragment:{nodes:{}}},inputSchema:{fields:{cargo:{areaId:'cargo-area'}}}}],
+    areaFormats:{cargo:{fragment:{nodes},repeats:[{rowTemplateId:'row',source:{scope:'local',key:'rows'}}]}},
+  };
+  const source={sectionId:'s',sourceId:'text',areaId:'cargo-area',areaFormatId:'cargo',areaEntryIndex:0,itemIndex:1};
+  const resolved={sections:[{sectionId:'s',definitionId:'doc'}],
+    sourceMap:{first:{...source,itemIndex:0},second:source}};
+  const sample={data:{},sections:[{data:{cargo:[{data:{rows:[{goods:'SAME'},{goods:'SAME'}]}}]}}]};
+  const key=i=>JSON.stringify(['sections',0,'data','cargo',0,'data','rows',i,'goods']);
+  const expected={sectionId:'doc',nodeId:'text',formatId:'cargo',band:undefined,part:'inline:goods-b'};
+  assert.deepEqual(authoredTrialField(definition,resolved,sample,key(1),'second::inline:goods-b'),
+    {ref:expected,repeat:{number:2,count:2}});
+  assert.equal(authoredTrialField(definition,resolved,sample,key(1),'first::inline:goods-b'),undefined);
+  assert.equal(authoredTrialField(definition,resolved,sample,key(1),'second'),undefined);
+  assert.equal(authoredTrialField(definition,resolved,sample,key(1),'second::inline:removed'),undefined);
+  nodes.text.children=[field];
+  assert.equal(authoredTrialField(definition,resolved,sample,key(1),'second').ref.part,'inline:goods-a');
+});
 
 test('mixed totals and images locate the correct bill without creating editable caret ranges',()=>{
   const ref=key=>({type:'field-ref',scope:'section',key});

@@ -166,6 +166,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     event.preventDefault();
     event.stopImmediatePropagation();
     if (target) place(target);
+    else setMode();
   }, true);
   document.addEventListener('keydown', event => {
     if (!mode || event.key !== 'Escape') return;

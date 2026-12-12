@@ -554,28 +554,41 @@ function flushTypedLabels(){
   typedAriaLabels.clear();typedTitles.clear();
 }
 function clearParagraphCopies(){flushTypedLabels();liveParagraphCopies=undefined;liveTextControls.clear();}
+function rebindParagraphControl(item:Outline,control:HTMLElement){
+  const previous=paperNodes.get(item);
+  if(previous===control)return;
+  if(previous?.getAttribute('aria-current')==='true'){
+    previous.removeAttribute('aria-current');
+    control.setAttribute('aria-current','true');
+  }
+  paperNodes.set(item,control);
+}
 function closePaperParagraph(){
   clearParagraphCopies();
   const block=liveHost?.parentElement;
-  liveLine?.view.destroy();liveHost?.remove();
-  liveLine=undefined;liveRef=undefined;liveHost=undefined;
   if(block){
-    for(const child of block.children)(child as HTMLElement).hidden=false;
     for(const control of block.querySelectorAll<HTMLElement>('[data-paper-ref]')){
-      const target=outlines.get(control.dataset.paperRef!);if(target)paperNodes.set(target,control);
+      if(liveHost?.contains(control))continue;
+      const target=outlines.get(control.dataset.paperRef!);
+      if(target)rebindParagraphControl(target,control);
     }
   }
+  liveLine?.view.destroy();liveHost?.remove();
+  liveLine=undefined;liveRef=undefined;liveHost=undefined;
+  if(block)for(const child of block.children)(child as HTMLElement).hidden=false;
   restoreTools?.();restoreTools=undefined;
 }
 function mapLiveParagraph(item:Outline){
   if(!liveLine)return;
-  paperNodes.set(item,liveLine.view.dom);
+  const control=liveLine.view.dom;
+  control.dataset.paperRef=refKey(item.ref);
+  rebindParagraphControl(item,control);
   for(const part of item.children){
     if(part.type!=='field-ref')continue;
     const chip=liveLine.view.dom.querySelector<HTMLElement>('[data-field-id="'+CSS.escape(part.inline!.id!)+'"]');
     if(chip){
       chip.dataset.paperRef=refKey(part.ref);
-      paperNodes.set(part,chip);
+      rebindParagraphControl(part,chip);
     }
   }
 }
@@ -3984,7 +3997,7 @@ function paperFrame(control:HTMLElement){
   if(control.dataset.kind==='table-cell')return control.closest<HTMLElement>('td')??control;
   if(control.dataset.kind==='table-row')return control.closest<HTMLElement>('tr')??control;
   if(control.dataset.kind==='frame')return control.closest<HTMLElement>('.definition-frame')??control;
-  if(control.matches('.definition-marker,.definition-control'))return control.closest<HTMLElement>('.definition-block')??control;
+  if(control.matches('.definition-marker,.definition-control,.ProseMirror'))return control.closest<HTMLElement>('.definition-block')??control;
   return control;
 }
 function positionNodeTools(){

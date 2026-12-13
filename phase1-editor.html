@@ -23,6 +23,7 @@
       <div class="editor-work-actions">
         <button id="compare-saved" type="button" hidden>ทาบกับรุ่นที่ใช้อยู่</button>
         <button id="save-structure" class="primary" type="button" disabled>บันทึกร่าง</button>
+        <button id="save-and-return-preview" class="primary" type="button" aria-describedby="status" hidden>บันทึกร่างและกลับ Preview</button>
         <button id="review-company-draft" type="button" aria-describedby="company-review-status" hidden disabled>ยืนยันตรวจร่าง</button>
       </div>
     </div>
@@ -131,6 +132,12 @@
     <section id="editor-paper-panel" class="panel workspace" aria-label="กระดาษนิยาม">
       <div class="paper-toolbar">
         <div><h2>กระดาษนิยาม</h2></div>
+        <div id="paper-add-placement" class="paper-add-placement" hidden>
+          <strong id="paper-add-tool"></strong>
+          <span id="paper-add-result" role="status"></span>
+          <button id="paper-add-cancel" type="button">ยกเลิก (Esc)</button>
+          <button id="paper-add-dismiss" type="button" aria-label="ปิดข้อความการวาง" hidden>×</button>
+        </div>
         <div class="paper-controls">
           <button id="zoom-fit" type="button" aria-pressed="false">พอดีหน้า</button>
           <button id="zoom-width" type="button" aria-pressed="false" title="ขยายกระดาษให้เต็มความกว้างของพื้นที่แก้โครง">พอดีกว้าง</button>
@@ -151,6 +158,7 @@
           </details>
         </div>
       </div>
+      <span id="paper-add-hint" class="paper-add-hint" aria-hidden="true" hidden></span>
 
       <div id="tag-tools" class="tag-tools" role="group" aria-label="เครื่องมือข้อความ" hidden>
         <span id="tag-field-name" hidden></span>
@@ -256,11 +264,6 @@
         </div>
         <form id="trial-form"></form>
         <p id="trial-location" role="status"></p>
-        <div id="trial-template-actions" class="structure-tools" hidden>
-          <button id="trial-edit-template" type="button">แก้ต้นแบบ</button>
-          <div id="trial-template-locations" hidden></div>
-        </div>
-        <p id="trial-template-status" role="status"></p>
       </aside>
       <div id="trial-result" class="trial-result" role="region" aria-labelledby="trial-paper-heading">
         <div class="trial-paper-tools" id="trial-paper-tools">
@@ -269,6 +272,11 @@
             <div class="trial-view" id="trial-view" role="group" aria-label="มุมมองกระดาษ" hidden>
               <button id="preview-edit-layout" type="button" aria-pressed="true" aria-label="ทดลองกรอกบนกระดาษ">กรอก</button>
               <button id="preview-print-layout" type="button" aria-pressed="false" aria-label="ดูหน้าที่จะออกเป็น PDF">ดู PDF</button>
+            </div>
+            <div id="trial-template-actions" class="trial-template-actions" role="group" aria-label="ต้นแบบของช่องที่เลือก" hidden>
+              <span id="trial-template-context"></span>
+              <button id="trial-edit-template" type="button" aria-describedby="trial-template-context" aria-controls="trial-template-locations" aria-expanded="false">แก้ต้นแบบ</button>
+              <div id="trial-template-locations" role="group" aria-label="ตำแหน่งที่ใช้ตัวแปร" hidden></div>
             </div>
             <div class="trial-output-actions">
               <button id="open-preview-share" type="button" hidden>แชร์ Preview</button>
@@ -297,6 +305,7 @@
               <button id="preview-zoom-fit" type="button">พอดีกว้าง</button>
             </div>
           </div>
+          <p id="trial-template-status" role="status"></p>
         </div>
         <p id="preview-status" role="status"></p>
         <p id="trial-edit-hint" hidden>กรอกได้ทั้งในฟอร์มและบนกระดาษ</p>

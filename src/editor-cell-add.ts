@@ -9,11 +9,21 @@ type Placement = { tool: BlockTool; at: Ref; position?: Position; line: { left: 
   { tool: 'column'; change: Change; side: Side }
 ));
 type Position = { anchor: string; side: Side };
+type ColumnTarget = { at: Ref; label: string } | { reason: string };
+type ColumnCandidate = { cell: HTMLTableCellElement; target: ColumnTarget };
+type PlacementNotice = {
+  group: HTMLElement;
+  label: HTMLElement;
+  result: HTMLElement;
+  hint: HTMLElement;
+  cancel: HTMLButtonElement;
+  dismiss: HTMLButtonElement;
+};
 type Hooks = {
   enabled: () => boolean;
   start: () => boolean;
   textTarget: (key: string) => { ref: Ref; childIds: readonly string[] } | undefined;
-  columnTarget: (key: string) => Ref | undefined;
+  columnTarget: (key: string) => ColumnTarget;
   blockTarget: (key: string, tool: BlockTool, position?: Position) => Ref | undefined;
   placeBlock: (tool: BlockTool, at: Ref, position?: Position) => void;
   place: (change: Change) => void;
@@ -27,15 +37,37 @@ function makeGuide(id: string) {
   return guide;
 }
 
-export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Record<Tool, HTMLButtonElement>, hooks: Hooks) {
+export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Record<Tool, HTMLButtonElement>,
+    notice: PlacementNotice, hooks: Hooks) {
   const viewport = paper.parentElement!;
   const guides = { text: makeGuide('cell-text-drop-guide'), column: makeGuide('table-column-drop-guide') };
   const blockGuide = makeGuide('block-add-guide');
   const tools = ['text', 'column', ...blockTools] as const;
+  const labels: Record<Tool, string> = {
+    text: 'ข้อความ', column: 'คอลัมน์', image: 'รูปภาพ', table: 'ตาราง',
+    'two-columns': 'ชุด 2 ช่อง', 'page-break': 'ตัวแบ่งหน้า', line: 'เส้น',
+  };
   let mode: { tool: Tool; method: 'drag' | 'pick' } | undefined;
   let point: { x: number; y: number } | undefined;
 
-  function setMode(next?: typeof mode) {
+  function setNotice(text = '', cell?: HTMLTableCellElement, blocked = false) {
+    if (notice.result.textContent !== text) notice.result.textContent = text;
+    notice.group.hidden = !mode && !text;
+    notice.dismiss.hidden = Boolean(mode) || !text;
+    notice.cancel.hidden = !mode;
+    notice.hint.hidden = !cell || !text;
+    if (!cell || !text) return;
+    if (notice.hint.textContent !== text) notice.hint.textContent = text;
+    notice.hint.toggleAttribute('data-blocked', blocked);
+    const rect = cell.getBoundingClientRect(), view = viewport.getBoundingClientRect();
+    const left = Math.min(Math.max(view.left + 4, rect.left), view.right - notice.hint.offsetWidth - 4);
+    const below = rect.bottom + 4;
+    notice.hint.style.left = Math.max(4, left) + 'px';
+    notice.hint.style.top = Math.max(view.top + 4,
+      below + notice.hint.offsetHeight <= view.bottom ? below : rect.top - notice.hint.offsetHeight - 4) + 'px';
+  }
+
+  function setMode(next?: typeof mode, result = '') {
     mode = next;
     point = undefined;
     blockGuide.remove();
@@ -47,9 +79,17 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     paper.toggleAttribute('data-placing-cell', Boolean(mode));
     paper.toggleAttribute('data-placing-cell-text', mode?.tool === 'text');
     hooks.feedback?.(mode?.tool);
+    notice.label.textContent = mode ? 'กำลังวาง · ' + labels[mode.tool] : '';
+    setNotice(result);
   }
 
-  function placement(hit: Element | null, x: number, y: number): Placement | undefined {
+  function columnCandidate(hit: Element | null): ColumnCandidate | undefined {
+    if (mode?.tool !== 'column' || !hooks.enabled()) return;
+    const cell = hit?.closest<HTMLTableCellElement>('td[data-build-cell]');
+    if (cell && paper.contains(cell)) return {cell, target: hooks.columnTarget(cell.dataset.buildCell!)};
+  }
+
+  function placement(hit: Element | null, x: number, y: number, candidate?: ColumnCandidate): Placement | undefined {
     if (!mode || !hooks.enabled()) return;
     if (mode.tool !== 'text' && mode.tool !== 'column') {
       const owner = hit?.closest<HTMLElement>('[data-add-owner],td[data-build-cell]');
@@ -80,13 +120,11 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     const key = cell.dataset.buildCell!;
     const bounds = cell.getBoundingClientRect();
     if (mode.tool === 'column') {
-      if (!Number.isFinite(x)) return;
+      if (!candidate || !('at' in candidate.target) || !Number.isFinite(x)) return;
       const left = x - bounds.left, right = bounds.right - x;
       if (left < 0 || right < 0 || Math.min(left, right) > Math.min(18, bounds.width / 3)) return;
-      const at = hooks.columnTarget(key);
-      if (!at) return;
       const side = left <= right ? 'before' : 'after';
-      return { cell, tool: 'column', side, change: { kind: 'table-insert-column', at, side } };
+      return { cell, tool: 'column', side, change: { kind: 'table-insert-column', at: candidate.target.at, side } };
     }
 
     const target = hooks.textTarget(key);
@@ -106,7 +144,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     return { cell, tool: 'text', change, top: top - bounds.top - cell.clientTop };
   }
 
-  function draw(target?: Placement, hit?: Element|null) {
+  function draw(target?: Placement, hit?: Element|null, candidate?: ColumnCandidate) {
     if(target){
       if('line' in target)hooks.feedback?.(target.tool,target.at,target.position?.side,target.position?.anchor);
       else if(target.change.kind==='node')hooks.feedback?.(target.tool,target.change.at,
@@ -116,6 +154,12 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
       const owner=hit?.closest<HTMLElement>('[data-add-owner],td[data-build-cell]');
       hooks.feedback?.(mode.tool,undefined,undefined,undefined,owner?.dataset.addOwner??owner?.dataset.buildCell);
     }
+    if (candidate && !target) {
+      const reason = 'reason' in candidate.target ? candidate.target.reason : undefined;
+      setNotice(reason ?? 'ชี้ขอบซ้ายหรือขวาของเซลล์', candidate.cell, Boolean(reason));
+    } else if (target?.tool === 'column' && candidate && 'label' in candidate.target) {
+      setNotice('แทรก' + (target.side === 'before' ? 'ก่อน' : 'หลัง') + candidate.target.label);
+    } else setNotice();
     if (!target) {
       blockGuide.remove();
       guides.text.remove();
@@ -141,8 +185,9 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
   function refreshGuide() {
     if (!point) return;
     const hit = document.elementFromPoint(point.x, point.y);
-    const target = placement(hit, point.x, point.y);
-    draw(target, hit);
+    const candidate = columnCandidate(hit);
+    const target = placement(hit, point.x, point.y, candidate);
+    draw(target, hit, candidate);
     return target;
   }
 
@@ -168,7 +213,13 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
       event.dataTransfer.effectAllowed = 'copy';
       event.dataTransfer.setData('application/x-flowdoc-cell-' + tool, tool === 'text' ? 'text-block' : tool);
     });
-    tile.addEventListener('dragend', () => setMode());
+    tile.addEventListener('dragend', event => {
+      if (mode?.method !== 'drag') return;
+      const hit = document.elementFromPoint(event.clientX, event.clientY);
+      const candidate = columnCandidate(hit);
+      const reason = candidate && 'reason' in candidate.target ? candidate.target.reason : '';
+      setMode(undefined, reason);
+    });
     tile.addEventListener('click', () => {
       if (mode?.tool === tool) setMode();
       else if (hooks.enabled() && hooks.start()) {
@@ -183,7 +234,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     if (target && event.dataTransfer) {
       event.preventDefault();
       event.dataTransfer.dropEffect = 'copy';
-    }
+    } else if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
   });
   function clearPoint() {
     point = undefined;
@@ -197,11 +248,12 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     event.preventDefault();
     const target = update(event);
     if (target) place(target);
-    else setMode();
+    else setMode(undefined, mode.tool === 'column' ? notice.result.textContent ?? '' : '');
   });
 
   paper.addEventListener('pointermove', event => { if (mode?.method === 'pick') update(event); });
   paper.addEventListener('pointerleave', () => { if (mode?.method === 'pick') clearPoint(); });
+  paper.addEventListener('pointercancel', () => { if (mode?.method === 'pick') cancelAndFocus(); });
   paper.addEventListener('focusin', event => {
     if (mode?.method !== 'pick' || mode.tool === 'column' || !(event.target instanceof Element)) return;
     point = undefined;
@@ -215,22 +267,33 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
   }, true);
   paper.addEventListener('click', event => {
     if (mode?.method !== 'pick' || !(event.target instanceof Element)) return;
-    const target = event.detail ? update(event) : placement(event.target, Infinity, Infinity);
+    const candidate = event.detail ? undefined : columnCandidate(event.target);
+    const target = event.detail ? update(event) : placement(event.target, Infinity, Infinity, candidate);
     event.preventDefault();
     event.stopImmediatePropagation();
     if (target) place(target);
-    else setMode();
+    else if (mode.tool === 'column') {
+      if (!event.detail) draw(undefined, event.target, candidate);
+      if (!notice.result.textContent) setNotice('เลือกขอบเซลล์เพื่อวางคอลัมน์');
+    } else setMode();
   }, true);
+  function cancelAndFocus() {
+    const tile = mode && tiles[mode.tool];
+    setMode();
+    tile?.focus({ preventScroll: true });
+  }
+  notice.cancel.addEventListener('click', cancelAndFocus);
+  notice.dismiss.addEventListener('click', () => setMode());
   document.addEventListener('keydown', event => {
-    if (!mode || event.key !== 'Escape') return;
-    const tile = tiles[mode.tool];
+    if (event.key !== 'Escape' || (!mode && notice.group.hidden)) return;
     event.preventDefault();
     event.stopPropagation();
-    setMode();
-    tile.focus({ preventScroll: true });
+    cancelAndFocus();
   }, true);
   document.addEventListener('pointerdown', event => {
-    if (mode?.method === 'pick' && event.target instanceof Node && !paper.contains(event.target) && !panel.contains(event.target)) setMode();
+    if (!(event.target instanceof Node) || notice.group.contains(event.target)) return;
+    if (!mode && !notice.group.hidden) setMode();
+    else if (mode?.method === 'pick' && !paper.contains(event.target) && !panel.contains(event.target)) setMode();
   });
   viewport.addEventListener('scroll', refreshGuide, { passive: true });
   window.addEventListener('scroll', refreshGuide, { passive: true });

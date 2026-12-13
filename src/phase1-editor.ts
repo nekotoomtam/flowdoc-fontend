@@ -52,6 +52,7 @@ const q = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const title = q('title'), status = q('status'), editor = q('editor'), tree = q('tree'), paper = q('paper'), variables = q('variables');
 const form = q<HTMLFormElement>('rename'), input = q<HTMLInputElement>('section-name'), save = q<HTMLButtonElement>('save');
 const defineTab = q<HTMLButtonElement>('define-tab'), previewTab = q<HTMLButtonElement>('preview-tab');
+const saveAndReturnPreview=q<HTMLButtonElement>('save-and-return-preview');
 const saveDraft=q<HTMLButtonElement>('save-structure'), reviewButton=q<HTMLButtonElement>('review-company-draft');
 const workbar=q('editor-toolbar'), editorBadge=q('editor-badge'), reviewNotice=q('company-review-status');
 const conflict = q('conflict'), previewPanel = q('preview'), previewStatus = q('preview-status'), previewPaper = q('preview-paper');
@@ -1817,12 +1818,17 @@ function updateDraftHeader(){
   const canReview=Boolean(company&&draft.canReview);
   defineTab.hidden=compact;
   defineTab.textContent=draft.readOnly?'ดูโครง':'แก้โครง';
-  previewTab.textContent=draft.readOnly&&canReview?'ตรวจร่าง':'Preview';
+  const destination=!showingPreview&&!accessLost?pendingTrialReturn?.destination:undefined;
+  previewTab.textContent=destination?'กลับไปยัง'+destination:draft.readOnly&&canReview?'ตรวจร่าง':'Preview';
   saveDraft.hidden=compact||directPreview||!!draft.readOnly||(showingPreview&&!dirty&&!isSaving);
-  saveDraft.classList.toggle('primary',!showingPreview);
   saveDraft.disabled=!dirty||isSaving||hasConflict||!!draft.readOnly||!!invalidInspector;
   saveDraft.title=invalidInspector?'แก้ค่ารูปแบบที่ไม่ถูกต้องก่อนบันทึกร่าง':'';
   saveDraft.textContent=isSaving?'กำลังบันทึก…':pendingSave?'ลองบันทึกอีกครั้ง':'บันทึกร่าง';
+  saveAndReturnPreview.hidden=!destination||!dirty||saveDraft.hidden;
+  saveAndReturnPreview.disabled=saveDraft.disabled;
+  saveAndReturnPreview.textContent=(savingToPreview?'กำลังบันทึกเพื่อกลับไปยัง':
+    pendingSave?'ลองบันทึกและกลับไปยัง':'บันทึกร่างและกลับไปยัง')+(destination??' Preview');
+  saveDraft.classList.toggle('primary',!showingPreview&&saveAndReturnPreview.hidden);
   reviewButton.hidden=compact||!canReview||!showingPreview;
   reviewButton.disabled=!canReview||!!draft.reviewBlocked||dirty||isSaving||hasConflict||reviewButton.dataset.locked==='true';
   reviewButton.classList.toggle('primary',showingPreview&&!reviewButton.disabled);
@@ -1837,7 +1843,8 @@ function updatePreviewAvailability(dirty=isDirty()||!!pendingSave){
   previewTab.title=personalPreviewUnavailable?'Preview ยังไม่พร้อมใช้งานในพื้นที่ส่วนตัว':
     previewInputsPending?'กำลังเตรียมพื้นหลังและข้อมูลตัวอย่าง':
     invalidInspector?'แก้ค่ารูปแบบที่ไม่ถูกต้องก่อนลองข้อมูล':
-    previewTab.disabled?'บันทึกโครงก่อนลองข้อมูล':workingPreview()?'ดูโครงที่แก้ก่อนบันทึก':'ลองค่าตัวแปรบนกระดาษเสมือน';
+    previewTab.disabled?'บันทึกโครงก่อนลองข้อมูล':workingPreview()?'ดูโครงที่แก้ก่อนบันทึก':
+    !showingPreview&&pendingTrialReturn?.destination?'กลับตำแหน่งที่เลือกไว้':'ลองค่าตัวแปรบนกระดาษเสมือน';
 }
 function refreshDraftControls(){
   const dirty=isDirty()||!!pendingSave;
@@ -4011,6 +4018,13 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
   'page-break':q<HTMLButtonElement>('add-page-break'),
   line:q<HTMLButtonElement>('add-line'),
 },{
+  group:q('paper-add-placement'),
+  label:q('paper-add-tool'),
+  result:q('paper-add-result'),
+  hint:q('paper-add-hint'),
+  cancel:q<HTMLButtonElement>('paper-add-cancel'),
+  dismiss:q<HTMLButtonElement>('paper-add-dismiss'),
+},{
   enabled:()=>Boolean(draft)&&canUsePaperCommands()&&!compactWorkbench.matches&&!editor.hidden&&!editor.inert&&!workspace.inert&&!paper.hidden&&!editorAddPanel.inert,
   start(){
     if(!finishPaperLiteral(true))return false;
@@ -4024,8 +4038,22 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
     if(ref&&childIds)return {ref,childIds};
   },
   columnTarget(key){
-    const ref=outlines.get(key)?.ref;
-    if(ref&&!tableColumnInsertProblem(draft.definition,ref))return ref;
+    const cell=outlines.get(key);
+    if(!cell)return {reason:'เลือกเซลล์ในตารางเนื้อหาที่รองรับ'};
+    const problem=tableColumnInsertProblem(draft.definition,cell.ref);
+    if(!problem)return {at:cell.ref,label:cell.label};
+    const row=cell.parent,table=row?.parent,host=cell.format??cell.band??cell.section.source;
+    if(table?.type==='table'&&row&&host.repeats?.some(rule=>rule.tableId===table.id||rule.rowTemplateId===row.id)){
+      return {reason:'ตารางนี้มีแถววนซ้ำ · ลองตารางเนื้อหาหนึ่งแถว'};
+    }
+    if(cell.band||(table?.node?.props?.headerRowCount??0)>0){
+      return {reason:'ตารางนี้อยู่ในส่วนหัวหรือมีแถวหัวตาราง · ลองตารางเนื้อหาหนึ่งแถว'};
+    }
+    if(table?.children.some(row=>row.children.some(item=>
+      (item.node?.props?.colSpan??1)>1||(item.node?.props?.rowSpan??1)>1))){
+      return {reason:'ตารางนี้มีเซลล์ที่รวมกัน · ลองตารางที่ไม่มีเซลล์รวม'};
+    }
+    return {reason:problem};
   },
   blockTarget(key,type,position){
     const owner=outlines.get(key);
@@ -4750,7 +4778,7 @@ const draftKeyInput=q<HTMLInputElement>('draft-key-input');
 const draftKeyPrefix='editor-draft-';
 let signingIn=false;
 type SessionAction='preview'|'save';
-let editorSession:{action:SessionAction;draft:Draft;endpoint:string;templateId:string|null}|undefined;
+let editorSession:{action:SessionAction;draft:Draft;endpoint:string;templateId:string|null;returnAfterSave?:TrialReturn}|undefined;
 const sessionLocked=q('editor-session-locked');
 const sessionLockedMessage=q('editor-session-locked-message');
 const sessionReopen=q<HTMLButtonElement>('editor-session-reopen');
@@ -4792,13 +4820,13 @@ function openSessionDialog(){
   sessionDialog.showModal();
   sessionPassword.focus();
 }
-function resumeEditorSession(action:SessionAction,openDialog=true){
+function resumeEditorSession(action:SessionAction,openDialog=true,returnAfterSave?:TrialReturn){
   if(editorSession)return;
   if(!editorAccount||!editorLogin){
     status.textContent='เซสชันหมดอายุ กรุณาเปิดร่างจากคลังโครงเอกสาร';
     return;
   }
-  editorSession={action,draft,endpoint,templateId};
+  editorSession={action,draft,endpoint,templateId,returnAfterSave};
   if(action==='preview'&&paperEdit&&!pendingTrialReturn){
     const {key,occurrence,pageIndex}=paperEdit;
     const caret=trialPaperValue.selectionStart;
@@ -4892,7 +4920,7 @@ sessionForm.addEventListener('submit',async event=>{
     sessionDialog.close();
     sessionLocked.hidden=true;
     editorMain.hidden=editorMain.inert=false;
-    if(recovery.action==='save')await saveStructure();
+    if(recovery.action==='save')await saveStructure(recovery.returnAfterSave);
     else {
       status.textContent='กลับเข้าใช้งานแล้ว';
       resumingPreviewSession=true;
@@ -4902,7 +4930,7 @@ sessionForm.addEventListener('submit',async event=>{
   }catch{sessionStatus.textContent='ติดต่อระบบไม่ได้ การแก้ไขยังอยู่';}
   finally{signingIn=false;submit.disabled=false;}
 });
-async function saveStructure(){
+async function saveStructure(returnAfterSave?:TrialReturn){
   if(compactPreviewOnly()||editorSession)return;
   if(literalEdit&&!finishPaperLiteral(true))return;
   if((!isDirty()&&!pendingSave)||isSaving||hasConflict||draft.readOnly||!!invalidInspector)return;
@@ -4914,6 +4942,8 @@ async function saveStructure(){
     return;
   }
   const started=performance.now(), keep=selection?.ref;
+  let savedForReturn=false;
+  savingToPreview=Boolean(returnAfterSave);
   isSaving=true;refreshButtons();
   status.textContent='กำลังตรวจโครงกับ Core และบันทึก…';
   try{
@@ -4921,7 +4951,7 @@ async function saveStructure(){
       templateId?'PUT':'POST',draft.definition,draft.revision);
     const response=await fetch(attempt.url,{method:attempt.method,headers:{'Content-Type':'application/json',...editorAccountHeaders},
       body:attempt.body,signal:AbortSignal.timeout(20000)});
-    if(response.status===401){resumeEditorSession('save',!signingIn);return;}
+    if(response.status===401){resumeEditorSession('save',!signingIn,returnAfterSave);return;}
     if(!draftSaveNeedsRetry(response.status))pendingSave=undefined;
     if(company&&(response.status===403||response.status===404)){
       stopCompanyEditing();return;
@@ -4955,15 +4985,22 @@ async function saveStructure(){
     showDraft({...result.value,definition,excelPreview:result.value.excelPreview??draft.excelPreview,importSample:draft.importSample,importImages:draft.importImages},keep);
     if(showingPreview)openPreview();
     status.textContent=newer?'ยืนยันการบันทึกครั้งก่อนแล้ว · ยังมีการแก้ไขใหม่ที่ต้องบันทึก':'บันทึกร่างแล้ว · ครั้งที่ '+draft.revision;
+    savedForReturn=Boolean(!newer&&returnAfterSave&&pendingTrialReturn===returnAfterSave&&
+      templateId===returnAfterSave.template&&draft.revision===result.value.revision);
     afterPaint('flowdoc:structure-save',started,{revision:draft.revision});
   }catch{status.textContent='ยังยืนยันผลบันทึกไม่ได้ · กดลองบันทึกอีกครั้ง';}
   finally{
     isSaving=false;
+    savingToPreview=false;
     refreshButtons();
     if(compactPreviewOnly())openCompactWorkspace();
+    else if(savedForReturn&&!previewTab.disabled&&!showingPreview&&!editorSession&&!accessLost)changeMode('preview');
   }
 }
 saveDraft.addEventListener('click',()=>void saveStructure());
+saveAndReturnPreview.addEventListener('click',()=>{
+  if(!saveAndReturnPreview.disabled&&pendingTrialReturn?.destination)void saveStructure(pendingTrialReturn);
+});
 async function readDraft() {
   const response=await fetch(paperVersion?endpoint+'/versions/'+encodeURIComponent(paperVersion):endpoint,{headers:{...sharedPreviewHeaders,...editorAccountHeaders},signal:AbortSignal.timeout(15000)});
   workingPreviewEnabled=response.headers.get('X-FlowDoc-Working-Preview')==='1';
@@ -5326,6 +5363,8 @@ function beginPaperEdit(edit:PreviewEdit,offset:number|'end',index:number){
   const value=trialForm?.read(edit.key);
   if(value===undefined)return;
   pendingTrialReturn=undefined;
+  closeTemplateLocations();
+  templateStatus.textContent='';
   trialSelectionVersion++;
   paperEdit={key:edit.key,occurrence:edit.occurrence,pageIndex:index,affinity:offset==='end'?'before':paperAffinity(edit,offset),
     composing:false,previous:edit.previous,next:edit.next};
@@ -5522,7 +5561,8 @@ async function locateFormField(key:string,label:string,scroll=true,fromPage=page
     trialSelectionVersion++;
     previewTemplatePoint=undefined;
     pendingTrialReturn=undefined;
-    templateLocations.hidden=true;
+    closeTemplateLocations();
+    templateStatus.textContent='';
   }
   formSelection={key,label};
   refreshPreviewTemplateCommand();
@@ -6087,12 +6127,14 @@ function previewInputShape(definition:Definition){
   ]);
 }
 type TrialPoint=NonNullable<Trial['focus']>;
-type TrialReturn={point:TrialPoint;template:string|null;shape:string;ref?:Ref;caret?:number};
+type TrialReturn={point:TrialPoint;template:string|null;shape:string;ref?:Ref;caret?:number;destination?:string};
 let previewTemplatePoint:TrialPoint|undefined;
 let pendingTrialReturn:TrialReturn|undefined;
 let openingTemplate=false;
+let savingToPreview=false;
 let trialSelectionVersion=0;
 const templateActions=q('trial-template-actions');
+const templateContext=q('trial-template-context');
 const templateAction=q<HTMLButtonElement>('trial-edit-template');
 const templateLocations=q('trial-template-locations');
 const templateStatus=q('trial-template-status');
@@ -6116,24 +6158,53 @@ function templatePoints():TrialPoint[]{
 }
 function refreshPreviewTemplateCommand(){
   templateActions.hidden=!canOpenPreviewTemplate()||(!previewTemplatePoint&&!formSelection);
-  const point=previewTemplatePoint;
-  const path=point?JSON.parse(point.key):undefined;
-  templateAction.textContent=Number.isInteger(path?.at(-2))?'แก้ต้นแบบทุกแถว':'แก้ต้นแบบ';
+  if(templateActions.hidden){
+    closeTemplateLocations();
+    return;
+  }
+  const key=previewTemplatePoint?.key??formSelection?.key;
+  const path=key?JSON.parse(key) as (string|number)[]:[];
+  const index=path.at(-2);
+  const rows=typeof index==='number'?path.slice(0,-2).reduce<unknown>((node,part)=>
+    node&&typeof node==='object'?(node as Record<string|number,unknown>)[part]:undefined,renderedTrial):undefined;
+  const repeat=typeof index==='number'&&Array.isArray(rows)&&index>=0&&index<rows.length;
+  const label=formSelection?.key===key?formSelection?.label:undefined;
+  templateContext.textContent=(label??String(path.at(-1)??''))+(repeat?' · รายการ '+(index+1)+' จาก '+rows.length:'');
+  templateContext.title=templateContext.textContent;
+  templateAction.textContent=repeat?'แก้ต้นแบบทุกแถว':'แก้ต้นแบบ';
   templateAction.disabled=openingTemplate;
 }
+function closeTemplateLocations(){
+  templateLocations.hidden=true;
+  templateAction.setAttribute('aria-expanded','false');
+}
+templateActions.addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||templateLocations.hidden)return;
+  event.preventDefault();
+  closeTemplateLocations();
+  templateAction.focus();
+});
 templateAction.addEventListener('pointerdown',event=>{
   if(document.activeElement===trialPaperValue)event.preventDefault();
 });
 templateAction.onclick=()=>{
+  const wasOpen=!templateLocations.hidden;
+  closeTemplateLocations();
+  if(wasOpen)return;
   const targets=templatePoints();
   templateLocations.replaceChildren();
-  templateLocations.hidden=true;
+  templateStatus.textContent='';
   if(targets.length===1)void openPreviewTemplate(targets[0]);
   else if(targets.length){
     for(const [index,target] of targets.entries()){
-      templateLocations.append(button('จุดที่ '+(index+1)+' · หน้า '+(target.pageIndex+1),()=>void openPreviewTemplate(target)));
+      const section=preview?.pageSizes?.[target.pageIndex]?.[2];
+      templateLocations.append(button(['จุดที่ '+(index+1),section,'หน้า '+(target.pageIndex+1)].filter(Boolean).join(' · '),()=>{
+        closeTemplateLocations();
+        void openPreviewTemplate(target);
+      }));
     }
     templateLocations.hidden=false;
+    templateAction.setAttribute('aria-expanded','true');
     templateLocations.querySelector('button')?.focus();
   }else templateStatus.textContent='เลือกตำแหน่งของตัวแปรบนกระดาษเพื่อแก้ต้นแบบ';
 };
@@ -6173,12 +6244,15 @@ async function openPreviewTemplate(point:TrialPoint){
     if(!authored)throw Error('Trial source unavailable');
     const item=outlines.get(refKey(authored.ref));
     if(item?.inline?.type!=='field-ref')throw Error('Draft field unavailable');
-    const returnPoint={point,template:templateId,shape:previewInputShape(definition),ref:item.ref};
+    const field=formSelection?.label??item.inline.key;
+    const destination=authored.repeat?(item.inline.key==='goods'?'สินค้า ':'รายการ ')+authored.repeat.number:field;
+    const returnPoint={point,template:templateId,shape:previewInputShape(definition),ref:item.ref,destination};
     changeMode('define');
     selectPaperLayer(item,layerChoice);
     if(selection&&refKey(selection.ref)===refKey(item.ref)){
       pendingTrialReturn=returnPoint;
-      previewTab.textContent='กลับ Preview';
+      updateDraftHeader();
+      updatePreviewAvailability();
       if(authored.repeat){
         const message=item.inline.key+' · ต้นแบบแถว · ใช้กับ '+authored.repeat.count+' รายการ';
         paperSelectionCaption.textContent=message;
@@ -6802,7 +6876,7 @@ function openPreview(){
       pendingTrialReturn=undefined;
       previewTemplatePoint=undefined;
       trialSelectionVersion++;
-      templateLocations.hidden=true;
+      closeTemplateLocations();
       refreshPreviewTemplateCommand();
       setWaitingPaperField();
       formSelection=undefined;q('trial-location').textContent='';
@@ -6879,7 +6953,7 @@ function changeMode(mode:'define'|'preview') {
   if(!toPreview){
     pendingTrialReturn=undefined;
     previewTemplatePoint=undefined;
-    templateLocations.hidden=true;
+    closeTemplateLocations();
     templateStatus.textContent='';
     trialSelectionVersion++;
   }else previewTab.textContent='Preview';

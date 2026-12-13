@@ -191,7 +191,10 @@ export function markBlankDates(definition,resolved,sample,paths=[],omit=false){
       const ref=child.type==='text'&&refs.get(context.composed.sourceMap[child.id]?.sourceId);
       if(!ref)return true;
       marked++;
-      if(omit)return false;
+      if(omit){
+        delete context.composed.sourceMap[child.id];
+        return false;
+      }
       child.text=blankLabel(ref.key);
       return true;
     });

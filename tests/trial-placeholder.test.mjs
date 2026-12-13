@@ -66,5 +66,7 @@ test('date placeholders follow authored leaf IDs and preserve a real 2000 date i
   const fallback=build();
   markBlankDates(definition,fallback,sample,blanks,true);
   assert.deepEqual(lines(fallback),['Shipment\nDate: ','Shipment\nDate: 01/01/2000']);
+  assert.equal(Object.hasOwn(fallback.sections[0].header.sourceMap,'value'),false);
+  assert.equal(Object.hasOwn(fallback.sections[1].header.sourceMap,'value'),true);
   assert.throws(()=>markBlankDates(definition,build(),sample,[['data','shipmentDate']]),/invalid_blank_date_path/);
 });

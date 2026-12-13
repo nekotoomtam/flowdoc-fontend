@@ -24,12 +24,15 @@
         <button id="compare-saved" type="button" hidden>ทาบกับรุ่นที่ใช้อยู่</button>
         <button id="save-structure" class="primary" type="button" disabled>บันทึกร่าง</button>
         <button id="save-and-return-preview" class="primary" type="button" aria-describedby="status" hidden>บันทึกร่างและกลับ Preview</button>
+        <button id="submit-review-draft" type="button" aria-describedby="review-submission-status" hidden disabled>ส่งให้ตรวจ</button>
         <button id="review-company-draft" type="button" aria-describedby="company-review-status" hidden disabled>ยืนยันตรวจร่าง</button>
       </div>
     </div>
   </header>
   <div class="editor-notices">
     <p id="company-review-status" role="status"></p>
+    <p id="review-submission-status" role="status"></p>
+    <button id="retry-review-submission-status" type="button" hidden>ลองโหลดสถานะอีกครั้ง</button>
     <p id="status" role="status"></p>
   </div>
   <section id="draft-recovery" hidden>

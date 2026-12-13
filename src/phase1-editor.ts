@@ -4029,6 +4029,7 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
   start(){
     if(!finishPaperLiteral(true))return false;
     closePaperContext();closeInlineEditor();closePaperParagraph();
+    if(textTools.hasAttribute('data-expanded'))setTextToolsOpen(false);
     if(dropCells.size)stopPaperMove();
     return true;
   },

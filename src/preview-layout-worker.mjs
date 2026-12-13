@@ -1,4 +1,4 @@
-import {markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview-bindings.mjs';
+import {markBlankDates,markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview-bindings.mjs';
 import {previewCommandBindingIdentity,projectTrialPage,trialFocusPage} from '../scripts/trial-preview-projection.mjs';
 import {createPreviewQueue} from './preview-worker-queue.mjs';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
@@ -190,6 +190,7 @@ async function layout({revision,trial}){
   const {input,marks}=previewInput(sample,trial.blanks,definition);
   const document=take(core.composeDocument(template,take(core.prepareGeneration(template,input))));
   markBlankRuns(document,marks);
+  markBlankDates(definition,document,sample,trial.dateBlanks);
   const paths=Object.fromEntries(fonts.map(font=>[font.id,font.outline]));
   const editing=watchEditingPage(revision,trial,definition,document,sample,paths);
   const engineStart=performance.now();

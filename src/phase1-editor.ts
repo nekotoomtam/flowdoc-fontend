@@ -501,7 +501,7 @@ function tagLabel(part:Outline){
 }
 function insertAt(item:Outline,offset:number){
   const options=variableScopes(item).flatMap(s=>Object.entries(s.schema.fields)
-    .filter(([,f])=>['number','string'].includes(f.type)).map(([key])=>[JSON.stringify([s.scope,key]),s.label+' › '+key] as [string,string]));
+    .filter(([,f])=>['number','string','date'].includes(f.type)).map(([key])=>[JSON.stringify([s.scope,key]),s.label+' › '+key] as [string,string]));
   if(!options.length){status.textContent='ประกาศตัวแปรในขอบเขตนี้ก่อน';return;}
   ask('แทรกตัวแปร',[{key:'field',label:'ตัวแปร',options}],v=>{
     const [scope,key]=JSON.parse(v.field);
@@ -523,7 +523,7 @@ formatPicker.onchange=()=>{
     if(!item)return;
     const scopes=variableScopes(item).filter(s=>['global','section','local','header','footer'].includes(s.scope));
     ask('สร้างตัวแปรแล้วแทรกตรงเคอร์เซอร์',[{key:'key',label:'ชื่อตัวแปร'},{key:'scope',label:'ขอบเขต',options:scopes.map(s=>[s.scope,s.label])},
-      {key:'type',label:'ชนิด',options:[['string','ข้อความ'],['number','ตัวเลข']]}],v=>{
+      {key:'type',label:'ชนิด',options:[['string','ข้อความ'],['number','ตัวเลข'],['date','วันที่']]}],v=>{
       const def=addVariable(draft.definition,ref,v.scope as Parameters<typeof addVariable>[2],{...v,required:'no'});
       stageDefinition(def,ref,'variable');
       const current=outlines.get(refKey(ref)),block=current&&paperNodes.get(current)?.closest<HTMLElement>('.definition-text');
@@ -676,13 +676,13 @@ function activateParagraph(item:Outline,block:HTMLElement){
   q('tag-ink').hidden=underline.hidden=false;
   restoreTools=()=>{bold.hidden=false;family.onchange=null;q('tag-family-label').hidden=true;q('tag-palette').hidePopover();q('tag-ink').hidden=underline.hidden=true;color.onchange=underline.onclick=underline.onmousedown=null;[bold.onclick,bold.onmousedown,tagSize.onchange,tagSize.onkeydown]=old;};
   const style=draft.definition.styles[item.node!.props?.textStyleId??''] as {fontSize?:Length;font?:{weight:number};fontWeight?:string;color?:string;underline?:boolean}|undefined;
-  const fields=variableScopes(item).flatMap(s=>Object.entries(s.schema.fields).filter(([,f])=>['number','string'].includes(f.type)).map(([key])=>({key,scope:s.scope})));
+  const fields=variableScopes(item).flatMap(s=>Object.entries(s.schema.fields).filter(([,f])=>['number','string','date'].includes(f.type)).map(([key])=>({key,scope:s.scope})));
   if(creationMode()){
     formatPicker.replaceChildren(new Option('แทรกตัวแปร…',''));
     for(const scope of variableScopes(item)){
       const group=element('optgroup');group.label=scope.label;
       for(const [key,field] of Object.entries(scope.schema.fields)){
-        if(!['number','string'].includes(field.type))continue;
+        if(!['number','string','date'].includes(field.type))continue;
         const option=new Option(field.label?field.label+' · '+key:key,key);
         option.dataset.scope=scope.scope;group.append(option);
       }
@@ -782,7 +782,7 @@ async function openWordParagraph(item:Outline){
   const parent=editableParagraph(item);
   if(!parent||runStylesLocked(parent))return;
   const {editParagraph}=await import('./editor-word-paragraph');
-  const fields=variableScopes(parent).flatMap(s=>Object.entries(s.schema.fields).filter(([,f])=>['string','number'].includes(f.type)).map(([key])=>({key,scope:s.scope})));
+  const fields=variableScopes(parent).flatMap(s=>Object.entries(s.schema.fields).filter(([,f])=>['string','number','date'].includes(f.type)).map(([key])=>({key,scope:s.scope})));
   const style=draft.definition.styles[parent.node!.props?.textStyleId??''] as {fontSize?:Length;fontWeight?:string;font?:{weight:number}}|undefined;
   editParagraph(parent.node!.children!,fields,(style?.font?.weight??0)>=700||style?.fontWeight==='bold',style?.fontSize?lengthInPoints(style.fontSize):16,children=>stage({kind:'paragraph-parts',at:parent.ref,parts:children}));
 }
@@ -2193,8 +2193,8 @@ function askRowRepeat(row:Outline){
     }
     const cells=row.children.filter(c=>c.type==='table-cell');
     const inputs:FormField[]=[{key:'key',label:'ชื่อชุดรายการ'}];
-    for(const [i] of cells.entries())inputs.push({key:'field'+i,label:'ชื่อตัวแปรคอลัมน์ '+(i+1)},{key:'type'+i,label:'ชนิดข้อมูล',options:[['string','ข้อความ'],['number','ตัวเลข']]});
-    queueMicrotask(()=>ask('สร้างชุดข้อมูลของแถว',inputs,v=>stage({kind:'repeat-row',at:row.ref,scope:row.format?'local':'section',key:v.key,header:values.header==='yes',fields:cells.map((_,i)=>({key:v['field'+i],type:v['type'+i] as 'number'|'string'}))})));
+    for(const [i] of cells.entries())inputs.push({key:'field'+i,label:'ชื่อตัวแปรคอลัมน์ '+(i+1)},{key:'type'+i,label:'ชนิดข้อมูล',options:[['string','ข้อความ'],['number','ตัวเลข'],['date','วันที่']]});
+    queueMicrotask(()=>ask('สร้างชุดข้อมูลของแถว',inputs,v=>stage({kind:'repeat-row',at:row.ref,scope:row.format?'local':'section',key:v.key,header:values.header==='yes',fields:cells.map((_,i)=>({key:v['field'+i],type:v['type'+i] as 'number'|'string'|'date'}))})));
   });
 }
 function askArea(at:Ref){
@@ -2255,7 +2255,7 @@ function editSum(at:Ref,key:string){
   });
 }
 function askVariable(at:Ref,scope:'global'|'section'|'local'|'header'|'footer',label:string){
-  const types:[string,string][]=[['string','ข้อความ'],['image','ภาพ'],['link','ลิงก์']];
+  const types:[string,string][]=[['string','ข้อความ'],['date','วันที่'],['image','ภาพ'],['link','ลิงก์']];
   if(!['header','footer'].includes(scope))types.push(['number','ตัวเลข'],['array','รายการ']);
   const section=draft.definition.sections.find(s=>s.id===at.sectionId);
   const inputs:[string,string][] = Object.entries(section?.inputSchema.fields??{}).filter(([,f])=>f.type==='string'&&!f.computed).map(([key,f])=>[key,f.label??key]);
@@ -2263,13 +2263,16 @@ function askVariable(at:Ref,scope:'global'|'section'|'local'|'header'|'footer',l
   if(canCompute)types.push(['computed','คำอ่านจำนวนพร้อมหน่วย']);
   ask('ประกาศตัวแปร · '+label,[{key:'key',label:'ชื่อตัวแปร'},{key:'type',label:'ชนิด',options:types},
     {key:'required',label:'การส่งค่า',options:[['no','ไม่บังคับ'],['yes','บังคับ']]},
+    {key:'timeZone',label:'เขตเวลาของรายงานสำหรับ timestamp',value:'Asia/Bangkok'},
     ...(canCompute?[{key:'quantity',label:'จำนวน',options:inputs},{key:'unit',label:'หน่วย',options:inputs,value:inputs[1][0]}]:[])],
     v=>stageDefinition(addVariable(draft.definition,at,scope,{...v,calculation:'packageQuantityInWords'}),at,'variable'),undefined,controls=>{
       const type=controls.get('type')!;
       const update=()=>{for(const key of ['required','quantity','unit']){
         const control=controls.get(key);if(!control)continue;
         const visible=(type.value==='computed')===(key!=='required');control.disabled=!visible;control.closest('label')!.hidden=!visible;
-      }};
+      }
+        const zone=controls.get('timeZone')!;zone.disabled=type.value!=='date';zone.closest('label')!.hidden=zone.disabled;
+      };
       type.addEventListener('change',update);update();
     });
 }
@@ -2402,23 +2405,32 @@ function chooseNode(item:Outline,options:[string,string][],position?:{anchor:str
 }
 function askBinding(item:Outline){
   const choices=new Map(variableScopes(item).flatMap(({scope,label,schema})=>Object.entries(schema.fields)
-    .filter(([,f])=>['string','number','link'].includes(f.type)).map(([key,field])=>{
+    .filter(([,f])=>['string','number','date','link'].includes(f.type)).map(([key,field])=>{
       const caption=field.label&&field.label!==key?field.label+' ('+key+')':key;
       return [scope+':'+key,{field,label:label+' › '+caption}] as const;
     })));
   const options=[...choices].map(([key,value]):[string,string]=>[key,value.label]);
-  if(!options.length){status.textContent='ประกาศตัวแปรข้อความ ตัวเลข หรือลิงก์ในขอบเขตนี้ก่อน';return;}
+  if(!options.length){status.textContent='ประกาศตัวแปรข้อความ ตัวเลข วันที่ หรือลิงก์ในขอบเขตนี้ก่อน';return;}
   const prior=item.inline?.type==='field-ref'?item.inline:undefined;
   ask('ผูกตัวแปรกับข้อความ',[
     {key:'field',label:'ตัวแปร',options,value:prior?prior.scope+':'+prior.key:options[0][0]},
     {key:'numberDisplay',label:'แสดงตัวเลขเป็น',value:prior?.numberDisplay??'digits',options:[['digits','ตัวเลข · 123'],['words-th','คำอ่านไทย · หนึ่งร้อยยี่สิบสาม'],['words-en','คำอ่านอังกฤษ · ONE HUNDRED TWENTY THREE']]},
+    {key:'dateDisplay',label:'แสดงวันที่เป็น',value:prior?.dateDisplay??'iso',options:[['iso','2026-12-02'],['dmy','02/12/2026'],['th-short','2 ธ.ค. 2569']]},
   ],values=>{
     const [scope,key]=values.field.split(':');
-    const mode=values.numberDisplay;
-    stage({kind:'binding',at:item.ref,scope,key,...(choices.get(values.field)?.field.type==='number'&&(mode==='words-th'||mode==='words-en')?{numberDisplay:mode}:{})});
+    const mode=values.numberDisplay,date=values.dateDisplay,type=choices.get(values.field)?.field.type;
+    stage({kind:'binding',at:item.ref,scope,key,
+      ...(type==='number'&&(mode==='words-th'||mode==='words-en')?{numberDisplay:mode}:{}),
+      ...(type==='date'&&(date==='dmy'||date==='th-short')?{dateDisplay:date}:{})});
   },undefined,controls=>{
-    const field=controls.get('field')!,display=controls.get('numberDisplay')!;
-    const update=()=>{const visible=choices.get(field.value)?.field.type==='number';display.disabled=!visible;display.closest('label')!.hidden=!visible;};
+    const field=controls.get('field')!;
+    const update=()=>{
+      const type=choices.get(field.value)?.field.type;
+      for(const key of ['number','date']){
+        const display=controls.get(key+'Display')!;
+        display.disabled=type!==key;display.closest('label')!.hidden=display.disabled;
+      }
+    };
     field.addEventListener('change',update);update();
   });
 }
@@ -4201,7 +4213,7 @@ function paperDrops(item:Outline):PaperDrop[]{
       try{applyStructureChange(draft.definition,change);}catch(error){
         const fields=error instanceof FormatBindingRequired?error.fields:undefined;
         const canRebind=fields?.every(({key})=>Object.values(target.section.inputSchema.fields)
-          .some(f=>f.type===item.section.inputSchema.fields[key]?.type&&['string','link'].includes(f.type)));
+          .some(f=>f.type===item.section.inputSchema.fields[key]?.type&&['string','date','link'].includes(f.type)));
         drops.push({target,change,label:canRebind?'ผูกตัวแปรเพื่อวาง':'วางไม่ได้',fields,
           blocked:error instanceof Error?error.message:'ปลายทางนี้รับรายการไม่ได้'});
         continue;
@@ -4531,7 +4543,7 @@ function placePaperBox(cell?:HTMLElement){
       const inputs=fields.map((field,index)=>{
         const type=source.section.inputSchema.fields[field.key]?.type;
         const options:[string,string][]=Object.entries(section.inputSchema.fields)
-          .filter(([,f])=>f.type===type&&['string','link'].includes(type)).map(([key])=>[key,key]);
+          .filter(([,f])=>f.type===type&&['string','date','link'].includes(type)).map(([key])=>[key,key]);
         return {key:String(index),label:(source.type==='area'?field.format+' · ':'')+field.key+' → '+section.label,options};
       });
       if(inputs.some(input=>!input.options.length)){
@@ -6741,7 +6753,7 @@ const recordPicker=q<HTMLSelectElement>('import-record');
 let recordIndex=0;
 async function currentWorkbook(){
   if(!trialForm)throw Error('กรุณารอให้ข้อมูล Preview พร้อม');
-  const snap=await trialForm.exportSnapshot();
+  const snap=await trialForm.exportSnapshot({includeEmptyDates:true});
   const edited=snap.sections as import('./editor-trial').ImportedRecord[];
   const stored=draft.importSample;
   const rows=stored&&!q('import-record-label').hidden?
@@ -6783,7 +6795,7 @@ q('excel-download').onclick=async()=>{
   try{
     const {exportData}=await import('./preview-workbook');
     const {sample,images}=await currentWorkbook();
-    const blob=await exportData(draft.templateId,sample,images);
+    const blob=await exportData(draft.templateId,sample,images,draft.definition);
     const url=URL.createObjectURL(blob), link=document.createElement('a');
     link.href=url;link.download='FlowDoc-'+templateId+'.xlsx';link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
     workbookStatus.textContent='ดาวน์โหลด Excel แล้ว';
@@ -6798,7 +6810,7 @@ q<HTMLInputElement>('excel-file').onchange=async event=>{
   if(!file)return;
   try{
     const {importData}=await import('./preview-workbook');
-    const {sample,images}=await importData(draft.templateId,file);
+    const {sample,images}=await importData(draft.templateId,file,draft.definition);
     if(sample.sections.some(r=>!draft.definition.sections.some(s=>s.sectionKey===r.sectionKey)))throw Error('ชุดข้อมูลอ้างถึง Section ที่ไม่มีในโครง');
     draft.importSample=sample;draft.importImages=images;recordIndex=0;
     cancelPreview();trialDefinition=undefined;pageIndex=0;openPreview();

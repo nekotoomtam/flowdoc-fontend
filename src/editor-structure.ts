@@ -1,8 +1,9 @@
-export type Field = {type:string; label?:string; default?:unknown; allowEmpty?:boolean; items?:Schema; areaId?:string; required?:boolean; description?:string; computed?:{calculation?:'packageQuantityInWords';inputs:{quantity:string;unit:string}}; formula?:{operation:"sum";source:{areaId:string;formatKey:string;arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}};
+export type Field = {type:string; label?:string; default?:unknown; allowEmpty?:boolean; items?:Schema; areaId?:string; required?:boolean; description?:string; timeZone?:string; computed?:{calculation?:'packageQuantityInWords';inputs:{quantity:string;unit:string}}; formula?:{operation:"sum";source:{areaId:string;formatKey:string;arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}};
 export type Schema = {type?:'object'; fields:Record<string,Field>};
 export type InlineStyle = {familyStyleId?:string;bold?:boolean;italic?:boolean;underline?:boolean;fontSizePt?:number;color?:string};
 export type NumberDisplay = 'digits'|'words-th'|'words-en';
-export type Inline = {numberDisplay?:NumberDisplay;id?:string; type:string; textStyleId?:string;styleOverride?:InlineStyle;text?:string; key?:string; scope?:string; field?:string;value?:unknown;target?:unknown;url?:unknown};
+export type DateDisplay = 'iso'|'dmy'|'th-short';
+export type Inline = {numberDisplay?:NumberDisplay;dateDisplay?:DateDisplay;id?:string; type:string; textStyleId?:string;styleOverride?:InlineStyle;text?:string; key?:string; scope?:string; field?:string;value?:unknown;target?:unknown;url?:unknown};
 export type Length = {unit:'pt'|'mm';value:number};
 export const paddingSides=['top','right','bottom','left'] as const;
 type CellPadding=Partial<Record<typeof paddingSides[number],Length>>;
@@ -71,12 +72,12 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'table-column';at:Ref}
   | {kind:'table-insert-column';at:Ref;side:'before'|'after'}
   | {kind:'area-bottom';at:Ref;bottom:boolean}
-  | {kind:'repeat-row';at:Ref;scope:'local'|'section'|'global';key:string;fields?:{key:string;type:'string'|'number'}[];header:boolean}
+  | {kind:'repeat-row';at:Ref;scope:'local'|'section'|'global';key:string;fields?:{key:string;type:'string'|'number'|'date'}[];header:boolean}
   | {kind:'row-bottom-padding';at:Ref;bottom:Length}
   | {kind:'cell-padding';at:Ref;padding:CellPadding}
   | {kind:'band-item-pages';at:Ref;mode:'all'|'first'}
   | {kind:'insert-tag';at:Ref;offset:number;scope:string;key:string}
-  | {kind:'binding';at:Ref;scope:string;key:string;numberDisplay?:NumberDisplay}
+  | {kind:'binding';at:Ref;scope:string;key:string;numberDisplay?:NumberDisplay;dateDisplay?:DateDisplay}
   | {kind:'group';at:Ref;scope:'global'|'section'|'local';key:string;member:string}
   | {kind:'merge'|'merge-down'|'split';at:Ref}
   | {kind:'reorder';at:Ref;delta:-1|1;targetId?:string} | {kind:'move';at:Ref;to:Ref;bindings?:Record<string,string>} | {kind:'delete';at:Ref};
@@ -456,7 +457,7 @@ function rebindFormats(formats:Format[],source:Section,target:Section,area:boole
   if(!bindings)throw new FormatBindingRequired('Format '+first.format+' ผูกกับ '+first.key+' ของ Section '+source.label,fields);
   for(const field of fields){
     const type=source.inputSchema.fields[field.key]?.type;
-    if(!['string','link'].includes(type)||!own(bindings,field.id)||!own(target.inputSchema.fields,bindings[field.id])||
+    if(!['string','date','link'].includes(type)||!own(bindings,field.id)||!own(target.inputSchema.fields,bindings[field.id])||
       target.inputSchema.fields[bindings[field.id]].type!==type)fail('เลือกตัวแปรปลายทางชนิดเดียวกับ '+field.key);
   }
   for(const {inline,id} of edits)inline.key=bindings[id];
@@ -924,7 +925,7 @@ function moveToPageBand(def:Definition,change:Extract<Change,{kind:'to-band'}>):
     const [fid,format]=formats[0];
     if(format.repeats?.length||format.rowGroups?.length||format.cellRepeats?.length||format.sizing?.mode==='fixed')return fail('หัวและท้ายกระดาษต้องใช้โครงคงที่');
     for(const [field,spec] of Object.entries(format.inputSchema.fields)){
-      if(!['string','number','link','image'].includes(spec.type)||spec.formula||spec.computed||own(band.inputSchema.fields,bandKey(field)))return fail('พบตัวแปรซ้ำหรือชนิดที่ย้ายไปหัวท้ายไม่ได้: '+field);
+      if(!['string','number','date','link','image'].includes(spec.type)||spec.formula||spec.computed||own(band.inputSchema.fields,bandKey(field)))return fail('พบตัวแปรซ้ำหรือชนิดที่ย้ายไปหัวท้ายไม่ได้: '+field);
     }
     const decl=areaField(def,section,aid);
     if(decl.schema!==section.inputSchema)return fail('Area ใช้นิยามตัวแปรกลาง');
@@ -1401,6 +1402,8 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     inline.scope=change.scope;inline.key=change.key;
     if(change.numberDisplay && change.numberDisplay!=='digits')inline.numberDisplay=change.numberDisplay;
     else delete inline.numberDisplay;
+    if(change.dateDisplay&&change.dateDisplay!=='iso')inline.dateDisplay=change.dateDisplay;
+    else delete inline.dateDisplay;
     if(!existing)node.children.push(inline);
     selection={...change.at,part:change.at.part??'inline:'+inline.id};
   }else if(change.kind==='group'){

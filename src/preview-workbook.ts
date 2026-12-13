@@ -1,5 +1,7 @@
 import {Workbook, type Worksheet} from 'exceljs';
 import type {ImportedSample,ImportImages} from './editor-trial';
+import type {Definition} from './editor-structure';
+import {visitDateFields} from '../scripts/trial-date-fields.mjs';
 
 type Key = string|number;
 type Node = {sheet:string;path:Key[];list:boolean};
@@ -8,6 +10,9 @@ type Picture = {extension:'png'|'jpeg';width:number;height:number};
 const plain=(x:unknown):x is Record<string,unknown>=>!!x && typeof x==='object' && !Array.isArray(x);
 const safe=(k:unknown)=>typeof k==='string' && !['constructor','__proto__','prototype'].includes(k);
 const blankCellKey=(sheet:string,row:number,column:number)=>sheet+'/'+row+'/'+column;
+const dateText=(value:string):boolean=>
+  /^\d{4}-\d{2}-\d{2}$/.test(value)&&!value.startsWith('0000')&&
+  Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
 function assign(root:any,path:Key[],value:unknown){
   if(!Array.isArray(path)||path.some(key=>typeof key!=='string'&&typeof key!=='number'))throw Error('ตำแหน่งข้อมูลใน Excel ไม่ถูกต้อง');
   if(!path.length)return value;
@@ -68,11 +73,17 @@ function addImageSheet(book:Workbook,images:ImportImages,links:Map<string,string
     sheet.addImage(imageId,{tl:{col:2.03,row:row.number-1+.04},ext:{width,height}});
   }
 }
-export async function exportData(id:string,sample:ImportedSample,images:ImportImages={}){
+export async function exportData(id:string,sample:ImportedSample,images:ImportImages={},definition?:Definition){
   const book=new Workbook(),meta=book.addWorksheet('_FlowDoc');
   meta.state='veryHidden';meta.addRow(['FlowDoc Preview 1',id]);
   const links=new Map<string,string[]>();
   let blankCells:Worksheet|undefined;
+  const exportSample=definition?structuredClone(sample):sample;
+  const dates=new Set<string>();
+  visitDateFields(definition,exportSample,(values:Record<string,unknown>,key:string,path:Key[])=>{
+    dates.add(JSON.stringify(path));
+    if(!Object.hasOwn(values,key))values[key]=null;
+  });
   let seq=0;
   function table(path:Key[],items:unknown[],list:boolean){
     const name=path.filter(k=>typeof k==='string').at(-1)||'เอกสาร';
@@ -88,11 +99,12 @@ export async function exportData(id:string,sample:ImportedSample,images:ImportIm
       function flatten(value:unknown,keys:string[]){
         if(Array.isArray(value)){children.push({path:[...path,...(list?[row]:[]),...keys],items:value});return;}
         if(plain(value)&&Object.keys(value).length){for(const [k,v] of Object.entries(value))flatten(v,[...keys,k]);return;}
-        const kind=value===null?'null':plain(value)?'object':typeof value;
+        const fullPath=[...path,...(list?[row]:[]),...keys];
+        const kind=dates.has(JSON.stringify(fullPath))?'date':value===null?'null':plain(value)?'object':typeof value;
         const key=JSON.stringify([keys,kind]);let col=ids.get(key);
         if(col===undefined){col=columns.length+2;columns.push({path:keys,kind});ids.set(key,col);sheet.getCell(1,col).value=keys.join('.')||'ค่า';}
         // An explicit empty string is distinct from an absent optional field.
-        values[col-1]=value===null?'null':kind==='object'?'{}':value;
+        values[col-1]=kind==='date'?value:value===null?'null':kind==='object'?'{}':value;
         if(value==='')emptyColumns.push(col);
         if(typeof value==='string'&&Object.hasOwn(images,value)){
           imageReferences.push({key:value,column:col});
@@ -117,13 +129,13 @@ export async function exportData(id:string,sample:ImportedSample,images:ImportIm
     sheet.getRow(1).font={bold:true,color:{argb:'FF126555'}};
     for(const child of children)table(child.path,child.items,true);
   }
-  table([], [sample],false);
+  table([], [exportSample],false);
   const assets=book.addWorksheet('_images');assets.state='veryHidden';
   for(const [key,bytes] of Object.entries(images))for(let i=0;i<bytes.length;i+=24000)assets.addRow([key,bytes.slice(i,i+24000)]);
   addImageSheet(book,images,links);
   return new Blob([new Uint8Array(await book.xlsx.writeBuffer())],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
 }
-export async function importData(id:string,file:File){
+export async function importData(id:string,file:File,definition?:Definition){
   if(file.size>20*1024*1024)throw Error('ไฟล์ Excel ใหญ่เกิน 20 MB');
   const book=new Workbook();await book.xlsx.load(await file.arrayBuffer());
   const meta=book.getWorksheet('_FlowDoc');
@@ -138,6 +150,7 @@ export async function importData(id:string,file:File){
     }
     blanks.add(blankCellKey(sheetName,rowNumber,column));
   });
+  const dateCells=new Map<string,{value:Date|string;location:string}>();
   let sheet:Worksheet|undefined,node:Node|undefined;
   meta.eachRow((row,i)=>{
     if(i===1)return;
@@ -155,7 +168,11 @@ export async function importData(id:string,file:File){
           if(kind==='string'&&blanks.has(blankCellKey(sheet!.name,n,i+2)))item=assign(item,path,'');
           return;
         }
-        if(kind==='object'&&v==='{}')item=assign(item,path,{});
+        if((kind==='date'||kind==='string')&&(v instanceof Date||kind==='date'&&typeof v==='string')){
+          const fullPath=[...node!.path,...(node!.list?[items.length]:[]),...path];
+          dateCells.set(JSON.stringify(fullPath),{value:v,location:sheet!.name+' '+cell.address});
+          item=assign(item,path,v);
+        }else if(kind==='object'&&v==='{}')item=assign(item,path,{});
         else if(kind==='null'&&v==='null')item=assign(item,path,null);
         else if(typeof v===kind&&['string','number','boolean'].includes(kind))item=assign(item,path,v);
         else throw Error(sheet!.name+' '+cell.address+' · ชนิดข้อมูลไม่ตรงกับแม่แบบ');
@@ -169,5 +186,16 @@ export async function importData(id:string,file:File){
     images[key]=(images[key]||'')+row.getCell(2).text;
   });
   if(!plain(sample)||!plain(sample.data)||!Array.isArray(sample.sections)||!sample.sections.every(r=>plain(r)&&typeof r.sectionKey==='string'&&plain(r.data)))throw Error('ข้อมูลชุดทดลองไม่ครบ');
+  visitDateFields(definition,sample,(values:Record<string,unknown>,key:string,path:Key[])=>{
+    const id=JSON.stringify(path),cell=dateCells.get(id),value=values[key];
+    if(value===undefined)return;
+    if(value instanceof Date&&!Number.isFinite(value.getTime()))throw Error(cell?.location+' · วันที่ไม่ถูกต้อง');
+    const date=value instanceof Date?value.toISOString().slice(0,10):value;
+    if(typeof date!=='string'||!dateText(date))throw Error((cell?.location??path.join('.'))+' · ใช้วันที่ YYYY-MM-DD หรือเซลล์ชนิดวันที่');
+    values[key]=date;
+    dateCells.delete(id);
+  });
+  const unexpected=dateCells.values().next().value;
+  if(unexpected)throw Error(unexpected.location+' · ชนิดข้อมูลไม่ตรงกับแม่แบบ');
   return {sample:sample as ImportedSample,images};
 }

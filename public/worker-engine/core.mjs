@@ -563,6 +563,58 @@ function englishInteger(digits) {
   return parts.join(" ") || small[0];
 }
 
+// src/data/dateValues.ts
+var DEFAULT_REPORT_TIME_ZONE = "Asia/Bangkok";
+var dayPattern = /^(\d{4})-(\d{2})-(\d{2})$/;
+var timestampPattern = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+var zonePattern = /^(?:UTC|[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)+)$/;
+var formatters = /* @__PURE__ */ new Map();
+function formatterFor(timeZone) {
+  if (typeof timeZone !== "string" || timeZone.trim() !== timeZone || !zonePattern.test(timeZone)) return;
+  const key = timeZone.toLowerCase();
+  const cached = formatters.get(key);
+  if (cached) return cached;
+  try {
+    const formatter = new Intl.DateTimeFormat("en-US-u-ca-gregory-nu-latn", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      era: "short"
+    });
+    formatters.set(key, formatter);
+    return formatter;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return void 0;
+  }
+}
+function validReportTimeZone(timeZone) {
+  return formatterFor(timeZone) !== void 0;
+}
+function validCalendarDate(value) {
+  if (value.length !== 10) return false;
+  const match = dayPattern.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  if (year < 1 || month < 1 || month > 12 || day < 1) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= daysInMonth[month - 1];
+}
+function normalizeReportDate(value, timeZone = DEFAULT_REPORT_TIME_ZONE) {
+  if (validCalendarDate(value)) return value;
+  const timestamp = timestampPattern.exec(value);
+  if (!timestamp || timestamp[0] !== value || !validCalendarDate(timestamp[1])) return;
+  const instant = Date.parse(value);
+  const formatter = formatterFor(timeZone);
+  if (!Number.isFinite(instant) || !formatter) return;
+  const parts = Object.fromEntries(formatter.formatToParts(instant).map((part) => [part.type, part.value]));
+  if (parts.era !== "AD" || !parts.year || !parts.month || !parts.day) return;
+  const date = parts.year.padStart(4, "0") + "-" + parts.month + "-" + parts.day;
+  return validCalendarDate(date) ? date : void 0;
+}
+
 // src/data/validateValues.ts
 var actualType = (v) => v === null ? "null" : Array.isArray(v) ? "array" : typeof v === "undefined" ? "null" : typeof v;
 function validateValues(schema, input, path, issues, warnings, mode = "request", missing = false, areaIndex) {
@@ -685,6 +737,20 @@ function validateField(field, value, path, issues, warnings, mode = "request") {
     }
     return value;
   }
+  if (field.type === "date") {
+    if (typeof value !== "string") {
+      issues.push({ ...issue("TYPE_MISMATCH", path), expectedType: "date", actualType: actualType(value) });
+      return "";
+    }
+    if (mode === "prepared") {
+      if (validCalendarDate(value) || value === "" && !field.required && !own(field, "default")) return value;
+    } else {
+      const date = normalizeReportDate(value, field.timeZone);
+      if (date !== void 0) return date;
+    }
+    issues.push(issue("INVALID_DATA", path, "Use a valid calendar date or a timestamp with an offset"));
+    return "";
+  }
   if (field.type === "string") {
     if (typeof value !== "string") {
       issues.push({ ...issue("TYPE_MISMATCH", path), expectedType: "string", actualType: actualType(value) });
@@ -719,15 +785,18 @@ function validateSchemas(input, path, issues, item = false, images = false, link
       fail(p);
       continue;
     }
-    if (!keys(f, f.type === "area" ? ["type", "areaId", "required", "default", "label", "description"] : f.type === "number" ? ["type", "required", "default", "label", "description", ...sectionComputed ? ["formula"] : []] : f.type === "image" || f.type === "link" ? ["type", "required", "default", "label", "description"] : f.type === "string" ? ["type", "required", "default", "allowEmpty", "label", "description", ...sectionComputed ? ["computed"] : []] : ["type", "required", "default", "items", "label", "description"])) fail(p);
+    const common = ["type", "required", "default", "label", "description"];
+    const properties = f.type === "area" ? ["areaId"] : f.type === "number" && sectionComputed ? ["formula"] : f.type === "string" ? ["allowEmpty", ...sectionComputed ? ["computed"] : []] : f.type === "date" ? ["timeZone"] : f.type === "array" ? ["items"] : [];
+    if (!keys(f, [...common, ...properties])) fail(p);
     for (const k of ["required", "allowEmpty"]) if (own(f, k) && typeof f[k] !== "boolean") fail(p + "." + k);
     for (const k of ["label", "description"]) if (own(f, k) && typeof f[k] !== "string") fail(p + "." + k);
     if (own(f, "formula") && (!sectionComputed || f.type !== "number" || own(f, "required") || own(f, "default"))) fail(p + ".formula");
     if (own(f, "computed") && (!sectionComputed || f.type !== "string" || !isComputedText(f.computed, input) || ["required", "default", "allowEmpty"].some((key2) => own(f, key2)))) fail(p + ".computed");
+    if (f.type === "date" && own(f, "timeZone") && !validReportTimeZone(f.timeZone)) fail(p + ".timeZone");
     if (f.type === "area" && areas && !item) {
       if (!name(f.areaId) || f.areaId.includes("~")) fail(p + ".areaId");
     } else if (f.type === "array" && arrayDepth < maxArrayDepth) validateSchemas(f.items, p + ".items", issues, true, images, links, itemImages, false, maxArrayDepth, arrayDepth + 1);
-    else if (f.type !== "number" && f.type !== "string" && !(f.type === "image" && images && (!item || itemImages)) && !(f.type === "link" && links)) fail(p + ".type");
+    else if (f.type !== "number" && f.type !== "string" && f.type !== "date" && !(f.type === "image" && images && (!item || itemImages)) && !(f.type === "link" && links)) fail(p + ".type");
     if (f.type !== "area" && issues.length === before && own(f, "default")) {
       const errors = [], warnings = [];
       validateField(f, f.default, p + ".default", errors, warnings);
@@ -870,6 +939,18 @@ function resolveTableGrid(table, nodes) {
     if (end !== table.columns.length) bad(table.rowIds[row], "coverage");
   }
   return { rowIds: table.rowIds, columnCount: table.columns.length, explicit, cells };
+}
+
+// src/binding/dateDisplay.ts
+var dateDisplays = ["iso", "dmy", "th-short"];
+var thaiMonths = ["\u0E21.\u0E04.", "\u0E01.\u0E1E.", "\u0E21\u0E35.\u0E04.", "\u0E40\u0E21.\u0E22.", "\u0E1E.\u0E04.", "\u0E21\u0E34.\u0E22.", "\u0E01.\u0E04.", "\u0E2A.\u0E04.", "\u0E01.\u0E22.", "\u0E15.\u0E04.", "\u0E1E.\u0E22.", "\u0E18.\u0E04."];
+function displayDate(date, display) {
+  if (!date || display === "iso") return date;
+  const year = date.slice(0, 4);
+  const month = date.slice(5, 7);
+  const day = date.slice(8, 10);
+  if (display === "dmy") return day + "/" + month + "/" + year;
+  return Number(day) + " " + thaiMonths[Number(month) - 1] + " " + (Number(year) + 543);
 }
 
 // src/template/validateGraph.ts
@@ -1015,7 +1096,7 @@ function validateGraph(input, ctx, path = "fragment") {
         } else if (c.type === "line-break") {
           if (!keys(c, ["id", "type"])) fail(cp);
         } else if (c.type === "field-ref" && !ctx.resolved) {
-          if (!keys(c, ["id", "type", "scope", "key", "numberDisplay", "textStyleId", "styleOverride"]) || !scopeNames.includes(c.scope) || !name(c.key) || c.key.includes(".") || own(c, "numberDisplay") && !["digits", "words-th", "words-en"].includes(c.numberDisplay)) fail(cp);
+          if (!keys(c, ["id", "type", "scope", "key", "numberDisplay", "dateDisplay", "textStyleId", "styleOverride"]) || !scopeNames.includes(c.scope) || !name(c.key) || c.key.includes(".") || own(c, "numberDisplay") && !["digits", "words-th", "words-en"].includes(c.numberDisplay) || own(c, "dateDisplay") && !dateDisplays.includes(c.dateDisplay)) fail(cp);
         } else if (ctx.links && ["url", "link", "reference"].includes(c.type)) {
           const { id: _, targetInstanceKey, ...command } = c;
           if (targetInstanceKey !== void 0 && (!ctx.assembly || c.type !== "reference" || typeof targetInstanceKey !== "string" || !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(targetInstanceKey))) fail(cp + ".targetInstanceKey");
@@ -1148,7 +1229,7 @@ function validateGraph(input, ctx, path = "fragment") {
         const checkRef = (v, link = false) => {
           const schema = v.scope === "item" ? item : v.scope === "group" ? group : scopes[v.scope];
           const type = schema && typeof v.key === "string" && own(schema.fields, v.key) ? schema.fields[v.key]?.type : void 0;
-          if (own(v, "numberDisplay") && type !== "number" || type !== "string" && !(link && (type === "number" || ctx.links && type === "link"))) fail(path + ".nodes." + id + ".bindings", id);
+          if (own(v, "numberDisplay") && type !== "number" || own(v, "dateDisplay") && type !== "date" || type !== "string" && !(link && (type === "number" || type === "date" || ctx.links && type === "link"))) fail(path + ".nodes." + id + ".bindings", id);
         };
         if (scalarRef(n.props?.anchorId)) checkRef(n.props.anchorId);
         for (const c of n.children) {
@@ -1219,7 +1300,7 @@ function validatePageBand(b, styles, path, resolved = false, scopeSchemas, sourc
   if (!resolved) {
     validateSchemas(b.inputSchema, path + ".inputSchema", issues, false, true, true);
     if (object(b.inputSchema?.fields)) {
-      for (const [key, f2] of Object.entries(b.inputSchema.fields)) if (!object(f2) || !["string", "number", "image", "link"].includes(f2.type)) fail(path + ".inputSchema.fields." + key);
+      for (const [key, f2] of Object.entries(b.inputSchema.fields)) if (!object(f2) || !["string", "number", "date", "image", "link"].includes(f2.type)) fail(path + ".inputSchema.fields." + key);
     }
   }
   const f = resolved ? { rootIds: b.rootIds, nodes: b.nodes } : b.fragment;
@@ -1228,8 +1309,13 @@ function validatePageBand(b, styles, path, resolved = false, scopeSchemas, sourc
     return issues;
   }
   if (own(b, "firstPageOnly") && (!Array.isArray(b.firstPageOnly) || new Set(b.firstPageOnly).size !== b.firstPageOnly.length || b.firstPageOnly.some((id) => typeof id !== "string" || !f.rootIds.includes(id)))) fail(path + ".firstPageOnly");
-  const referenced = /* @__PURE__ */ new Set(), cellChildren = /* @__PURE__ */ new Set();
-  for (const n of Object.values(f.nodes)) if (object(n) && ["table-cell", "frame"].includes(n.type) && Array.isArray(n.childIds)) for (const id of n.childIds) cellChildren.add(id);
+  const referenced = /* @__PURE__ */ new Set(), cellChildren = /* @__PURE__ */ new Set(), frameChildren = /* @__PURE__ */ new Set();
+  for (const n of Object.values(f.nodes)) {
+    if (object(n) && Array.isArray(n.childIds)) {
+      if (n.type === "table-cell") for (const id of n.childIds) cellChildren.add(id);
+      if (n.type === "frame") for (const id of n.childIds) frameChildren.add(id);
+    }
+  }
   for (const [id, n] of Object.entries(f.nodes)) {
     if (!object(n) || n.id !== id || !name(id)) {
       fail(path + ".nodes." + id);
@@ -1251,7 +1337,9 @@ function validatePageBand(b, styles, path, resolved = false, scopeSchemas, sourc
         }
       }
     } else if (!["text-block", "image", "line", "table", "table-row", "table-cell", "frame"].includes(n.type)) fail(path + ".nodes." + id);
-    if (n.type === "text-block" && cellChildren.has(id) && Array.isArray(n.children) && n.children.some((c) => object(c) && c.type === "system-page-field")) fail(path + ".nodes." + id + ".children");
+    if (n.type === "text-block" && Array.isArray(n.children) && n.children.some((c) => object(c) && c.type === "system-page-field")) {
+      if (frameChildren.has(id) || cellChildren.has(id) && n.props?.pageFieldLayout !== "compact") fail(path + ".nodes." + id + ".children");
+    }
     if (n.type === "text-block" && object(n.props) && (own(n.props, "toc") || own(n.props, "anchorId") || n.props.heightMode === "fixed")) fail(path + ".nodes." + id + ".props");
   }
   if (f.rootIds.some((id) => f.nodes[id]?.type === "frame")) fail(path + ".rootIds");
@@ -1512,6 +1600,10 @@ async function measureCellContent(d, childIds, contentWidth, runtime) {
       const inset = n.props.outline ? 2 : 0, width = contentWidth - 2 * inset;
       if (inset && width <= 0) throw new LayoutError(id, "Text outline exceeds cell content width");
       const style = d.styles[n.props.textStyleId];
+      if (n.props.pageFieldLayout === "compact") {
+        items.push({ kind: "text-line", nodeId: id, heightPt: style.lineHeightPt, line: { heightPt: style.lineHeightPt } });
+        continue;
+      }
       const plain = () => measureText(n, style, width, runtime);
       const styled = n.children.some((c) => c.type === "text" && (c.textStyleId || c.styleOverride));
       const cache = runtime.browserCache;
@@ -1972,6 +2064,12 @@ async function measurePageBand(b, styles, widthPt2, runtime, images, pageHeightP
   const out = { fills: [], borders: [], heightPt: 0, commands: [], images: [], pageFields: [], pageTexts: [], numberBlocks: /* @__PURE__ */ new Set() };
   let serial = 0;
   const contentDocument = { nodes: b.nodes, styles, sourceMap: b.sourceMap };
+  function emitCompactPageText(node, xPt, yPt, widthPt3) {
+    const style = styles[node.props.textStyleId];
+    out.numberBlocks.add(node.id);
+    out.pageTexts.push({ node, style, xPt, yPt, widthPt: widthPt3 });
+    return style.lineHeightPt;
+  }
   function emitImage(nodeId, resourceId, align, fw, fh, x, y, width) {
     const image = Object.hasOwn(images, resourceId) ? images[resourceId] : void 0;
     if (!image) return;
@@ -1998,6 +2096,11 @@ async function measurePageBand(b, styles, widthPt2, runtime, images, pageHeightP
         const box = outlines.get(node.id), bottom = y + item.heightPt - 0.25;
         if (box) box.bottom = bottom;
         else outlines.set(node.id, { left: left + 0.25, right: left + available - 0.25, top: y + 0.25, bottom });
+      }
+      if (node?.type === "text-block" && node.props.pageFieldLayout === "compact") {
+        const inset = node.props.outline ? 2 : 0;
+        emitCompactPageText(node, left + inset, y, available - 2 * inset);
+        return;
       }
       const run = item.line.run;
       if (run) out.commands.push({ ...run, id: `band-run-${serial++}`, bounds: { ...run.bounds, xPt: left + run.bounds.xPt, yPt: y } });
@@ -2035,10 +2138,7 @@ async function measurePageBand(b, styles, widthPt2, runtime, images, pageHeightP
         }
         at += m.height;
       } else if (n.type === "text-block" && n.props.pageFieldLayout === "compact") {
-        out.numberBlocks.add(n.id);
-        const style = styles[n.props.textStyleId];
-        out.pageTexts.push({ node: n, style, xPt: x, yPt: at, widthPt: width });
-        at += style.lineHeightPt;
+        at += emitCompactPageText(n, x, at, width);
       } else if (n.type === "text-block" && n.children.some((c) => c.type === "system-page-field")) {
         out.numberBlocks.add(n.id);
         const m = await measurePageFieldText(n, styles[n.props.textStyleId], width, runtime);
@@ -3314,7 +3414,8 @@ function bindInlines(children, scopes, prefix, itemIndex, origin, sourceMap, bud
       continue;
     }
     const raw = child.type === "text" ? child.text : scopes[child.scope][child.key];
-    const value = typeof raw === "number" ? displayNumber(raw, child.type === "field-ref" ? child.numberDisplay : void 0) : raw;
+    let value = typeof raw === "number" ? displayNumber(raw, child.type === "field-ref" ? child.numberDisplay : void 0) : raw;
+    if (typeof value === "string" && child.type === "field-ref" && child.dateDisplay) value = displayDate(value, child.dateDisplay);
     if (typeof value !== "string") {
       add({ id: base, ...structuredClone(value) });
       continue;

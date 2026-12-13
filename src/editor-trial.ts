@@ -1,11 +1,12 @@
 import {paperFieldNames} from './editor-paper-field-names';
 import type {Definition,Field,Schema} from './editor-structure';
 import {postmanImage,sampleTextValue} from './editor-postman';
+import {previewDatePlaceholder} from '../scripts/trial-date-fields.mjs';
 
 type SampleData=Record<string,unknown>;
 type Upload={id:string;bytes:string};
 type Path=(string|number)[];
-type ReadContext={files:Map<string,File>;fields:Map<string,HTMLTextAreaElement>;blanks:Path[];numberBlanks?:Path[];apiImages?:{path:Path;file?:File}[];requireImages?:boolean;retaining?:boolean};
+type ReadContext={files:Map<string,File>;fields:Map<string,HTMLTextAreaElement>;blanks:Path[];numberBlanks?:Path[];dateBlanks?:Path[];apiImages?:{path:Path;file?:File}[];requireImages?:boolean;retaining?:boolean;includeEmptyDates?:boolean};
 type Read=(context:ReadContext,path:Path)=>unknown;
 type SampleFill={image:File;nextAnchor:()=>string;record:()=>void};
 type Fill=(sample:SampleFill)=>void;
@@ -16,7 +17,7 @@ export type ImportedSample={data:SampleData;sections:ImportedRecord[]};
 type RetainedTrial=ImportedSample & {files:Map<string,File>;definition:Definition};
 const record=(value:unknown):SampleData=>value && typeof value==='object' && !Array.isArray(value)?value as SampleData:{};
 export type TrialFocus={key:string;occurrence:string;offset:number;pageIndex:number};
-export type Trial={data:SampleData;sections:SampleData[];images:Upload[];blanks:Path[];numberBlanks?:Path[];pageIndex?:number;focus?:TrialFocus};
+export type Trial={data:SampleData;sections:SampleData[];images:Upload[];blanks:Path[];numberBlanks?:Path[];dateBlanks?:Path[];pageIndex?:number;focus?:TrialFocus};
 export type TrialTailDirection='append'|'delete';
 export type TrialTailEdit={key:string;direction:TrialTailDirection;value:string};
 const mirrorIdleMs=200;
@@ -209,6 +210,26 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     }
     if(field.computed||field.formula){
       return {element:node('p',label+' · คำนวณอัตโนมัติ'),fill(){},read(){return undefined;}};
+    }
+    if(field.type==='date'){
+      const input=node('input');input.type='date';
+      if(typeof value==='string')input.value=value;
+      return {element:labeled(label,input),fill(sample){
+        if(!input.value){
+          input.value=sampleTextValue(key,field);
+          if(input.value)sample.record();
+        }
+      },read(context,path){
+        if(context.retaining)return input.value||undefined;
+        if(input.validity.badInput)throw Error('ตรวจวันที่ของ '+label);
+        if(input.value)return input.value;
+        if(context.requireImages&&!context.includeEmptyDates&&field.required)throw Error('กรอกวันที่สำหรับ '+label);
+        if(context.dateBlanks&&(!Object.hasOwn(field,'default')||field.required)){
+          context.dateBlanks.push(path);
+          return previewDatePlaceholder;
+        }
+        return undefined;
+      }};
     }
     if(field.type==='number'){
       const input=node('input');input.type='number';input.step='any';
@@ -448,8 +469,9 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     }catch(cause){sampleStatus.textContent=cause instanceof Error?cause.message:'เติมข้อมูลตัวอย่างไม่สำเร็จ';}
     finally{sampleButton.disabled=false;}
   }
-  async function snapshot(requireImages=false){
-    const context:ReadContext={files:new Map(),fields:new Map(),blanks:[],numberBlanks:[],requireImages};
+  async function snapshot(requireImages=false,includeEmptyDates=false){
+    const context:ReadContext={files:new Map(),fields:new Map(),blanks:[],numberBlanks:[],
+      ...(!requireImages?{dateBlanks:[]}:{}),requireImages,includeEmptyDates};
     const values=readValues(context);
     const files=[...context.files];
     if(files.reduce((total,[,file])=>total+file.size,0)>maxImagesBytes)
@@ -459,7 +481,8 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       if(!bytes){bytes=fileBytes(file);encoded.set(file,bytes);}
       return {id,bytes:await bytes};
     }));
-    return {trial:{...values,images,blanks:context.blanks,numberBlanks:context.numberBlanks},fields:context.fields};
+    return {trial:{...values,images,blanks:context.blanks,numberBlanks:context.numberBlanks,
+      ...(context.dateBlanks?.length?{dateBlanks:context.dateBlanks}:{})},fields:context.fields};
   }
   const sectionList=node('div');
   sectionList.append(...sections.map(section=>section.element));
@@ -611,7 +634,10 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
         }
       });
     },
-    async exportSnapshot(){const {trial}=await snapshot(true);return {data:trial.data,sections:trial.sections,images:trial.images};},
+    async exportSnapshot(options?:{includeEmptyDates?:boolean}){
+      const {trial}=await snapshot(true,options?.includeEmptyDates);
+      return {data:trial.data,sections:trial.sections,images:trial.images};
+    },
     apiExample(){
       const apiImages:NonNullable<ReadContext['apiImages']>=[];
       const payload=readValues({files:new Map(),fields:new Map(),blanks:[],apiImages});

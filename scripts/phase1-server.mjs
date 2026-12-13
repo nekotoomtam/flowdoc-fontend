@@ -10,7 +10,7 @@ import {sectionBackgrounds} from './section-backgrounds.mjs';
 import {applyTrialValueChanges} from './trial-value-delta.mjs';
 import {layoutPreview} from './trial-engine-layout.mjs';
 import {createResumePreview} from './trial-resume-layout.mjs';
-import {markBlankNumbers,markBlankRuns,previewInput,trialBindings} from './trial-preview-bindings.mjs';
+import {markBlankDates,markBlankNumbers,markBlankRuns,previewInput,trialBindings} from './trial-preview-bindings.mjs';
 import {previewCommandBindingIdentity,projectTrialPage as projectOriginalPage} from './trial-preview-projection.mjs';
 import {randomBytes, randomUUID, createHash} from 'node:crypto';
 import {request as localRequest} from 'node:http';
@@ -251,7 +251,12 @@ try {
       const composed=core.composeDocument(validated,prepared.value);
       if(!composed.ok)return {status:422,body:composed};
       const resolved=composed.value;
-      if(custom){markBlankRuns(resolved,previewSample.marks);markBlankNumbers(draft.definition,resolved,trial.numberBlanks);}
+      if(custom){
+        markBlankRuns(resolved,previewSample.marks);
+        markBlankNumbers(draft.definition,resolved,trial.numberBlanks);
+        try{markBlankDates(draft.definition,resolved,sample,trial.dateBlanks);}
+        catch{return {status:422,body:{error:'invalid_blank_dates'}};}
+      }
       let assets=fixture;
       if(custom){
         try{assets=await trialImages(trial.images,resolved);}

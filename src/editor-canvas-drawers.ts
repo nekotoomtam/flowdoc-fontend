@@ -149,7 +149,7 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||!order.length||!stage.getClientRects().length)return;
     const target=event.target instanceof Element?event.target:null;
     if(target?.closest('input,textarea,select,[contenteditable=true],dialog,[role=menu],details[open] > summary') ||
-      document.querySelector('dialog[open],[data-paper-context]:not([hidden]),.paper-literal-actions:not([hidden]),.node-layer-menu:not([hidden]),.node-tools.moving'))return;
+      document.querySelector('dialog[open],:popover-open,[data-paper-context]:not([hidden]),.paper-literal-actions:not([hidden]),.node-layer-menu:not([hidden]),.node-tools.moving'))return;
     if(narrow.matches) closeAll(true);
     else {
       const active=drawers.find(d=>d.panel.contains(target)||d.toggle===target);

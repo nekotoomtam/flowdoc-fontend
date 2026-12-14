@@ -86,3 +86,48 @@ test('moving a static area to a page band gives its local image a distinct input
   assert.equal(first.definition.areaFormats[formatId].inputSchema.fields.logo.type,'image');
   assert.equal(first.definition.sections[0].header,undefined);
 });
+
+for(const weights of [[1],[1,1],[60,40],[40,60],[1,1,1]]){
+  test('native body columns round-trip '+weights.join('/'),()=>{
+    const table=applyStructureChange(blank(),{kind:'node',at:section,type:'table'});
+    const input=table.definition,prior=structuredClone(input);
+    const layout=applyStructureChange(input,{kind:'node',at:section,type:'columns',layoutWeights:weights,
+      position:{anchor:table.selection.nodeId,side:'before'}});
+    const at=layout.selection,graph=layout.definition.sections[0].source.fragment,group=graph.nodes[at.nodeId];
+    assert.deepEqual(input,prior);
+    assert.equal(at.part,'column:0');
+    assert.equal(group.type,'columns');
+    assert.deepEqual(group.columns.map(c=>c.weight),weights);
+    assert.deepEqual(group.columns.map(c=>c.childIds),weights.map(()=>[]));
+    assert.deepEqual(graph.rootIds,[group.id,table.selection.nodeId]);
+    const reload=JSON.parse(JSON.stringify(layout.definition));
+    assert.deepEqual(reload.sections[0].source.fragment.nodes,graph.nodes);
+    assert.deepEqual(graph.nodes[table.selection.nodeId],prior.sections[0].source.fragment.nodes[table.selection.nodeId]);
+  });
+}
+test('places and reorders body content without leaking into the adjacent column',()=>{
+  const layout=applyStructureChange(blank(),{kind:'node',at:section,type:'columns',layoutWeights:[60,40]});
+  const a=layout.selection,b={...a,part:'column:1'};
+  const text=applyStructureChange(layout.definition,{kind:'node',at:a,type:'text-block'});
+  assert.equal(text.selection.part,undefined);
+  const rule=applyStructureChange(text.definition,{kind:'node',at:a,type:'line',position:{anchor:text.selection.nodeId,side:'before'}});
+  const picture=applyStructureChange(rule.definition,{kind:'node',at:b,type:'image',source:{scope:'section',key:'logo'},imageFrame:{width:48,height:24,declare:true}});
+  const moved=applyStructureChange(picture.definition,{kind:'move',at:text.selection,to:b});
+  const resized=applyStructureChange(moved.definition,{kind:'column-boundary',at:b,left:0,fraction:.45,frameOwner:true});
+  const graph=resized.definition.sections[0].source.fragment;
+  const lanes=graph.nodes[a.nodeId].columns;
+  assert.deepEqual(lanes.map(c=>c.childIds),[[rule.selection.nodeId],[picture.selection.nodeId,text.selection.nodeId]]);
+  assert.equal(lanes[0].weight,45);
+  assert.equal(graph.nodes[picture.selection.nodeId].props.source.key,'logo');
+  assert.deepEqual(graph.rootIds,[a.nodeId]);
+  assert.throws(()=>applyStructureChange(resized.definition,{kind:'node',at:a,type:'table'}));
+  assert.throws(()=>applyStructureChange(resized.definition,{kind:'node',at:b,type:'columns',layoutWeights:[1]}));
+  assert.throws(()=>applyStructureChange(resized.definition,{kind:'node',at:a,type:'line',position:{anchor:text.selection.nodeId,side:'after'}}));
+});
+test('rejects native body columns in cover sections and invalid presets',()=>{
+  const cover=blank();cover.sections[0].role='cover';
+  assert.throws(()=>applyStructureChange(cover,{kind:'node',at:section,type:'columns',layoutWeights:[1]}));
+  for(const weights of [[],[0,1],[Infinity,1],[-1,2],[1,1,1,1]]){
+    assert.throws(()=>applyStructureChange(blank(),{kind:'node',at:section,type:'columns',layoutWeights:weights}));
+  }
+});

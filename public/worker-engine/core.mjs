@@ -879,7 +879,8 @@ function collectContents(document, sectionId) {
       const title = contentsTitle(node);
       if (!title) throw new LayoutError(id, "Contents heading is empty");
       result.push({ nodeId: id, anchorId: node.props.anchorId, level: node.props.toc.level, title });
-    } else if (node.type === "table") pending.push(...[...node.rowIds].reverse());
+    } else if (node.type === "columns") pending.push(...node.columns.flatMap((c) => c.childIds).reverse());
+    else if (node.type === "table") pending.push(...[...node.rowIds].reverse());
     else if (node.type === "table-row") pending.push(...[...node.cellIds].reverse());
     else if (node.type === "table-cell") pending.push(...[...node.childIds].reverse());
   }
@@ -1126,6 +1127,29 @@ function validateGraph(input, ctx, path = "fragment") {
         const v = n.props[key];
         if (!object(v) || !keys(v, ["value", "unit"]) || !["pt", "mm"].includes(v.unit) || typeof v.value !== "number" || !Number.isFinite(v.value) || v.value <= 0) fail(p + ".props." + key);
       }
+    } else if (n.type === "columns" && ctx.bodyColumns) {
+      if (!keys(n, ["id", "type", "props", "columns"]) || !object(n.props) || !keys(n.props, ["gap"]) || !Array.isArray(n.columns) || !n.columns.length) {
+        fail(p);
+        continue;
+      }
+      if (own(n.props, "gap")) {
+        const g = n.props.gap;
+        if (!object(g) || !keys(g, ["unit", "value"]) || !["mm", "pt"].includes(g.unit) || typeof g.value !== "number" || g.value < 0 || !Number.isFinite(toPt(g))) fail(p + ".props.gap");
+      }
+      let total = 0;
+      for (const [i, c] of n.columns.entries()) {
+        const at = p + ".columns[" + i + "]";
+        if (!object(c) || !keys(c, ["weight", "childIds"]) || !Number.isFinite(c.weight) || c.weight <= 0) {
+          fail(at);
+          continue;
+        }
+        total += c.weight;
+        for (const cid of refs(c.childIds, at + ".childIds")) {
+          if (!own(nodes, cid) || !["text-block", "image", "line"].includes(nodes[cid]?.type)) fail(at + ".childIds");
+          children.push(cid);
+        }
+      }
+      if (!Number.isFinite(total)) fail(p + ".columns");
     } else if (n.type === "table") {
       if (!keys(n, ["id", "type", "props", "columns", "rowIds", ...ctx.resolved && ctx.rowGroups ? ["rowGroups"] : []]) || !object(n.props) || !keys(n.props, ["headerRowCount", "repeatHeaderRows", ...ctx.cellContent ? ["headerFillColor", "borderColor", "borderStyle", "borderWidth", "borders", ...!ctx.bandText ? ["extendVerticalBordersToBodyEnd"] : []] : []]) || !Number.isInteger(n.props.headerRowCount) || n.props.headerRowCount < 0 || n.props.headerRowCount > 1 || typeof n.props.repeatHeaderRows !== "boolean" || !Array.isArray(n.columns) || !n.columns.length) {
         fail(p);
@@ -1204,7 +1228,7 @@ function validateGraph(input, ctx, path = "fragment") {
   if (!roots.length && !ctx.allowEmptyRoots) fail(path + ".rootIds");
   for (const id of roots) {
     parents.set(id, (parents.get(id) ?? 0) + 1);
-    if (!own(nodes, id) || !["text-block", "table", ...ctx.bandText ? ["frame"] : [], ...ctx.pageBreaks ? ["page-break"] : [], ...ctx.heightModes ? ["line"] : [], ...ctx.images ? ["image"] : [], ...ctx.contents ? ["table-of-contents"] : [], ...ctx.areas && !ctx.resolved ? ["area"] : []].includes(nodes[id]?.type)) fail(path + ".rootIds");
+    if (!own(nodes, id) || !["text-block", "table", ...ctx.bodyColumns ? ["columns"] : [], ...ctx.bandText ? ["frame"] : [], ...ctx.pageBreaks ? ["page-break"] : [], ...ctx.heightModes ? ["line"] : [], ...ctx.images ? ["image"] : [], ...ctx.contents ? ["table-of-contents"] : [], ...ctx.areas && !ctx.resolved ? ["area"] : []].includes(nodes[id]?.type)) fail(path + ".rootIds");
   }
   for (const id of Object.keys(nodes)) if (parents.get(id) !== 1) fail(path + ".nodes." + id + ".parent", id);
   const active = /* @__PURE__ */ new Set(), visited = /* @__PURE__ */ new Set();
@@ -2210,6 +2234,61 @@ async function measureFixedTextBlock(node, style, widthPt2, runtime) {
   return { lines, heightPt, offsetPt: node.props.verticalAlign === "bottom" ? remaining : node.props.verticalAlign === "center" ? remaining / 2 : 0 };
 }
 
+// src/composition/columnGeometry.ts
+function columnGeometry(block, available) {
+  const gap = block.props.gap ? toPt(block.props.gap) : 0;
+  const usable = available - gap * (block.columns.length - 1);
+  const total = block.columns.reduce((sum, column) => sum + column.weight, 0);
+  if (!Number.isFinite(usable) || usable <= 0 || gap < 0 || !Number.isFinite(total) || total <= 0) return;
+  const widths = block.columns.map((c) => usable * (c.weight / total));
+  if (widths.some((w) => !Number.isFinite(w) || w <= 0)) return;
+  return { gap, widths };
+}
+
+// src/layout/bodyColumns.ts
+async function flowBodyColumns(d, block, runtime, flow) {
+  const geometry = columnGeometry(block, flow.width);
+  if (!geometry) throw new LayoutError(block.id, "Invalid body column widths or gap");
+  let x = flow.left;
+  const stacks = block.columns.map(({ childIds }, i) => {
+    const width = geometry.widths[i];
+    const stack = { childIds, x, width, child: 0, items: [], index: 0 };
+    x += width + geometry.gap;
+    return stack;
+  });
+  for (; ; ) {
+    let end = flow.y, more = false;
+    for (const s of stacks) {
+      let at = flow.y;
+      for (; ; ) {
+        flow.signal?.throwIfAborted();
+        if (s.index === s.items.length) {
+          if (s.child === s.childIds.length) break;
+          const id = s.childIds[s.child++];
+          s.items = await measureCellContent(d, [id], s.width, runtime);
+          s.index = 0;
+          continue;
+        }
+        const item = s.items[s.index];
+        if (at + item.heightPt > flow.bottom + 1e-6) {
+          if (item.heightPt > flow.nextCapacity + 1e-6) throw new LayoutError(item.nodeId, "Column item exceeds page content height");
+          more = true;
+          break;
+        }
+        flow.emit(item, s.x, at, s.width);
+        at += item.heightPt;
+        s.index++;
+      }
+      end = Math.max(end, at);
+    }
+    if (!more) {
+      flow.y = end;
+      return;
+    }
+    flow.nextPage();
+  }
+}
+
 // src/layout/tableStart.ts
 async function tableStartHeight(d, t, runtime) {
   const grid = resolveTableGrid(t, d.nodes), widths = t.columns.map((c) => toPt(c.width));
@@ -2407,6 +2486,24 @@ async function documentFlow(d, runtime, images = {}, bounds) {
         throw new LayoutError(id, "Expected a TextBlock");
       return n.children.some((child) => child.type === "text" && (child.textStyleId || child.styleOverride)) ? measureStyledCell(n, d.styles, width, runtime) : measureText(n, d.styles[n.props.textStyleId], width, runtime);
     };
+    const emitItem = (item, x, at, width) => {
+      if (item.kind === "text-line") {
+        emitLine(item.line, x, at);
+        return;
+      }
+      if (item.kind === "rule") {
+        const border = ruleBorder(item.nodeId, item.rule, x, at);
+        if (border) (current.borders ??= []).push(border);
+        return;
+      }
+      if (item.kind === "frame") throw new LayoutError(item.nodeId, "Frame requires a page band cell");
+      const image = Object.hasOwn(images, item.resourceId) ? images[item.resourceId] : void 0;
+      if (!image)
+        return;
+      const fw = item.frameWidth, fh = item.heightPt, scale = Math.min(fw / image.width, fh / image.height), iw = image.width * scale, ih = image.height * scale;
+      const frameLeft = x + (item.align === "right" ? width - fw : item.align === "center" ? (width - fw) / 2 : 0);
+      addImage({ nodeId: item.nodeId, resourceId: item.resourceId, xPt: frameLeft + (fw - iw) / 2, yPt: at + (fh - ih) / 2, widthPt: iw, heightPt: ih });
+    };
     const table = async (t) => {
       const bounded = !!fixed;
       if (bounded) y += 0.25;
@@ -2447,24 +2544,7 @@ async function documentFlow(d, runtime, images = {}, bounds) {
             current.fills ??= [];
             current.fills.push({ xPt, yPt, widthPt: widthPt3, heightPt: heightPt2, color, nodeId });
           },
-          emitItem(item, x, at, width) {
-            if (item.kind === "text-line") {
-              emitLine(item.line, x, at);
-              return;
-            }
-            if (item.kind === "rule") {
-              const border = ruleBorder(item.nodeId, item.rule, x, at);
-              if (border) (current.borders ??= []).push(border);
-              return;
-            }
-            if (item.kind === "frame") throw new LayoutError(item.nodeId, "Frame requires a page band cell");
-            const image = Object.hasOwn(images, item.resourceId) ? images[item.resourceId] : void 0;
-            if (!image)
-              return;
-            const fw = item.frameWidth, fh = item.heightPt, scale = Math.min(fw / image.width, fh / image.height), iw = image.width * scale, ih = image.height * scale;
-            const frameLeft = x + (item.align === "right" ? width - fw : item.align === "center" ? (width - fw) / 2 : 0);
-            addImage({ nodeId: item.nodeId, resourceId: item.resourceId, xPt: frameLeft + (fw - iw) / 2, yPt: at + (fh - ih) / 2, widthPt: iw, heightPt: ih });
-          },
+          emitItem,
           border(x1Pt, y1Pt, x2Pt, y2Pt, nodeId, stroke = resolveTableStroke(t, "insideHorizontal")) {
             if (!legacyTableStrokeGeometry(t)) {
               const half = tableStrokeEnvelope(t) / 2, minX = bounded ? left : 0, maxX = bounded ? left + available : current.widthPt, minY = bounded ? fixed.start : 0, maxY = bounded ? limit() : current.heightPt;
@@ -2574,7 +2654,28 @@ async function documentFlow(d, runtime, images = {}, bounds) {
             if (y + required > bottom + epsilon && y > top + epsilon) nextPage();
           }
         }
-        if (n?.type === "table") {
+        if (n?.type === "columns") {
+          await flowBodyColumns(d, n, runtime, {
+            left,
+            width: available,
+            signal: bounds?.signal,
+            nextPage,
+            emit: emitItem,
+            get y() {
+              return y;
+            },
+            set y(value) {
+              y = value;
+            },
+            get bottom() {
+              return bottom;
+            },
+            get nextCapacity() {
+              const g = geometry(sectionPageIndex);
+              return g.bottom - g.top;
+            }
+          });
+        } else if (n?.type === "table") {
           if (previous && d.nodes[previous]?.type === "table") {
             const gap = runtime.spacingProbe?.tableBoundaryPt?.(previous, id) ?? 0;
             if (!Number.isFinite(gap) || gap < 0 || gap > 100) throw new LayoutError(id, "Invalid spacing probe table boundary");
@@ -3218,7 +3319,7 @@ function validateResolvedDocument(input) {
     return issues;
   }
   const empty = { type: "object", fields: {} };
-  issues.push(...validateGraph({ rootIds: d.rootIds, nodes: d.nodes }, { pageBreaks: true, allowEmptyRoots: true, heightModes: true, fixedRootIds: Array.isArray(d.sections) ? d.sections.filter((s) => s?.sourceKind === "authored").flatMap((s) => Array.isArray(s.rootIds) ? s.rootIds.filter((id) => d.sourceMap[id]?.origin === "authored") : []) : [], styles: d.styles, globalSchema: empty, localSchema: empty, repeats: [], resolved: true, rowGroups: true, images: true, merged: true, links: true, contents: true, scopedContents: true, cellContent: true }, "document").map((i) => ({ ...i, code: "LAYOUT_FAILED" })));
+  issues.push(...validateGraph({ rootIds: d.rootIds, nodes: d.nodes }, { bodyColumns: true, pageBreaks: true, allowEmptyRoots: true, heightModes: true, fixedRootIds: Array.isArray(d.sections) ? d.sections.filter((s) => s?.sourceKind === "authored").flatMap((s) => Array.isArray(s.rootIds) ? s.rootIds.filter((id) => d.sourceMap[id]?.origin === "authored") : []) : [], styles: d.styles, globalSchema: empty, localSchema: empty, repeats: [], resolved: true, rowGroups: true, images: true, merged: true, links: true, contents: true, scopedContents: true, cellContent: true }, "document").map((i) => ({ ...i, code: "LAYOUT_FAILED" })));
   const ids = new Set(Object.keys(d.nodes));
   for (const n of Object.values(d.nodes))
     if (object4(n) && n.type === "text-block" && Array.isArray(n.children)) {
@@ -3348,6 +3449,18 @@ function validateSections(d, issues) {
           if (object4(c))
             members.set(c.id, s.sectionId);
       }
+      if (n.type === "columns" && Array.isArray(n.columns)) {
+        if (s.role !== "body" || s.sourceKind !== "authored" || d.sourceMap[id]?.areaId !== void 0)
+          fail(p + ".rootIds");
+        for (const column of n.columns) {
+          if (!object4(column) || !Array.isArray(column.childIds)) continue;
+          for (const child of column.childIds) {
+            if (!name2(child)) continue;
+            if (d.sourceMap[child]?.areaId !== void 0) fail("sourceMap." + child);
+            pending.push(child);
+          }
+        }
+      }
       for (const key of ["rowIds", "cellIds", "childIds"])
         if (Array.isArray(n[key]))
           pending.push(...n[key]);
@@ -3456,7 +3569,13 @@ function* expandRowsSteps(format, global, local, contentIndex, formatKey, nodes,
     if (source.type === "text-block") nodes[id] = { ...structuredClone(source), id, props: { ...structuredClone(source.props), ...source.props.anchorId === void 0 ? {} : { anchorId: resolveScalar(source.props.anchorId, scopes) } }, children: bindInlines(source.children, scopes, instancePrefix, itemIndex, instanceOrigin, sourceMap, options.budget) };
     else if (source.type === "page-break" || source.type === "table-of-contents" || source.type === "line") nodes[id] = { ...structuredClone(source), id };
     else if (source.type === "image") nodes[id] = { id, type: "image", props: { width: structuredClone(source.props.width), height: structuredClone(source.props.height), ...source.props.align === void 0 ? {} : { align: source.props.align }, resourceId: scopes[source.props.source.scope][source.props.source.key] } };
-    else if (source.type === "table") {
+    else if (source.type === "columns") {
+      const columns = structuredClone(source.columns);
+      for (const column of columns) {
+        for (const [i, child] of column.childIds.entries()) column.childIds[i] = yield* clone(child);
+      }
+      nodes[id] = { type: "columns", id, props: structuredClone(source.props), columns };
+    } else if (source.type === "table") {
       const rowIds = [], groups = [];
       for (let ri = 0; ri < source.rowIds.length; ri++) {
         const rid = source.rowIds[ri], declaration = groupStarts.get(rid), repeat = repeats.get(rid);
@@ -3775,7 +3894,7 @@ var BrowserLayoutCache = class {
 function createBrowserLayoutCache() {
   return new BrowserLayoutCache();
 }
-async function layoutBrowserPreview(document, base, onPageClosed, signal, browserCache) {
+async function layoutBrowserPreview(document, base, onPageClosed, signal, browserCache, images = {}) {
   const cache = cacheTextRuntime(base);
   let deadline = performance.now() + 8;
   async function checkpoint() {
@@ -3799,7 +3918,7 @@ async function layoutBrowserPreview(document, base, onPageClosed, signal, browse
     }
   };
   try {
-    const draw = await documentFlow(document, runtime, {}, {
+    const draw = await documentFlow(document, runtime, images, {
       maxPages: 2e3,
       signal,
       ...onPageClosed ? { onPageClosed } : {}

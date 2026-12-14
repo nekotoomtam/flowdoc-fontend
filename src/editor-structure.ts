@@ -43,7 +43,7 @@ export type Definition = {nodeModelVersion:number;book:{defaultPageLayoutId:stri
 export type Ref = {sectionId:string;formatId?:string;band?:'header'|'footer';nodeId?:string;part?:string};
 export type FrameGeometry=Pick<NonNullable<DocNode['props']>,'width'|'height'|'minHeight'|'padding'|'border'>;
 export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:string;format:string}
-  | {kind:'format';at:Ref;key:string} | {kind:'node';at:Ref;type:string;tablePreset?:'two-columns';source?:{scope:string;key:string};imageFrame?:{width:number;height:number;declare?:boolean};pageField?:'current'|'total'|'sectionTotal';position?:{anchor:string;side:'before'|'after'}}
+  | {kind:'format';at:Ref;key:string} | {kind:'node';at:Ref;type:string;layoutWeights?:number[];tablePreset?:'two-columns';source?:{scope:string;key:string};imageFrame?:{width:number;height:number;declare?:boolean};pageField?:'current'|'total'|'sectionTotal';position?:{anchor:string;side:'before'|'after'}}
   | {kind:'duplicate-row';at:Ref}
   | {kind:'tag-style';at:Ref;style:InlineStyle} | {kind:'remove-tag';at:Ref}
   | {kind:'paragraph-style';at:Ref;styleId:string}
@@ -398,7 +398,7 @@ export function structureOrder(definition:Definition,at:Ref){
   };
   return {ids,index:ids.indexOf(id),up:check(-1),down:check(1)};
 }
-function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:string},pageField?:'current'|'total'|'sectionTotal',position?:{anchor:string;side:'before'|'after'},tablePreset?:'two-columns'):Ref {
+function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:string},pageField?:'current'|'total'|'sectionTotal',position?:{anchor:string;side:'before'|'after'},tablePreset?:'two-columns',layoutWeights?:number[]):Ref {
   const {section,host,node,fragment,format}=resolve(def,at);
   if(type==='table-row'){
     if(node?.type!=='table'||!fragment||!plainTable(host,fragment,node))return fail('เพิ่มแถวตรงนี้ได้เฉพาะตารางที่ไม่มีแถววนหรือเซลล์ผสาน');
@@ -406,8 +406,12 @@ function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:str
     node.rowIds!.push(nodeId);return {...at,nodeId};
   }
   const cell=node?.type==='table-cell'?node:undefined;
-  if(node&&!cell)fail('เลือก Section, Format หรือตัวเซลล์เป็นตำแหน่งเพิ่ม node');
-  const allowed=cell?['text-block','image','line']:at.band?['text-block','line','image','page-field','table']:[...rootTypes,'image','table-of-contents'];
+  const lane=node?.type==='columns'&&!at.band?layoutColumn(def,at):undefined;
+  if(node&&!cell&&!lane)fail('เลือกส่วนเอกสาร คอลัมน์ หรือตัวเซลล์เป็นตำแหน่งเพิ่ม');
+  if(type==='columns'&&(node||at.band||format||section.role==='cover'||!layoutWeights||
+     layoutWeights.length<1||layoutWeights.length>3||!layoutWeights.every(w=>Number.isFinite(w)&&w>0)||
+     !Number.isFinite(layoutWeights.reduce((a,b)=>a+b,0))))return fail('เลือกคอลัมน์ 1–3 ช่องในเนื้อหาเอกสาร');
+  const allowed=cell||lane?['text-block','image','line']:at.band?['text-block','line','image','page-field','table']:[...rootTypes,'image','table-of-contents','columns'];
   if(!allowed.includes(type))fail('ชนิด node นี้วางในตำแหน่งที่เลือกไม่ได้');
   const f=fragment??authored(section);
   const next:DocNode=type==='text-block'||type==='page-field'?text(def):{id:uid(),type,...(type==='line'?{props:{}}:{})};
@@ -420,6 +424,10 @@ function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:str
     if(at.band)scopes[at.band]=section[at.band]?.inputSchema;
     if(!source||scopes[source.scope]?.fields[source.key]?.type!=='image')return fail('เลือกตัวแปรภาพในขอบเขตนี้');
     next.props={source,width:pt(120),height:pt(60)};
+  }
+  if(type==='columns'){
+    next.props={gap:pt(12)};
+    next.columns=layoutWeights!.map(weight=>({weight,childIds:[]}));
   }
   if(type==='table-of-contents')next.props={textStyleId:Object.keys(def.styles)[0],scope:{kind:'section'}} as DocNode['props'];
   if(type==='table'){
@@ -439,14 +447,17 @@ function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:str
   }
   f.nodes[next.id]=next;
   if(position){
-    const list=cell?.childIds??f.rootIds;
+    const list=lane?.ids??cell?.childIds??f.rootIds;
     const index=list.indexOf(position.anchor);
     if(index<0)return fail('เลือกตำแหน่งในส่วนเดียวกัน');
     if(position.side==='after'&&f.nodes[position.anchor]?.props?.verticalAlign==='bottom')return fail('Area ท้ายหน้าต้องอยู่ท้าย Section');
     if(host.cellRepeats?.some(r=>r.childTemplateIds.includes(position.anchor)))return fail('แทรกในรายการวนซ้ำต้องแก้พร้อมกฎรายการ');
     list.splice(index+(position.side==='after'?1:0),0,next.id);
-  }else if(cell)cell.childIds!.push(next.id);
+  }else if(lane)lane.ids.push(next.id);
+  else if(cell)cell.childIds!.push(next.id);
   else insertRoot(f,next.id);
+  if(lane)return {...at,nodeId:next.id,part:undefined};
+  if(type==='columns')return {...at,nodeId:next.id,part:'column:0'};
   return {...at,nodeId:next.id};
 }
 export function setBandFirstPageItems(band:Band,ids:readonly string[]){
@@ -515,9 +526,9 @@ function rebindFormats(formats:Format[],source:Section,target:Section,area:boole
   for(const {inline,id} of edits)inline.key=bindings[id];
 }
 function layoutColumn(def:Definition,at:Ref){
-  const {node,fragment}=resolve(def,at);
+  const {node,fragment,section}=resolve(def,at);
   const index=Number(at.part?.slice(7));
-  if(!at.band||!fragment||node?.type!=='columns'||!node.columns||at.part!=='column:'+index||!node.columns[index]?.childIds)
+  if(at.formatId||(!at.band&&section.role==='cover')||!fragment||node?.type!=='columns'||!fragment.rootIds.includes(node.id)||!node.columns||at.part!=='column:'+index||!node.columns[index]?.childIds)
     throw Error('เลือกคอลัมน์ในชุดคอลัมน์บนกระดาษ');
   return {columns:node.columns,index,ids:node.columns[index].childIds!,fragment};
 }
@@ -912,7 +923,7 @@ export function tableDividerLimits(table:DocNode,fragment:Fragment,left:number,c
 export function layoutDividerLimits(def:Definition,at:Ref,left:number):DividerLimits|undefined{
   const {node,fragment,section}=resolve(def,at);
   const band=at.band&&section[at.band],columns=node?.columns;
-  if(!band||node?.type!=='columns'||!fragment?.rootIds.includes(node.id)||!columns||
+  if(at.formatId||(!band&&section.role==='cover')||node?.type!=='columns'||!fragment?.rootIds.includes(node.id)||!columns||
      !Number.isInteger(left)||!columns[left]?.childIds||!columns[left+1]?.childIds)return;
   const page=def.pageLayouts?.[section.pageLayoutId??def.book.defaultPageLayoutId]?.page;
   const size=paperSizes[page?.size??'A4'];
@@ -920,7 +931,7 @@ export function layoutDividerLimits(def:Definition,at:Ref,left:number):DividerLi
   const weights=columns.map(c=>c.weight??1);
   if(!weights.every(w=>Number.isFinite(w)&&w>0))return;
   const available=size[page?.orientation==='landscape'?1:0]
-    -widthPoints(band.placement?.left??page?.margin?.left,0)-widthPoints(band.placement?.right??page?.margin?.right,0)
+    -widthPoints(band?.placement?.left??page?.margin?.left,0)-widthPoints(band?.placement?.right??page?.margin?.right,0)
     -widthPoints(node.props?.gap,0)*(columns.length-1);
   const unit=available/weights.reduce((sum,w)=>sum+w,0),pair=unit*(weights[left]+weights[left+1]);
   const ctx={definition:def,at};
@@ -1107,7 +1118,7 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
         key(change.source.key,target.fields);target.fields[change.source.key]={type:'image',required:false};
       }
     }
-    selection=addNode(def,change.at,change.type,change.source,change.pageField,change.position,change.tablePreset);
+    selection=addNode(def,change.at,change.type,change.source,change.pageField,change.position,change.tablePreset,change.layoutWeights);
     if(frame){const props=resolve(def,selection).node!.props!;props.width=pt(frame.width);props.height=pt(frame.height);}
   }else if(change.kind==='column-boundary'){
     const {columns,index}=layoutColumn(def,change.at);

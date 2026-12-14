@@ -4,7 +4,7 @@ const blockTools = ['image', 'table', 'two-columns', 'page-break', 'line'] as co
 type BlockTool = typeof blockTools[number];
 type Tool = 'text' | 'column' | BlockTool;
 type Side = 'before' | 'after';
-type Placement = { tool: BlockTool; at: Ref; position?: Position; line: { left: number; right: number; top: number } } | ({ cell: HTMLTableCellElement } & (
+type Placement = { tool: BlockTool; at: Ref; position?: Position; line: { left: number; right: number; top: number } } | ({ cell: HTMLElement } & (
   { tool: 'text'; change: Change; top: number } |
   { tool: 'column'; change: Change; side: Side }
 ));
@@ -20,6 +20,7 @@ type PlacementNotice = {
   dismiss: HTMLButtonElement;
 };
 type Hooks = {
+  layoutLabel?: () => string;
   enabled: () => boolean;
   start: () => boolean;
   textTarget: (key: string) => { ref: Ref; childIds: readonly string[] } | undefined;
@@ -79,7 +80,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     paper.toggleAttribute('data-placing-cell', Boolean(mode));
     paper.toggleAttribute('data-placing-cell-text', mode?.tool === 'text');
     hooks.feedback?.(mode?.tool);
-    notice.label.textContent = mode ? 'กำลังวาง · ' + labels[mode.tool] : '';
+    notice.label.textContent = mode ? 'กำลังวาง · ' + (mode.tool==='two-columns'&&hooks.layoutLabel?hooks.layoutLabel():labels[mode.tool]) : '';
     setNotice(result);
   }
 
@@ -115,9 +116,9 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
       if (right <= left || top < view.top || top > view.bottom) return;
       return {tool: mode.tool, at, position, line: {left, right, top}};
     }
-    const cell = hit?.closest<HTMLTableCellElement>('td[data-build-cell]');
+    const cell = hit?.closest<HTMLElement>(mode.tool==='text'?'td[data-build-cell],[data-body-column]':'td[data-build-cell]');
     if (!cell || !paper.contains(cell)) return;
-    const key = cell.dataset.buildCell!;
+    const key = cell.dataset.bodyColumn ?? cell.dataset.buildCell!;
     const bounds = cell.getBoundingClientRect();
     if (mode.tool === 'column') {
       if (!candidate || !('at' in candidate.target) || !Number.isFinite(x)) return;
@@ -174,7 +175,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     }
     const guide = guides[target.tool];
     if (target.tool === 'text') {
-      guide.style.insetInline = target.cell.style.paddingLeft + ' ' + target.cell.style.paddingRight;
+      guide.style.insetInline = (target.cell.style.paddingLeft || '0') + ' ' + (target.cell.style.paddingRight || '0');
       guide.style.top = target.top + 'px';
     } else {
       guide.dataset.side = target.side;
@@ -202,43 +203,41 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     else hooks.place(target.change);
   }
 
-  // Capture the compact column handle while crossing from the Add panel to
-  // the paper. Use the same edge hit test and model operation as click-to-place.
-  const handle = tiles.column;
-  let press: {id:number; x:number; y:number} | undefined;
-  let dragged = false;
-  handle.addEventListener('pointerdown', event => {
-    if (!event.isPrimary || event.button !== 0 || !hooks.enabled()) return;
-    press = {id:event.pointerId, x:event.clientX, y:event.clientY};
-    dragged = false;
-    handle.setPointerCapture(event.pointerId);
-  });
-  handle.addEventListener('pointermove', event => {
-    if (press?.id !== event.pointerId) return;
-    if (!dragged) {
-      if (Math.hypot(event.clientX-press.x,event.clientY-press.y)<5) return;
-      dragged = true;
-      if (!hooks.enabled() || !hooks.start()) return;
-      setMode({tool:'column', method:'drag'});
-    }
-    if (mode?.method==='drag') update(event);
-  });
-  handle.addEventListener('pointerup', event => {
-    if (press?.id !== event.pointerId) return;
-    press = undefined;
-    if (!dragged || mode?.method!=='drag') return;
-    const target = update(event);
-    if (target) place(target);
-    else setMode(undefined,notice.result.textContent??'');
-  });
-  handle.addEventListener('lostpointercapture', event => {
-    if (press?.id !== event.pointerId) return;
-    press = undefined;
-    if (dragged && mode?.method==='drag') setMode();
-  });
-
   for (const tool of tools) {
     const tile = tiles[tool];
+    // The compact table handle and body layout tools share pointer capture.
+    // Other tiles keep their native drag events. Both paths use placement().
+    let press: {id:number; x:number; y:number} | undefined;
+    let dragged = false;
+    tile.addEventListener('pointerdown', event => {
+      if (tile.draggable || !event.isPrimary || event.button !== 0 || !hooks.enabled()) return;
+      press = {id:event.pointerId, x:event.clientX, y:event.clientY};
+      dragged = false;
+      tile.setPointerCapture(event.pointerId);
+    });
+    tile.addEventListener('pointermove', event => {
+      if (press?.id !== event.pointerId) return;
+      if (!dragged) {
+        if (Math.hypot(event.clientX-press.x,event.clientY-press.y)<5) return;
+        dragged = true;
+        if (!hooks.enabled() || !hooks.start()) return;
+        setMode({tool, method:'drag'});
+      }
+      if (mode?.method==='drag') update(event);
+    });
+    tile.addEventListener('pointerup', event => {
+      if (press?.id !== event.pointerId) return;
+      press = undefined;
+      if (!dragged || mode?.method!=='drag') return;
+      const target = update(event);
+      if (target) place(target);
+      else setMode(undefined,notice.result.textContent??'');
+    });
+    tile.addEventListener('lostpointercapture', event => {
+      if (press?.id !== event.pointerId) return;
+      press = undefined;
+      if (dragged && mode?.method==='drag') setMode();
+    });
     tile.addEventListener('dragstart', event => {
       if (!hooks.enabled() || !event.dataTransfer || !hooks.start()) {
         event.preventDefault();
@@ -256,7 +255,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
       setMode(undefined, reason);
     });
     tile.addEventListener('click', event => {
-      if (tool==='column' && dragged && event.detail) return;
+      if (dragged && event.detail) return;
       if (mode?.tool === tool) setMode();
       else if (hooks.enabled() && hooks.start()) {
         setMode({tool, method:'pick'});

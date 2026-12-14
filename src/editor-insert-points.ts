@@ -25,6 +25,21 @@ export function popupPosition(point:{left:number;bottom:number;top:number},width
     top:Math.max(6,Math.min(limit-height-6,point.bottom+height+6<=limit?point.bottom+4:point.top-height-4))};
 }
 
+// Local buttons append inside the lane or cell. Keep the hit target inside
+// its owner so adjacent rows never share a click and dividers stay usable.
+export function localTarget(top:number,bottom:number,width:number,empty:boolean){
+  if(width<24||bottom-top<16)return;
+  const size=Math.min(empty?26:20,bottom-top);
+  return {y:empty?(top+bottom)/2:bottom-size/2,size,caption:empty&&width>=146};
+}
+export function insideLocal(x:number,y:number,box:{left:number;top:number;right:number;bottom:number}){
+  return x>=box.left&&x<box.right&&y>=box.top&&y<box.bottom;
+}
+const content:InsertTool[]=['text','image','line'];
+export function localTools(scope:string){
+  return scope?content:choices;
+}
+
 export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
   const viewport=paper.parentElement!;
   const layer=document.createElement('div');
@@ -35,20 +50,24 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
   menu.setAttribute('role','group');menu.setAttribute('aria-label','เพิ่มที่ตำแหน่งนี้');
   layer.append(menu);
   let mode:Mode|undefined,trigger:HTMLButtonElement|undefined,frame=0;
+  const localRows=new Map<HTMLElement,DOMRect>();
+  let menuOwner:HTMLElement|undefined,deferred=false;
   const inside=(node:EventTarget|null)=>node instanceof Node&&layer.contains(node);
   function close(restore=false){
     const prior=trigger;trigger=undefined;
+    menuOwner=undefined;
+    if(deferred){deferred=false;schedule();}
     prior?.setAttribute('aria-expanded','false');
     menu.hidden=true;menu.replaceChildren();
     if(restore&&prior?.isConnected)prior.focus({preventScroll:true});
   }
-  function open(button:HTMLButtonElement,spot:Spot,where:string){
+  function open(button:HTMLButtonElement,spot:Spot,where:string,scope:string){
     if(trigger===button){close(true);return;}
     close();
     if(!spot.owner.isConnected||!hooks.enabled())return;
-    const options=choices.filter(k=>hooks.allowed(spot,k));
+    const options=localTools(scope).filter(k=>hooks.allowed(spot,k));
     if(!options.length)return;
-    trigger=button;button.setAttribute('aria-expanded','true');
+    trigger=button;menuOwner=spot.owner;button.setAttribute('aria-expanded','true');
     const title=document.createElement('strong');title.textContent='เพิ่ม'+where;
     menu.append(title);
     for(const tool of options){
@@ -80,7 +99,15 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
   document.addEventListener('pointerdown',event=>{if(trigger&&!inside(event.target))close();},true);
   document.addEventListener('focusin',event=>{if(trigger&&!inside(event.target))close();});
   function rebuild(){
-    frame=0;close();
+    frame=0;
+    // Moving focus from a paragraph to the menu can repaint its text. Keep
+    // the open chooser until dismissal, unless its actual owner was removed.
+    if(trigger&&!mode&&menuOwner&&paper.contains(menuOwner)&&hooks.enabled()&&
+      !paper.hasAttribute('data-moving-node')&&paper.getClientRects().length){
+      deferred=true;
+      return;
+    }
+    deferred=false;close();localRows.clear();
     const focus=layer.contains(document.activeElement)?(document.activeElement as HTMLElement).dataset.slot:undefined;
     layer.replaceChildren(menu);
     if(!hooks.enabled()||!paper.getClientRects().length||paper.hasAttribute('data-moving-node'))return;
@@ -90,8 +117,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     const fragment=document.createDocumentFragment();
     let first:HTMLButtonElement|undefined,restore:HTMLButtonElement|undefined;
     const active=mode;
-    const filter=active?.tool==='column'?'td[data-build-cell]':
-      active?'[data-add-owner],td[data-build-cell]':'[data-add-owner]:not([data-body-column])';
+    const filter=active?.tool==='column'?'td[data-build-cell]':'[data-add-owner],td[data-build-cell]';
     const parents=paper.querySelectorAll<HTMLElement>(filter);
     for(const owner of parents){
       const box=owner.getBoundingClientRect();
@@ -107,16 +133,20 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
       const scope=owner.hasAttribute('data-body-column')?'คอลัมน์ '+(Array.from(owner.parentElement!.children).filter(n=>n.hasAttribute('data-body-column')).indexOf(owner)+1):
         owner instanceof HTMLTableCellElement?'แถว '+((owner.parentElement as HTMLTableRowElement).rowIndex+1)+' เซลล์ '+owner.dataset.authoredColumn:'';
       if(right<=left)continue;
-      for(let i=0;i<=(vertical?1:ids.length);i++){
+      const local=!active&&nested,empty=!ids.length;
+      if(local&&owner.querySelector('[data-paper-literal-edit],.ProseMirror:focus-within'))continue;
+      const target=local?localTarget(box.top-view.top,box.bottom-view.top,right-left,empty):undefined;
+      if(local&&!target)continue;
+      for(let i=local?ids.length:0;i<=(vertical?1:ids.length);i++){
         const edge=vertical?(i===0?'before':'after'):undefined;
         const position=vertical?undefined:gapPosition(ids,i);
         const spot:Spot={owner,key,position,edge};
         const anchor=children[i]??children.at(-1),bounds=anchor?.getBoundingClientRect();
-        const y=(vertical?box.top:bounds?(children[i]?bounds.top:bounds.bottom):box.top+owner.clientTop+inset(styles.paddingTop))-view.top;
+        const y=target?.y??((vertical?box.top:bounds?(children[i]?bounds.top:bounds.bottom):box.top+owner.clientTop+inset(styles.paddingTop))-view.top);
         if(!vertical&&(y<0||y>viewport.clientHeight))continue;
-        if(active?!hooks.allowed(spot,active.tool):!choices.some(k=>hooks.allowed(spot,k)))continue;
+        if(active?!hooks.allowed(spot,active.tool):!localTools(scope).some(k=>hooks.allowed(spot,k)))continue;
         const name=kinds[anchor?.dataset.kind??'']??'ชิ้นงาน';
-        const where=edge?(i?'ทางขวาของเซลล์':'ทางซ้ายของเซลล์'):position?(position.side==='before'?'ก่อน':'หลัง')+name:'ที่นี่';
+        const where=local?'ใน'+scope:edge?(i?'ทางขวาของเซลล์':'ทางซ้ายของเซลล์'):position?(position.side==='before'?'ก่อน':'หลัง')+name:'ที่นี่';
         const row=document.createElement('div');row.className='paper-insert-slot';
         row.dataset.nested=String(nested);row.dataset.last=String(i===ids.length);
         if(vertical){
@@ -130,7 +160,20 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
         button.setAttribute('aria-label',label);button.title=label;
         if(!active){
           button.setAttribute('aria-expanded','false');
-          button.onclick=()=>open(button,spot,where);
+          button.onmousedown=event=>event.preventDefault();
+          button.onclick=()=>open(button,spot,where,scope);
+          if(target){
+            row.classList.add('local');
+            row.style.setProperty('--target-size',target.size+'px');
+            row.style.setProperty('--owner-top',(box.top-view.top-y)+'px');
+            row.style.setProperty('--owner-height',box.height+'px');
+            row.toggleAttribute('data-empty',empty);
+            if(target.caption){
+              button.classList.add('with-caption');
+              button.textContent='+ '+label;
+            }
+            localRows.set(row,box);
+          }
         }else{
           button.tabIndex=active.method==='pick'?0:-1;
           button.onclick=()=>{if(mode===active)hooks.commit(spot,active.tool,false);};
@@ -162,14 +205,20 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     const first=rebuild();
     if(keyboard)first?.focus({preventScroll:true});
   }
-  viewport.addEventListener('scroll',schedule,{passive:true});
-  window.addEventListener('resize',schedule);
-  const size=new ResizeObserver(schedule);
+  function reposition(){close();schedule();}
+  viewport.addEventListener('scroll',reposition,{passive:true});
+  window.addEventListener('resize',reposition);
+  const size=new ResizeObserver(reposition);
   size.observe(viewport);size.observe(paper);
   const change=new MutationObserver(schedule);
-  change.observe(paper,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','data-moving-node']});
+  change.observe(paper,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','data-moving-node','data-paper-literal-edit']});
+  for(const event of ['focusin','focusout']){
+    paper.addEventListener(event,e=>{
+      if(e.target instanceof Element&&e.target.closest('.ProseMirror'))schedule();
+    });
+  }
   function clear(){
-    mode=undefined;close();layer.replaceChildren(menu);schedule();
+    mode=undefined;close();localRows.clear();layer.replaceChildren(menu);schedule();
   }
   function highlight(top?:number){
     const y=top===undefined?NaN:top-layer.getBoundingClientRect().top;
@@ -179,9 +228,11 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
   }
   viewport.addEventListener('pointermove',event=>{
     if(mode||trigger)return;
-    const y=event.clientY-layer.getBoundingClientRect().top;
+    const base=layer.getBoundingClientRect(),y=event.clientY-base.top;
+    const nested=Array.from(localRows.values()).some(box=>insideLocal(event.clientX,event.clientY,box));
     for(const row of layer.querySelectorAll<HTMLElement>('.paper-insert-slot')){
-      row.toggleAttribute('data-near',Math.abs(parseFloat(row.style.top)-y)<10);
+      const box=localRows.get(row);
+      row.toggleAttribute('data-near',box?insideLocal(event.clientX,event.clientY,box):!nested&&Math.abs(parseFloat(row.style.top)-y)<10);
     }
   },{passive:true});
   viewport.addEventListener('pointerleave',()=>highlight());

@@ -52,4 +52,27 @@
   color:var(--pin);background:var(--tint);border-radius:6px}
 .paper-insert-points .paper-insert-menu button:is(:hover,:focus-visible){background:var(--tint);border-color:var(--selection-border)}
 .paper-insert-points button:focus-visible{outline:2px solid var(--pin);outline-offset:2px}
+/* Reuse the 32px reserved by the empty lane, without changing print layout. */
+.definition-viewport:has(>.paper-insert-points .local[data-empty]) #paper [data-body-column][data-empty]::after{
+  color:transparent
+}
+.paper-insert-points .paper-insert-slot.local::before{
+  top:var(--owner-top);height:var(--owner-height);box-sizing:border-box;
+  border:1px dashed var(--pin);background:color-mix(in srgb,var(--pin) 5%,transparent);pointer-events:none
+}
+.paper-insert-points .paper-insert-slot.local[data-nested] .paper-insert-trigger{
+  width:var(--target-size);height:var(--target-size);top:0;transform:translate(-50%,-50%);
+  font-size:16px;line-height:1;border-color:var(--pin)
+}
+.paper-insert-points .paper-insert-slot.local[data-nested]:not([data-empty]) .paper-insert-trigger{
+  left:max(50%,100% - 15px)
+}
+.paper-insert-points .paper-insert-slot.local .paper-insert-trigger.with-caption{
+  width:max-content;max-width:100%;padding:0 12px;border-radius:16px;font:600 12px/1.4 system-ui;
+  white-space:nowrap
+}
+.paper-insert-points[data-mode=idle] .paper-insert-slot.local[data-empty] .paper-insert-trigger{opacity:1}
+.paper-insert-points[data-mode=idle] .paper-insert-slot.local:not([data-empty],[data-near],:focus-within,:has([aria-expanded=true])) .paper-insert-trigger{
+  opacity:0;pointer-events:none
+}
 @media print{.paper-insert-points{display:none!important}}

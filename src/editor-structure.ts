@@ -44,6 +44,7 @@ export type Ref = {sectionId:string;formatId?:string;band?:'header'|'footer';nod
 export type FrameGeometry=Pick<NonNullable<DocNode['props']>,'width'|'height'|'minHeight'|'padding'|'border'>;
 export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:string;format:string}
   | {kind:'format';at:Ref;key:string} | {kind:'node';at:Ref;type:string;tablePreset?:'two-columns';source?:{scope:string;key:string};imageFrame?:{width:number;height:number;declare?:boolean};pageField?:'current'|'total'|'sectionTotal';position?:{anchor:string;side:'before'|'after'}}
+  | {kind:'duplicate-row';at:Ref}
   | {kind:'tag-style';at:Ref;style:InlineStyle} | {kind:'remove-tag';at:Ref}
   | {kind:'paragraph-style';at:Ref;styleId:string}
   | {kind:'paragraph-parts';at:Ref;parts:Inline[]}
@@ -251,6 +252,57 @@ export function canAppendColumn(def:Definition,at:Ref){
         return (props?.colSpan??1)===1&&(props?.rowSpan??1)===1&&(props?.columnIndex??i)===i;
       });
     });
+}
+// Direct paper actions apply to independent body tables only. Linked formats,
+// nested grids and templates with repeated or spanning cells have other owners.
+export function plainBodyTable(def:Definition,at:Ref){
+  if(at.part||at.band||at.formatId||!at.nodeId)return;
+  const host=def.sections.find(s=>s.id===at.sectionId)?.source;
+  const fragment=host?.fragment,table=fragment?.nodes[at.nodeId];
+  if(!host||!fragment||table?.type!=='table'||!fragment.rootIds.includes(table.id)||
+    !canAppendColumn(def,at)||!plainTable(host,fragment,table)||linkedGridFor(def,at))return;
+  return {fragment,table};
+}
+function rowCopyPlan(def:Definition,at:Ref){
+  if(at.part||at.band||at.formatId||!at.nodeId)return;
+  const fragment=def.sections.find(s=>s.id===at.sectionId)?.source.fragment;
+  const row=fragment?.nodes[at.nodeId];
+  if(!fragment||row?.type!=='table-row'||!row.cellIds?.length||row.props?.anchorId)return;
+  const table=owner(fragment,row.id);
+  if(!table||!plainBodyTable(def,{...at,nodeId:table.id}))return;
+  const index=table.rowIds!.indexOf(row.id);
+  if(index<(table.props?.headerRowCount??0))return;
+  for(const id of row.cellIds){
+    const cell=fragment.nodes[id];
+    if(cell.type!=='table-cell'||cell.props?.anchorId||!cell.childIds)return;
+    for(const child of cell.childIds){
+      const block=fragment.nodes[child];
+      if(block?.type!=='text-block'||block.props?.anchorId||!block.children?.every(
+        part=>part.type==='text'||part.type==='line-break'))return;
+    }
+  }
+  return {fragment,table,row,index};
+}
+export function canDuplicatePlainRow(def:Definition,at:Ref){
+  return !!rowCopyPlan(def,at);
+}
+function duplicatePlainRow(def:Definition,at:Ref):Ref{
+  const plan=rowCopyPlan(def,at);
+  if(!plan)return fail('ทำสำเนาได้เฉพาะแถวข้อความในตารางธรรมดาที่ไม่มีการผสานหรือวนซ้ำ');
+  const {fragment,table,row,index}=plan;
+  // Only follow the verified row → cell → paragraph path, never copy references.
+  function copy(node:DocNode):string{
+    const next=structuredClone(node);
+    next.id=uid();
+    if(next.type==='table-row')next.cellIds=next.cellIds!.map(id=>copy(fragment.nodes[id]));
+    if(next.type==='table-cell')next.childIds=next.childIds!.map(id=>copy(fragment.nodes[id]));
+    for(const part of next.children??[])part.id=uid();
+    fragment.nodes[next.id]=next;
+    return next.id;
+  }
+  const nodeId=copy(row);
+  table.rowIds!.splice(index+1,0,nodeId);
+  return {...at,nodeId};
 }
 function makeRow(def:Definition,f:Fragment,count:number){
   const row:DocNode={id:uid(),type:'table-row',props:{allowBreak:true},cellIds:[]};
@@ -1042,6 +1094,8 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
   }else if(change.kind==='format'){
     const id=makeFormat(def,areaIdOf(resolve(def,change.at).node),change.key);
     selection={sectionId:change.at.sectionId,formatId:id};
+  }else if(change.kind==='duplicate-row'){
+    selection=duplicatePlainRow(def,change.at);
   }else if(change.kind==='node'){
     const frame=change.imageFrame;
     if(frame){

@@ -1,7 +1,7 @@
 import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
 import {installMeasuredPaper} from './editor-measured-paper';
 import {mountCellAdd} from './editor-cell-add';
-import {cellTextChildIds,linkedColumnIssue,linkedGridFor,tableColumnInsertProblem} from './editor-structure';
+import {canDuplicatePlainRow,plainBodyTable,cellTextChildIds,linkedColumnIssue,linkedGridFor,tableColumnInsertProblem} from './editor-structure';
 import {closeEditorEmbedSession,editorEmbedSession,fetchEditorEmbed} from './editor-embed-session';
 import {reviewSubmissionStatus,type ReviewSubmission} from './editor-review-submissions';
 import {installInkPicker} from './ink-picker';
@@ -1342,8 +1342,11 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   if(!formatWorkspace)body.dataset.addOwner=refKey(root.ref);
   if(root.section.source.kind==='blank'){
     const empty=element('div');empty.className='empty-authoring-paper';
-    empty.append(element('strong','กระดาษเปล่า'),element('p','เลือกองค์ประกอบแรกของ Section นี้'),
-      button('+ เพิ่มตาราง',()=>tryStage({kind:'node',at:root.ref,type:'table'})),button('+ เพิ่มพื้นที่ (Area)',()=>askArea(root.ref)),button('+ เพิ่มข้อความ',()=>tryStage({kind:'node',at:root.ref,type:'text-block'})));
+    empty.append(element('strong','กระดาษเปล่า'),element('p','เริ่มจากข้อความ แบ่งหน้าซ้ายขวา หรือจัดข้อมูลเป็นตาราง'),
+      button('+ เพิ่มข้อความ',()=>tryStage({kind:'node',at:root.ref,type:'text-block'})),
+      button('+ สองฝั่งเท่ากัน',()=>tryStage({kind:'node',at:root.ref,type:'table',tablePreset:'two-columns'})),
+      button('+ เพิ่มตาราง',()=>tryStage({kind:'node',at:root.ref,type:'table'})),
+      button('+ เพิ่มพื้นที่ (Area)',()=>askArea(root.ref)));
     if(draft.readOnly)empty.replaceChildren(element('strong','กระดาษเปล่า'));
     body.append(empty);
   }
@@ -1669,6 +1672,20 @@ function measureSelectedStructure(item:Outline){
   if(!table||!sheet||!wrapper)return;
   const selected=item.type==='table'?table:Array.from(table.rows).find(row=>row.dataset.rowRef===refKey(item.ref));
   if(!selected)return;
+  const order=item.type==='table-row'&&paperAuthoring&&canUsePaperCommands()&&item.parent&&
+    plainBodyTable(draft.definition,item.parent.ref)?structureOrder(draft.definition,item.ref):undefined;
+  for(const [id,delta,reason] of [['paper-row-up',-1,order?.up],['paper-row-down',1,order?.down]] as const){
+    const move=q<HTMLButtonElement>(id);
+    move.hidden=!order||order.ids.length<2;
+    move.disabled=!!reason;
+    move.title=reason??'';
+    move.onclick=()=>{
+      if(selection!==item||!canUsePaperCommands()||!order||reason)return;
+      tryStage({kind:'reorder',at:item.ref,delta});
+      const control=selection&&paperNodes.get(selection);
+      if(control)scrollWithin(paperViewport,paperFrame(control));
+    };
+  }
   const ruler=element('div');ruler.className='structure-ruler';
   const label=element('span');ruler.append(label);wrapper.append(ruler);
   selected.classList.add('ruler-target');
@@ -1986,7 +2003,14 @@ function showDraft(data: Draft, keep?: Ref) {
   draft=data;
   title.textContent=data.name;
   q('revision').textContent=data.revision?'Model 20 · Revision '+data.revision:'Model 20 · ฉบับร่างใหม่';
-  q('creation-steps').hidden=Boolean(templateId)||!creationMode();
+  const steps=q('creation-steps');
+  steps.hidden=Boolean(templateId)||!creationMode();
+  if(!steps.hidden){
+    const blocks=data.definition.sections.flatMap(s=>s.source.fragment?.rootIds.map(id=>s.source.fragment!.nodes[id])??[]);
+    steps.textContent=!blocks.length?'เลือกส่วนแรกของเอกสารบนกระดาษ หรือเปิดเมนู เพิ่ม':
+      blocks.some(node=>node.type==='table')?'คลิกข้อความในช่อง แล้วเลือกทั้งแถวหรือทั้งตารางจากแถบด้านบน':
+      'เลือกชิ้นงานบนกระดาษเพื่อจัดตำแหน่ง · บันทึกร่างเพื่อกลับมาแก้ต่อ';
+  }
   delete reviewButton.dataset.locked;
   reviewNotice.textContent=!paperOnly&&company&&data.canReview&&data.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':
     submissionId&&data.submissionStatus?reviewSubmissionStatus(data.submissionStatus):'';
@@ -2127,6 +2151,12 @@ function stage(change:Change,recordUndo=true){
   }
   stageDefinition(result.definition,result.selection,change.kind,recordUndo);
   if(change.kind==='table-insert-column')focusPlacedCell();
+  if(change.kind==='duplicate-row'&&selection){
+    status.textContent='เพิ่มสำเนาใต้แถวเดิมแล้ว · เลือก '+selection.label+' · ย้อนกลับได้';
+    const control=paperNodes.get(selection);
+    if(control)scrollWithin(paperViewport,paperFrame(control));
+    if(!copyRow.hidden)copyRow.focus({preventScroll:true});
+  }
 }
 function focusPlacedCell(){
   const control=selection&&paperNodes.get(selection);
@@ -4248,6 +4278,50 @@ const parentChoice=button('',()=>{
   if(selection?.parent)selectPaperLayer(selection.parent,parentChoice);
 });
 parentChoice.hidden=true;
+let scopePreview:HTMLElement|undefined;
+function clearScopePreview(){
+  scopePreview?.classList.remove('paper-scope-preview');
+  scopePreview=undefined;
+}
+function scopeButton(label:string){
+  let target:Outline|undefined;
+  const choice=button(label,()=>{if(target)selectPaperLayer(target,layerChoice)});
+  choice.className='paper-scope-choice';
+  choice.hidden=true;
+  function preview(){
+    clearScopePreview();
+    const control=target&&paperNodes.get(target);
+    if(!control)return;
+    scopePreview=target?.type==='table'?control.closest<HTMLElement>('.definition-table')??control:paperFrame(control);
+    scopePreview.classList.add('paper-scope-preview');
+  }
+  choice.addEventListener('mouseenter',preview);
+  choice.addEventListener('focus',preview);
+  choice.addEventListener('mouseleave',clearScopePreview);
+  choice.addEventListener('blur',clearScopePreview);
+  return {choice,show(item?:Outline){
+    target=item;
+    choice.hidden=!item;
+    choice.title=item?.label??'';
+  }};
+}
+const rowScope=scopeButton('เลือกทั้งแถว'),tableScope=scopeButton('เลือกทั้งตาราง');
+const copyRow=button('ทำสำเนาทั้งแถว',()=>{
+  if(selection?.type==='table-row'&&canUsePaperCommands())tryStage({kind:'duplicate-row',at:selection.ref});
+});
+copyRow.className='paper-copy-row';
+copyRow.hidden=true;
+function updateTableScope(item:Outline){
+  clearScopePreview();
+  let row:Outline|undefined=item;
+  while(row&&row.type!=='table-row')row=row.parent;
+  if(!paperAuthoring||!canUsePaperCommands()||frameParentLayer||row?.parent?.type!=='table')row=undefined;
+  rowScope.show(item===row?undefined:row);
+  tableScope.show(row?.parent);
+  parentChoice.hidden=!item.parent||!!row&&(item.parent===row||item.parent===row.parent);
+  copyRow.hidden=item!==row||!canDuplicatePlainRow(draft.definition,item.ref);
+  if(!copyRow.hidden)copyRow.textContent='ทำสำเนาทั้งแถว · '+item.node!.cellIds!.length+' ช่อง';
+}
 const movementRole=element('small');movementRole.className='node-movement-role';
 const nodeCaption=element('span');nodeCaption.className='node-caption';
 const paperSelectionCaption=element('span');
@@ -4267,7 +4341,7 @@ const columnEdit=button('แก้คอลัมน์',()=>{
   columnEdit.setAttribute('aria-expanded',String(!columnMenu.hidden));
   layerChoice.setAttribute('aria-expanded','false');
 });
-layerTools.append(grip,nodeCaption,movementRole,backToFrame,columnEdit,parentChoice,layerChoice,layerMenu,columnMenu);workspace.append(layerTools);
+layerTools.append(grip,nodeCaption,movementRole,backToFrame,columnEdit,copyRow,rowScope.choice,tableScope.choice,parentChoice,layerChoice,layerMenu,columnMenu);workspace.append(layerTools);
 let hitStack:Outline[]=[];
 let dragBox:Outline|undefined;
 let anchor:HTMLElement|undefined;
@@ -4339,7 +4413,7 @@ function positionNodeTools(){
   // In a table, the space beside a paragraph belongs to another cell or row.
   const compactSection=selection?.type==='section'&&!!anchor.closest('.canvas-drawer-stage')&&window.matchMedia('(max-width:800px)').matches;
   const inspectingText=paperAuthoring&&!textTools.hidden;
-  const docked=inspectingText||compactSection||selection?.type==='area'||(!!anchor.closest('td')&&!!editableParagraph(selection));
+  const docked=!tableScope.choice.hidden||inspectingText||compactSection||selection?.type==='area'||(!!anchor.closest('td')&&!!editableParagraph(selection));
   const parent=docked?(paperAuthoring?paperNodeDock:q('paper-edit-tools')):workspace;
   if(layerTools.parentElement!==parent)parent.append(layerTools);
   layerTools.classList.toggle('docked',docked);
@@ -4516,6 +4590,14 @@ function mountTableDivider(selected:Outline,frameOwner=false){
       for(const cell of affected)delete cell.dataset.frameOwnerColumn;
     };
   }
+  const bodyTable=paperAuthoring&&canUsePaperCommands()&&plainBodyTable(draft.definition,table.ref);
+  if(bodyTable&&groups[0].length===widths.length){
+    const {table:node,fragment}=bodyTable;
+    return mountColumnEdges(td,widths,column,(left,fraction)=>tryStage({
+      kind:'table-divider',at:table.ref,cell:cellRef,left,fraction,frameOwner:true
+    }),{columns:groups,linked:false,
+      limits:left=>tableDividerLimits(node,fragment,left,{definition:draft.definition,at:table.ref})});
+  }
   // Delivery Order headings live in the page header, separately from each cargo line.
   // Verify the labels, bindings and geometry before treating two tables as a pair.
   if(table.format?.key!=='cargo'&&table.ref.band!=='header')return;
@@ -4590,7 +4672,7 @@ function updatePaperTools(item:Outline){
   }
   hitStack=[...new Set([item,...pointHits])];
   for(let parent=item.parent;parent;parent=parent.parent)if(!hitStack.includes(parent))hitStack.push(parent);
-  parentChoice.hidden=!item.parent;
+  updateTableScope(item);
   parentChoice.textContent=item.parent?'เลือก'+itemType(item.parent):'';
   if(item.parent&&item.parent.label!==itemType(item.parent)){
     const label=item.parent.label;

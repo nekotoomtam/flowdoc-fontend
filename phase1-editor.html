@@ -100,10 +100,10 @@
       </div>
       <h2 class="add-category">จัดหน้า</h2>
       <button id="add-two-columns" type="button" draggable="true" aria-pressed="false" aria-describedby="add-placement-help">
-        <span class="add-column-icon" aria-hidden="true"></span><span>ชุด 2 ช่องใหม่</span><span class="add-text-grip" aria-hidden="true">⠿</span>
+        <span class="add-column-icon" aria-hidden="true"></span><span>สองฝั่งเท่ากัน<small>วางซ้ายขวา ไม่มีเส้นกรอบ</small></span><span class="add-text-grip" aria-hidden="true">⠿</span>
       </button>
       <button id="add-table" type="button" draggable="true" aria-pressed="false" aria-describedby="add-placement-help">
-        <span class="add-column-icon" aria-hidden="true"></span><span>ตาราง</span><span class="add-text-grip" aria-hidden="true">⠿</span>
+        <span class="add-column-icon" aria-hidden="true"></span><span>ตาราง<small>จัดเป็นแถวและคอลัมน์</small></span><span class="add-text-grip" aria-hidden="true">⠿</span>
       </button>
       <button id="add-page-break" type="button" draggable="true" aria-pressed="false" aria-describedby="add-placement-help">
         <span class="add-symbol-icon page-break-symbol" aria-hidden="true"></span><span>ขึ้นหน้าใหม่</span><span class="add-text-grip" aria-hidden="true">⠿</span>
@@ -178,7 +178,10 @@
         <button id="tag-tools-close" type="button" aria-label="ปิดเครื่องมือข้อความ" title="ปิดเครื่องมือข้อความ" hidden>×</button>
         <button id="tag-view" type="button" aria-pressed="false">ค่าตัวอย่าง</button>
       </div>
-      <div id="row-measure-tools" class="tag-tools" hidden><output id="row-measure-result"></output><button id="row-measure-edit" type="button">ปรับระยะใต้ข้อความ</button><button id="row-append" type="button" hidden>เพิ่มแถวท้ายตาราง</button><button id="table-append-column" type="button" hidden>เพิ่มคอลัมน์ขวา</button><button id="set-row-repeat" type="button" hidden>ใช้แถวนี้เป็นรายการ</button></div>
+      <div id="row-measure-tools" class="tag-tools" hidden><output id="row-measure-result"></output>
+        <button id="paper-row-up" type="button" hidden>↑ เลื่อนแถวขึ้น</button>
+        <button id="paper-row-down" type="button" hidden>↓ เลื่อนแถวลง</button>
+        <button id="row-measure-edit" type="button">ปรับระยะใต้ข้อความ</button><button id="row-append" type="button" hidden>เพิ่มแถวท้ายตาราง</button><button id="table-append-column" type="button" hidden>เพิ่มคอลัมน์ขวา</button><button id="set-row-repeat" type="button" hidden>ใช้แถวนี้เป็นรายการ</button></div>
       <div class="definition-viewport" tabindex="0" role="region" aria-label="พื้นที่กระดาษแก้โครง" aria-describedby="paper-zoom-help"><article id="paper" class="show-guides"><div class="definition-section"><div class="definition-section-tools structure-tools" aria-hidden="true"><span class="section-loading-tab"></span></div><div class="definition-sheet region-loading sheet-loading" role="status" aria-label="กำลังโหลดหน้ากระดาษ"><i></i><i></i><i></i></div></div></article></div>
     </section>
     <aside id="editor-properties-panel" class="selection-inspector" aria-label="คุณสมบัติของชิ้นที่เลือก">

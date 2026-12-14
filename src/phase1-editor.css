@@ -633,6 +633,10 @@ body[data-compact-preview]:has(#compact-build-notice:not([hidden])) #status{disp
 @media(max-width:800px){.inspector-scroll{max-height:65dvh}}
 #editor .workspace{position:relative}
 .node-tools{position:absolute;display:flex;align-items:center;gap:2px;z-index:7;padding:2px;background:var(--surface);border:1px solid var(--control-line);border-radius:6px;box-shadow:0 2px 6px color-mix(in srgb,var(--shadow-color) 12%,transparent)}
+.node-tools.moving :is(.paper-scope-choice,.paper-copy-row){display:none}
+.node-tools .paper-scope-choice{color:var(--selection-text);font-weight:600}
+.node-tools .paper-copy-row{color:var(--selection-text);background:var(--selection);font-weight:700}
+body.paper-authoring #paper .paper-scope-preview{outline:2px dashed var(--paper-field-edge);outline-offset:2px}
 .node-tools button{font-size:12px;padding:3px 6px;border:0}
 .node-tools>button:first-child{touch-action:none;cursor:grab;color:var(--selection-text);font-weight:700}
 .node-layer-menu{position:absolute;top:100%;left:0;background:var(--surface);padding:4px;box-shadow:0 3px 12px color-mix(in srgb,var(--shadow-color) 20%,transparent);border:1px solid var(--line);border-radius:5px;max-width:220px;width:max-content;overflow:auto}
@@ -1309,6 +1313,12 @@ body.paper-authoring #editor .definition-viewport{width:100%;box-sizing:border-b
   display:grid;place-items:center;min-height:28px;border-radius:5px;
   background:var(--node-grid-bg);color:var(--node-grid-text)
 }
+#add-two-columns small,#add-table small{display:block;font-weight:400;color:var(--muted);font-size:11px;white-space:normal}
+#add-table .add-column-icon::before{
+  background:linear-gradient(currentColor,currentColor) center / 1px 100% no-repeat,
+    linear-gradient(currentColor,currentColor) center / 100% 1px no-repeat
+}
+#add-two-columns .add-column-icon::before{border:0;border-radius:0;background:linear-gradient(to right,currentColor 44%,transparent 44% 56%,currentColor 56%)}
 .add-column-icon::before{
   content:"";width:16px;height:12px;border:1px solid currentColor;border-radius:2px;
   background:linear-gradient(currentColor,currentColor) center / 1px 100% no-repeat

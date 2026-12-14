@@ -2021,9 +2021,9 @@ function showDraft(data: Draft, keep?: Ref) {
   steps.hidden=Boolean(templateId)||!creationMode();
   if(!steps.hidden){
     const blocks=data.definition.sections.flatMap(s=>s.source.fragment?.rootIds.map(id=>s.source.fragment!.nodes[id])??[]);
-    steps.textContent=!blocks.length?'เลือกส่วนแรกของเอกสารบนกระดาษ หรือเปิดเมนู เพิ่ม':
-      blocks.some(node=>node.type==='table')?'คลิกข้อความในช่อง แล้วเลือกทั้งแถวหรือทั้งตารางจากแถบด้านบน':
-      'เลือกชิ้นงานบนกระดาษเพื่อจัดตำแหน่ง · บันทึกร่างเพื่อกลับมาแก้ต่อ';
+    steps.textContent=!blocks.length?'เลือกส่วนแรกบนกระดาษ หรือเปิดเมนู เพิ่ม':
+      blocks.some(node=>node.type==='table')?'คลิกช่องในตารางเพื่อแก้ข้อความ':
+      'เลือกชิ้นงานเพื่อจัดตำแหน่ง แล้วบันทึกร่างเพื่อแก้ต่อภายหลัง';
   }
   delete reviewButton.dataset.locked;
   reviewNotice.textContent=!paperOnly&&company&&data.canReview&&data.reviewBlocked?'คุณร่วมแก้ร่างนี้ ต้องให้ผู้ตรวจอีกคนยืนยัน':
@@ -7065,7 +7065,10 @@ installPreviewShare(()=>!embedded&&!submissionId&&!sharedPreview&&showingPreview
   ?{endpoint,revision:draft.revision,fingerprint:draft.fingerprint}:undefined);
 installTrialExport(trialExport,q('trial-export-status'),()=>{
   if(embedded||submissionId||!showingPreview||isDirty()||!trialForm||!draft.docKey||trialVersion!==templateId+'/'+draft.revision+'/'+draft.fingerprint)return;
+  const exportingDraft=draft,exportingVersion=trialVersion;
   return {url:endpoint+'/export',docKey:draft.docKey,revision:draft.revision,fingerprint:draft.fingerprint,
+    onUnauthorized:response=>showingPreview&&draft===exportingDraft&&trialVersion===exportingVersion&&
+      !isDirty()&&!!editorAccount&&!!editorLogin&&!sharedPreview&&!paperOnly&&handleWorkspacePreviewAccess(response),
     headers:rendererHeaders,snapshot:trialForm.exportSnapshot};
 });
 let importedPdf: {key:string; url:string}|undefined;

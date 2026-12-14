@@ -191,7 +191,8 @@ body:not(.paper-authoring) #paper .definition-area:hover, body:not(.paper-author
 .margin-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .margin-fields input{min-width:0;width:100%}
 #new-document-error{color:var(--error)}
-.creation-steps{display:flex;flex-wrap:wrap;gap:8px 16px;background:var(--selection);color:var(--action);padding:8px;margin-bottom:8px}
+.creation-steps{min-width:0;font-size:11px;color:var(--action);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.editor-notices:has(p:not(:empty)) .creation-steps,body:has(#editor[hidden]) .creation-steps{display:none}
 .empty-authoring-paper{padding:14px;border:1px dashed var(--paper-guide);text-align:center;color:var(--action)}
 #paper .empty-authoring-paper button{display:inline-block;margin:4px}
 #visual-definition-dialog{box-sizing:border-box;width:min(870px,calc(100vw - 32px));max-height:calc(100dvh - 32px);border:1px solid var(--line);border-radius:12px;padding:0;color:var(--ui-content-ink);background:var(--ui-panel)}

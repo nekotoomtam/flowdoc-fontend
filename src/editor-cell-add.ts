@@ -45,7 +45,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
   const tools = ['text', 'column', ...blockTools] as const;
   const labels: Record<Tool, string> = {
     text: 'ข้อความ', column: 'คอลัมน์', image: 'รูปภาพ', table: 'ตาราง',
-    'two-columns': 'ชุด 2 ช่อง', 'page-break': 'ตัวแบ่งหน้า', line: 'เส้น',
+    'two-columns': 'ตารางไร้เส้น 50/50', 'page-break': 'ตัวแบ่งหน้า', line: 'เส้น',
   };
   let mode: { tool: Tool; method: 'drag' | 'pick' } | undefined;
   let point: { x: number; y: number } | undefined;
@@ -202,6 +202,41 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
     else hooks.place(target.change);
   }
 
+  // Capture the compact column handle while crossing from the Add panel to
+  // the paper. Use the same edge hit test and model operation as click-to-place.
+  const handle = tiles.column;
+  let press: {id:number; x:number; y:number} | undefined;
+  let dragged = false;
+  handle.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0 || !hooks.enabled()) return;
+    press = {id:event.pointerId, x:event.clientX, y:event.clientY};
+    dragged = false;
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener('pointermove', event => {
+    if (press?.id !== event.pointerId) return;
+    if (!dragged) {
+      if (Math.hypot(event.clientX-press.x,event.clientY-press.y)<5) return;
+      dragged = true;
+      if (!hooks.enabled() || !hooks.start()) return;
+      setMode({tool:'column', method:'drag'});
+    }
+    if (mode?.method==='drag') update(event);
+  });
+  handle.addEventListener('pointerup', event => {
+    if (press?.id !== event.pointerId) return;
+    press = undefined;
+    if (!dragged || mode?.method!=='drag') return;
+    const target = update(event);
+    if (target) place(target);
+    else setMode(undefined,notice.result.textContent??'');
+  });
+  handle.addEventListener('lostpointercapture', event => {
+    if (press?.id !== event.pointerId) return;
+    press = undefined;
+    if (dragged && mode?.method==='drag') setMode();
+  });
+
   for (const tool of tools) {
     const tile = tiles[tool];
     tile.addEventListener('dragstart', event => {
@@ -220,7 +255,8 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
       const reason = candidate && 'reason' in candidate.target ? candidate.target.reason : '';
       setMode(undefined, reason);
     });
-    tile.addEventListener('click', () => {
+    tile.addEventListener('click', event => {
+      if (tool==='column' && dragged && event.detail) return;
       if (mode?.tool === tool) setMode();
       else if (hooks.enabled() && hooks.start()) {
         setMode({tool, method:'pick'});

@@ -2002,6 +2002,7 @@ function refreshButtons(){
     for(const id of ['add-cell-text','add-table-column','add-image','add-table','add-two-columns','add-page-break','add-line'])q<HTMLButtonElement>(id).disabled=disabled;
     updateAddOwner();
     if(disabled)cellAdd.cancel();
+    else cellAdd.refreshPoints();
   }
   if(isSaving||hasConflict||draft.readOnly||accessLost){
     frameResize?.close();
@@ -2456,9 +2457,8 @@ function showBodyColumns(enabled:boolean){
   const caption=q('add-two-columns').children[1];
   caption.replaceChildren(enabled?'เพิ่มคอลัมน์':'แบ่งสองฝั่ง',
     element('small',enabled?'วางเนื้อหาแยกกันในแต่ละคอลัมน์':'ตารางไร้เส้น 50/50'));
-  q('add-cell-text').title=enabled?'วางในคอลัมน์หรือเซลล์เนื้อหา':'วางในเซลล์เนื้อหาที่รองรับ';
-  q('add-cell-text-help').textContent=enabled?'วางข้อความในคอลัมน์หรือเซลล์เนื้อหาที่รองรับ':
-    'วางในเซลล์เนื้อหาที่รองรับ เช่น เซลล์ปกติที่ไม่ได้วนซ้ำ';
+  q('add-cell-text').title=enabled?'วางบนกระดาษ ในคอลัมน์ หรือในเซลล์':'วางบนกระดาษหรือในเซลล์ที่รองรับ';
+  q('add-cell-text-help').textContent=q('add-cell-text').title;
   for(const id of ['add-cell-text','add-image','add-line','add-two-columns'])q(id).draggable=!enabled;
 }
 bodyPreset.addEventListener('change',()=>{
@@ -4209,6 +4209,8 @@ q('add-format').addEventListener('click',()=>{
   askFormat(owner);
 });
 const workspace=paperViewport.closest<HTMLElement>('.workspace')!;
+const insertOnPaper=()=>Boolean(draft)&&canUsePaperCommands()&&!compactWorkbench.matches&&
+  !editor.hidden&&!editor.inert&&!workspace.inert&&!paper.hidden&&!workspace.closest('[inert]');
 cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
   text:q<HTMLButtonElement>('add-cell-text'),
   column:q<HTMLButtonElement>('add-table-column'),
@@ -4225,7 +4227,8 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
   cancel:q<HTMLButtonElement>('paper-add-cancel'),
   dismiss:q<HTMLButtonElement>('paper-add-dismiss'),
 },{
-  enabled:()=>Boolean(draft)&&canUsePaperCommands()&&!compactWorkbench.matches&&!editor.hidden&&!editor.inert&&!workspace.inert&&!paper.hidden&&!editorAddPanel.inert,
+  paperEnabled:insertOnPaper,
+  enabled:()=>insertOnPaper()&&!editorAddPanel.inert,
   start(){
     if(!finishPaperLiteral(true))return false;
     closePaperContext();closeInlineEditor();closePaperParagraph();
@@ -4299,14 +4302,15 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
       label=tool==='column'?'แทรกคอลัมน์'+location+owner.label:
         where+(adjacent?' · '+location+itemType(adjacent):'');
     }else if(tool==='text'){
-      label=cell?'เซลล์นี้ใช้เพิ่มข้อความไม่ได้ · เลือกเซลล์เนื้อหาปกติที่ไม่ได้วนซ้ำ':bodyColumnsEnabled?'เลือกคอลัมน์หรือเซลล์เพื่อวางข้อความ':'เลือกเซลล์เนื้อหาเพื่อวางข้อความ';
+      label=cell?'เซลล์นี้ใช้เพิ่มข้อความไม่ได้ · เลือกเซลล์เนื้อหาปกติที่ไม่ได้วนซ้ำ':q('add-cell-text').title;
     }else if(tool==='column'){
       label=(cell&&owner&&tableColumnInsertProblem(draft.definition,owner.ref))||'ชิดขอบซ้ายหรือขวาของเซลล์ที่รองรับ';
     }else if(tool==='two-columns'){
       label=owner&&hasLinkedBodyGrid(owner.section)?'เลือก Section ที่ไม่ได้ใช้แนวคอลัมน์ร่วม':
         'ชี้ตำแหน่งในเนื้อหาเพื่อเพิ่ม'+layoutLabel();
     }else{
-      label=owner?'จุดนี้วางไม่ได้ · เลือกพื้นที่เนื้อหาหรือเซลล์ที่รองรับ':'ชี้ตำแหน่งบนกระดาษเพื่อวาง';
+      label=tool==='table'?'เลือกจุด + ก่อนหรือหลังชิ้นงานเพื่อวางตาราง':
+        owner?'จุดนี้วางไม่ได้ · เลือกจุด + บนกระดาษ':'เลือกจุด + บนกระดาษเพื่อวาง';
     }
     if(message.textContent!==label)message.textContent=label;
   },

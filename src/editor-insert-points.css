@@ -1,0 +1,55 @@
+.paper-insert-points{
+  position:fixed;z-index:12;overflow:hidden;pointer-events:none;
+  --pin:var(--action);--tint:var(--selection);--base:var(--ui-panel,var(--surface));
+}
+.paper-insert-slot{position:absolute;height:0}
+.paper-insert-slot::before{
+  content:"";position:absolute;left:0;right:0;border-top:1px dashed var(--pin);opacity:0;
+}
+.paper-insert-points .paper-insert-trigger{
+  position:absolute;pointer-events:auto;display:grid;place-content:center;
+  left:-28px;top:-11px;box-sizing:border-box;min-width:0;min-height:0;
+  width:22px;height:22px;padding:0;margin:0;border-radius:50%;
+  background:var(--base);border:1px solid var(--selection-border);color:var(--pin);
+  font:500 18px/1 system-ui;box-shadow:0 1px 3px #10224b14;cursor:pointer;
+}
+.paper-insert-slot.inset .paper-insert-trigger{left:0}
+.paper-insert-points[data-mode=idle] .paper-insert-slot:not([data-last=true]) .paper-insert-trigger{opacity:0}
+.paper-insert-points[data-mode=idle] .paper-insert-slot.inset:not(:focus-within,[data-near],[data-last=true]) .paper-insert-trigger{pointer-events:none}
+.paper-insert-points[data-mode=idle] .paper-insert-slot[data-last=true] .paper-insert-trigger{opacity:.72}
+.paper-insert-points .paper-insert-slot:is(:hover,:focus-within,[data-near],:has([aria-expanded=true])) .paper-insert-trigger,
+.paper-insert-points:not([data-mode=idle]) .paper-insert-trigger{
+  opacity:1!important;color:var(--action-ink,#fff);background:var(--pin);border-color:var(--pin)
+}
+.paper-insert-slot:is(:hover,:focus-within,[data-near],:has([aria-expanded=true]))::before{opacity:1}
+.paper-insert-points:not([data-mode=idle]) .paper-insert-slot::before{opacity:.7}
+.paper-insert-points[data-mode=pick] .paper-insert-slot:not(.vertical)::after{
+  content:"";position:absolute;left:0;right:0;height:12px;top:-6px;pointer-events:auto;cursor:pointer
+}
+.paper-insert-points[data-mode=drag] .paper-insert-trigger{pointer-events:none}
+.paper-insert-points .paper-insert-slot[data-nested=true] .paper-insert-trigger{
+  left:50%;transform:translateX(-50%);width:17px;height:17px;top:-8px;font-size:15px;z-index:1;
+}
+.paper-insert-slot.vertical{width:0}
+.paper-insert-slot.vertical::before{border:0;border-left:2px dashed var(--pin);height:100%}
+.paper-insert-points .paper-insert-slot.vertical[data-nested=true] .paper-insert-trigger{top:calc(50% - 9px)}
+.paper-insert-table{display:none;position:absolute;box-sizing:border-box;top:1px;left:0;height:32px;border:1px solid var(--pin);
+  background:linear-gradient(to right,transparent calc(50% - .5px),var(--pin) calc(50% - .5px) calc(50% + .5px),transparent calc(50% + .5px)),
+    color-mix(in srgb,var(--pin) 12%,transparent);opacity:.75;pointer-events:none}
+.paper-insert-slot:is(:hover,:focus-within,[data-near]) .paper-insert-table{display:block}
+.paper-insert-points .paper-insert-menu:not([hidden]){
+  position:absolute;pointer-events:auto;z-index:3;display:grid;grid-template-columns:1fr 1fr;
+  gap:4px;width:min(316px,calc(100% - 12px));max-height:calc(100% - 12px);overflow:auto;
+  box-sizing:border-box;padding:9px;background:var(--base);border:1px solid var(--line);
+  border-radius:12px;box-shadow:0 6px 22px #10224b24;color:var(--ui-content-ink,var(--ink));
+}
+.paper-insert-menu strong{grid-column:1/-1;padding:3px 6px 6px;font-size:13px;text-align:left}
+.paper-insert-points .paper-insert-menu button{
+  display:flex;align-items:center;gap:7px;min-width:0;padding:6px;border:1px solid transparent;
+  text-align:left;font-size:13px;line-height:1.35;background:transparent;color:inherit;cursor:pointer
+}
+.paper-insert-menu button span{flex:none;display:grid;place-content:center;width:26px;height:26px;font:600 16px system-ui;
+  color:var(--pin);background:var(--tint);border-radius:6px}
+.paper-insert-points .paper-insert-menu button:is(:hover,:focus-visible){background:var(--tint);border-color:var(--selection-border)}
+.paper-insert-points button:focus-visible{outline:2px solid var(--pin);outline-offset:2px}
+@media print{.paper-insert-points{display:none!important}}

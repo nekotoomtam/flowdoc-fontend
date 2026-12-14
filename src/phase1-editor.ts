@@ -1,6 +1,7 @@
 import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
 import {installMeasuredPaper} from './editor-measured-paper';
 import {mountCellAdd} from './editor-cell-add';
+import {captureDockOrigin,resetDockOrigin} from './editor-paper-dock';
 import {canDuplicatePlainRow,plainBodyTable,cellTextChildIds,linkedColumnIssue,linkedGridFor,tableColumnInsertProblem} from './editor-structure';
 import {closeEditorEmbedSession,editorEmbedSession,fetchEditorEmbed} from './editor-embed-session';
 import {reviewSubmissionStatus,type ReviewSubmission} from './editor-review-submissions';
@@ -124,6 +125,16 @@ const buildDrawers=paperAuthoring?mountCanvasDrawers(editor,q('build-panels'),bu
   paper:q('editor-paper-panel'),
   focusPaper:focusVisiblePaperSelection,
   capturePosition(){
+    if(!compactWorkbench.matches&&!editor.hidden&&!showingPreview&&paperViewport.clientWidth&&paper.querySelector('.definition-sheet[data-width-pt]')){
+      const control=selection&&paperNodes.get(selection);
+      const target=control?.matches('.definition-table-handle')
+        ?control.parentElement?.querySelector('table')??control
+        :control&&paperFrame(control);
+      return captureDockOrigin(paper,target,()=>{
+        fitMode='manual';
+        setPaperZoom(paperZoom);
+      });
+    }
     const anchor=paperAnchor(paperViewport,buildSheets());
     return ()=>{
       fitPaper();
@@ -4099,6 +4110,7 @@ function changePaperScale(value:number,clientX?:number,clientY?:number){
   const before=anchor.getBoundingClientRect();
   const rx=(x-before.left)/Math.max(1,before.width);
   const ry=(y-before.top)/Math.max(1,before.height);
+  resetDockOrigin(paper);
   fitMode='manual';
   setPaperZoom(Math.max(20,Math.min(250,value)));
   const after=anchor.getBoundingClientRect();
@@ -4128,6 +4140,7 @@ paperViewport.addEventListener('keydown',event=>{
 q('zoom-selection').addEventListener('click',()=>{
   const target=selection&&paperNodes.get(selection);
   if(!target)return;
+  resetDockOrigin(paper);
   fitMode='manual';
   setPaperZoom(Math.max(125,paperZoom));
   const box=target.getBoundingClientRect(),view=paperViewport.getBoundingClientRect();
@@ -4136,6 +4149,7 @@ q('zoom-selection').addEventListener('click',()=>{
   target.focus({preventScroll:true});
 });
 function fitView(mode:'width'|'page'){
+  resetDockOrigin(paper);
   fitMode=mode;fitPaper();
   const current=selection&&paperNodes.get(selection);
   if(!current)return;
@@ -4910,6 +4924,11 @@ function sizeWorkspace(){
 const chromeSize=new ResizeObserver(sizeWorkspace);
 for(const part of [editorTitle,status,q('structure-pending'),buildRuler])chromeSize.observe(part);
 window.addEventListener('resize',sizeWorkspace);
+let lastBuildWidth=window.innerWidth;
+window.addEventListener('resize',()=>{
+  if(lastBuildWidth!==window.innerWidth)resetDockOrigin(paper);
+  lastBuildWidth=window.innerWidth;
+});
 new ResizeObserver(()=>fitPaper()).observe(paperViewport);
 q('zoom-in').addEventListener('click',()=>zoomPaper(25));
 q('zoom-out').addEventListener('click',()=>zoomPaper(-25));

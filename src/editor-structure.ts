@@ -897,7 +897,11 @@ export function paperTableMetrics(definition:Definition,at:Ref,measureLines=fals
         const child=fragment.nodes[childId];
         if(child.type!=='text-block')continue;
         const frame=child.props?.outline?frameInsets(legacyFrameGeometry(child)).horizontal:0;
-        preferred[index]=Math.max(preferred[index],inset+frame+paragraphContentWidth(ctx,child,true)+1);
+        // Canvas measures at a reference em. Reserve a collapsed border and
+        // glyph rounding at paper zoom so a fitting Thai line stays together.
+        const line=paragraphContentWidth(ctx,child,true);
+        const allowance=Math.max(3,line*.02);
+        preferred[index]=Math.max(preferred[index],inset+frame+line+allowance);
       }
     }
   }

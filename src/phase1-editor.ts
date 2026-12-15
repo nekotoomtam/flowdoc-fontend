@@ -1148,7 +1148,8 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         body.append(tr);
       }
       if(paperAuthoring&&!paperOnly&&!draft.readOnly&&plainBodyTable(draft.definition,item.ref)){
-        block.append(tableEdgesOnPaper(table,item.ref,()=>canUsePaperCommands()?draft.definition:undefined,change=>{
+        const percent=100*total/newTableWidth(draft.definition,item.ref);
+        block.append(tableEdgesOnPaper(table,item.ref,percent,()=>canUsePaperCommands()?draft.definition:undefined,change=>{
           if(block.isConnected&&canUsePaperCommands()&&finishPaperLiteral(true))tryStage(change);
         }));
       }

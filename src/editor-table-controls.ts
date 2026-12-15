@@ -59,7 +59,7 @@ export function widthMenu(at:Ref,m:Metrics,commit:Commit){
 
 // Sibling of the table so the handles never become cell content or participate
 // in page layout. Read metrics on demand, including any edits since first paint.
-export function tableEdgesOnPaper(table:HTMLTableElement,at:Ref,definition:()=>Definition|undefined,commit:Commit){
+export function tableEdgesOnPaper(table:HTMLTableElement,at:Ref,initialPercent:number,definition:()=>Definition|undefined,commit:Commit){
   const layer=document.createElement('div');
   layer.className='paper-table-edges';layer.style.width=table.style.width;
   const add=(action:'append-column'|'append-row',label:string)=>{
@@ -76,6 +76,7 @@ export function tableEdgesOnPaper(table:HTMLTableElement,at:Ref,definition:()=>D
   edge.setAttribute('aria-label',edge.title);
   edge.setAttribute('role','separator');edge.setAttribute('aria-orientation','vertical');
   edge.setAttribute('aria-valuemax','100');
+  edge.setAttribute('aria-valuenow',String(compact(Math.min(initialPercent,100))));
   const initial=table.style.width;
   const metrics=()=>{
     const def=definition(),m=def&&paperTableMetrics(def,at);

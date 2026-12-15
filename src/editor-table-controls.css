@@ -69,6 +69,38 @@ body.paper-authoring #paper.show-guides:not([data-placing-cell],[data-moving-nod
   position:absolute;right:10px;top:calc(72% - 16px);white-space:nowrap;
   padding:5px 9px;color:white;background:var(--selection-edge);border-radius:6px
 }
+/* One hit strip per boundary, independent of row count. Keep the original
+   compact handles on touch screens so scrolling inside a cell still works. */
+@media (any-hover:hover) and (any-pointer:fine){
+  #paper:not([data-placing-cell],[data-moving-node]) .paper-table-edges>[data-divider]{
+    position:absolute;top:0;bottom:0;width:12px;margin-left:-6px;
+    cursor:col-resize;pointer-events:auto;user-select:none
+  }
+  #paper:not([data-placing-cell],[data-moving-node]) .paper-table-edges [data-resize-edge]{
+    top:0;height:100%;background:transparent;border:0;box-shadow:none;
+    pointer-events:auto;cursor:ew-resize
+  }
+  #paper .paper-table-edges [data-resize-edge]::after{
+    position:absolute;top:max(calc(25% + 15px),calc(72% - 13px));width:4px;height:12px;
+    box-sizing:content-box;border:solid var(--selection-edge);border-width:7px 4px;
+    background:linear-gradient(to right,white 1px,var(--selection-edge) 1px 3px,white 3px);
+    border-radius:5px
+  }
+  #paper .paper-table-edges>:is([data-divider],[data-resize-edge]):is(:hover,.dragging,:focus-visible)::before{
+    content:'';position:absolute;left:50%;transform:translateX(-50%);top:0;bottom:0;
+    width:2px;background:var(--selection-edge);box-shadow:0 0 0 2px var(--selection)
+  }
+  #paper .paper-table-edges>[data-divider].dragging::before{width:3px}
+  #paper .paper-table-edges>[data-divider][data-at-limit]::before{background:var(--warning-edge)}
+  #paper .paper-table-edges>.append-column,#paper .paper-table-edges>.append-row{z-index:2}
+  #paper .paper-table-edges[data-dividing]{opacity:1}
+  #paper .paper-table-edges[data-dividing] button,
+  #paper .paper-table-edges[data-sizing]>[data-divider]{display:none}
+  #paper .paper-table-edges [data-divider] output{
+    top:auto;right:auto;left:50%;transform:translate(-50%,-125%);pointer-events:none;
+    font-variant-numeric:tabular-nums
+  }
+}
 #paper .paper-table-edges[data-space-right] output{left:calc(100% + 17px);right:auto}
 #paper .paper-table-edges[data-active-edge=left] output{left:11px;right:auto}
 #paper .paper-table-edges[data-active-edge=left][data-space-left] output{right:calc(100% + 17px);left:auto}

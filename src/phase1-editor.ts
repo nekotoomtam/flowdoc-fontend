@@ -1155,7 +1155,8 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       if(paperAuthoring&&!paperOnly&&!draft.readOnly&&plainBodyTable(draft.definition,item.ref)){
         const percent=100*total/newTableWidth(draft.definition,item.ref);
         const movable=tablePositionEnabled&&item.section.role!=='cover'&&!props?.extendVerticalBordersToBodyEnd;
-        block.append(tableEdgesOnPaper(table,item.ref,percent,movable,()=>canUsePaperCommands()?draft.definition:undefined,change=>{
+        block.append(tableEdgesOnPaper(table,item.ref,widths,percent,movable,()=>
+          canUsePaperCommands()&&!literalEdit?.composing&&!dropCells.size?draft.definition:undefined,change=>{
           if(block.isConnected&&canUsePaperCommands()&&finishPaperLiteral(true))tryStage(change);
         }));
       }
@@ -4665,6 +4666,7 @@ paper.addEventListener('pointermove',event=>{
     return;
   }
   const target=event.target as Element;
+  if(target.closest('.paper-table-edges')){clearPaperHover();return;}
   const direct=target.closest<HTMLElement>('[data-paper-ref]');
   const frame=target.closest<HTMLElement>('.definition-text,td,.definition-table');
   const control=direct??frame?.querySelector<HTMLElement>(

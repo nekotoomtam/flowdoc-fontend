@@ -1,5 +1,6 @@
 import {edgeLimit,paperTableMetrics,type Change,type Definition,type Ref} from './editor-structure';
 import './editor-table-controls.css';
+import {addDividerTargets} from './editor-table-dividers';
 
 type Action=Extract<Change,{kind:'paper-table'}>;
 type Metrics=NonNullable<ReturnType<typeof paperTableMetrics>>;
@@ -76,7 +77,8 @@ export function widthMenu(at:Ref,m:Metrics,enabled:boolean,commit:Commit){
 
 // Sibling of the table so the handles never become cell content or participate
 // in page layout. Read metrics on demand, including any edits since first paint.
-export function tableEdgesOnPaper(table:HTMLTableElement,at:Ref,initialPercent:number,movable:boolean,definition:()=>Definition|undefined,commit:Commit){
+export function tableEdgesOnPaper(table:HTMLTableElement,at:Ref,widths:number[],initialPercent:number,movable:boolean,
+  definition:()=>Definition|undefined,commit:(change:Action|Extract<Change,{kind:'table-divider'}>)=>void){
   const layer=document.createElement('div');
   layer.className='paper-table-edges';layer.style.width=table.style.width;
   const add=(action:'append-column'|'append-row',label:string)=>{
@@ -85,6 +87,7 @@ export function tableEdgesOnPaper(table:HTMLTableElement,at:Ref,initialPercent:n
     button.onpointerdown=e=>e.preventDefault();
     layer.append(button);
   };
+  addDividerTargets(layer,at,widths,definition,commit);
   add('append-row','เพิ่มแถวที่ขอบล่าง');
   add('append-column','เพิ่มคอลัมน์ที่ขอบขวา');
   const tip=document.createElement('output'),wrapper=table.parentElement!;
@@ -131,13 +134,15 @@ export function tableEdgesOnPaper(table:HTMLTableElement,at:Ref,initialPercent:n
       tip.textContent=dimensions(width,m.available)+(width===limit?' · สุดขอบ':width===m.minTotal?' · ต่ำสุด':'');
       edge.setAttribute('aria-valuenow',String(compact(100*width/m.available)));tip.hidden=false;
     };
-    edge.onfocus=()=>{metrics();};
+    edge.onfocus=()=>{if(edge.matches(':focus-visible'))metrics();};
     edge.onpointerdown=e=>{
-      if(drag||e.button!==0)return;
+      if(drag||e.button!==0||!e.isPrimary||layer.hasAttribute('data-dividing'))return;
       e.preventDefault();e.stopPropagation();
-      const m=metrics(),px=wrapper.getBoundingClientRect().width;
+      edge.focus({preventScroll:true});
+      const m=metrics(),rect=wrapper.getBoundingClientRect(),px=rect.width;
       if(!m||!px)return;
-      edge.focus({preventScroll:true});edge.setPointerCapture(e.pointerId);
+      tip.style.top=Math.max(0,e.clientY-rect.top-40)+'px';
+      edge.setPointerCapture(e.pointerId);
       drag={id:e.pointerId,x:e.clientX,px,m,width:m.total,edge};
       layer.dataset.sizing='free';layer.dataset.activeEdge=side;
     };

@@ -949,6 +949,20 @@ function contentMinimum(fragment:Fragment,ids:string[],existingWidth:number,ctx?
   return {width,reason,floor};
 }
 
+// A growing track already fits its current text minimum (capped at the
+// current inner width). Only padding and outlines can impose a higher floor.
+export function windowCellFloor(fragment:Fragment,cell:DocNode){
+  if(cell.type!=='table-cell'||!cell.childIds)return;
+  const pad=widthPoints(cell.props?.padding?.left,defaultCellPadding)+widthPoints(cell.props?.padding?.right,defaultCellPadding);
+  let floor=editableWidthStep;
+  for(const id of cell.childIds){
+    const child=nodeAt(fragment,id);
+    if(child?.type!=='text-block')return;
+    if(child.props?.outline)floor=Math.max(floor,frameInsets(legacyFrameGeometry(child)).horizontal+editableWidthStep);
+  }
+  return pad+floor;
+}
+
 // For plain text cells the natural minimum can exceed today's track width.
 // Keep it uncapped so growing a track cannot make a later shrink lose text.
 export function windowCellMinimum(fragment:Fragment,cell:DocNode,ctx:WidthContext){

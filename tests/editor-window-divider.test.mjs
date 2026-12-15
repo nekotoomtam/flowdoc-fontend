@@ -43,6 +43,91 @@ function compare(def,left=0){
 }
 const move=fraction=>({kind:'table-divider',at,cell:at,left:0,fraction,frameOwner:true});
 
+function direction(def,shrink,left=0){
+  const scan=measureWindowPair(def,at,left,shrink);
+  let step=scan.next();
+  while(!step.done)step=scan.next();
+  return step.value;
+}
+
+test('cold drags read text only on the shrinking side and cannot commit in reverse',()=>{
+  for(const shrink of [0,1]){
+    const {def,table,nodes}=sample(513);
+    nodes.pa512.children[0].text='W'.repeat(13);
+    nodes.pb512.children[0].text='12345678901';
+    nodes.b512.props={padding:{left:pt(8),right:pt(12)}};
+    const full=tableDividerLimits(table,def.sections[0].source.fragment,0,{definition:def,at});
+    const reads=[0,0];
+    for(let i=0;i<513;i++)for(const [col,key] of ['a','b'].entries()){
+      const p=nodes['p'+key+i],parts=p.children;
+      Object.defineProperty(p,'children',{get(){reads[col]++;return parts;}});
+    }
+    registerWindowTable(def,at,table);
+    const bounds=direction(def,shrink);
+    assert.deepEqual(bounds,shrink===0?{min:full.min,max:.5}:{min:.5,max:full.max});
+    assert.equal(reads[1-shrink],0);
+    assert.ok(reads[shrink]>=513);
+    assert.equal(readyWindowLimits(def,at,0),undefined);
+    assert.equal(resizeWindowPair(def,move(shrink===0?.51:.49)),undefined);
+    assert.equal(resizeWindowPair(def,move(shrink===0?full.min-.001:full.max+.001)),undefined);
+    const before=reads[shrink];
+    assert.deepEqual(direction(def,1-shrink),{min:full.min,max:full.max});
+    assert.equal(reads[shrink],before);
+    assert.ok(reads[1-shrink]>=513);
+  }
+});
+
+test('a growing side keeps its outline floor, dirty text waits for reversal, and font changes invalidate bounds',()=>{
+  const {def,table,nodes}=sample();
+  nodes.a64.props={padding:{left:pt(174),right:pt(5.999)}};
+  registerWindowTable(def,at,table);
+  assert.equal(direction(def,1),undefined);
+  assert.equal(resizeWindowPair(def,move(.55)),undefined);
+  nodes.a64.props.padding.left=pt(173);
+  nodes.pa64.props.outline=true;
+  registerWindowTable(def,at,table);
+  assert.equal(direction(def,1),undefined);
+  delete nodes.a64.props;delete nodes.pa64.props.outline;
+  registerWindowTable(def,at,table);
+  compare(def);
+  const next=edit(def,64,'a','W'.repeat(30));
+  assert.equal(readyWindowLimits(next,at,0,0),undefined);
+  assert.ok(readyWindowLimits(next,at,0,1).max>.55);
+  const moved=resizeWindowPair(next,move(.55)).definition;
+  assert.equal(resizeWindowPair(moved,move(.52)),undefined);
+  assert.equal(direction(moved,0).min,.55);
+  invalidateTextWidths();
+  assert.equal(readyWindowLimits(moved,at,0,1),undefined);
+  assert.equal(resizeWindowPair(moved,move(.56)),undefined);
+});
+
+test('an offscreen locked side allows reversal unless both sides are locked',()=>{
+  const {def,table,nodes}=sample();
+  nodes.pb64.children[0].text='W'.repeat(35);
+  registerWindowTable(def,at,table);
+  const right=direction(def,1);
+  assert.equal(right.max,.5);
+  assert.ok(right.min<.5);
+  const locked=edit(def,0,'a','W'.repeat(40));
+  assert.equal(direction(locked,0),undefined);
+  assert.equal(resizeWindowPair(locked,move(.51)),undefined);
+});
+
+test('legacy blank outlines recheck their structural floor even on a growing track',()=>{
+  const {def,table,nodes}=sample();
+  nodes.pa64.props.outline=true;
+  nodes.pa64.children[0].text='\u00a0';
+  nodes.a64.props={padding:{left:pt(173),right:pt(5)}};
+  registerWindowTable(def,at,table);
+  assert.ok(direction(def,1).max>.51);
+  const filled=edit(def,64,'a','content');
+  assert.equal(resizeWindowPair(filled,move(.51)),undefined);
+  assert.equal(direction(filled,1),undefined);
+  const empty=edit(filled,64,'a','\u00a0');
+  assert.ok(direction(empty,1).max>.51);
+  assert.deepEqual(resizeWindowPair(empty,move(.51)),applyStructureChange(empty,move(.51)));
+});
+
 test('maxima survive ties, shrink, neighbouring tracks, repeated edits and font changes',()=>{
   const {def,nodes,table}=sample();
   nodes.pa64.children[0].text=nodes.pa12.children[0].text='W'.repeat(13);

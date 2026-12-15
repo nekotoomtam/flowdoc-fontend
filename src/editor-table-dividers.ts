@@ -47,7 +47,9 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
     tip.append(label);
     const listeners=new AbortController(),{signal}=listeners;
     const view=layer.ownerDocument.defaultView!;
-    let value=initial,x=origin,released=false,started=false;
+    let value=initial,x=origin,released=false,queued=false;
+    let shrink:number|undefined,channel:MessageChannel|undefined;
+    let scan:ReturnType<typeof tableDividerSteps>|undefined;
     const current=()=>layer.isConnected&&definition()===def&&revision===widthFontRevision()&&
       !layer.closest('[data-placing-cell],[data-moving-node]');
     edge.setPointerCapture(id);
@@ -83,15 +85,26 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
       if(bounds&&current()&&Math.abs(fraction-initial)>1e-10)
         commit({kind:'table-divider',at,cell:at,left,fraction,frameOwner:true});
     }
-    // Only the guide moves until the entire pair (including offscreen cells)
-    // is verified. A fast release keeps its last coordinate, never a guessed width.
+    // Decide from the raw pointer, not from the clamped guide. A reversal or
+    // fast release can cross the origin before the previous scan finishes.
+    const point=(clientX:number)=>{
+      x=clientX;
+      if(!windowed||Math.abs(x-origin)<=1)return;
+      const next=x>origin?left+1:left;
+      if(shrink===next&&revision===widthFontRevision())return;
+      shrink=next;
+      revision=widthFontRevision();
+      scan=undefined;
+      bounds=readyWindowLimits(def,at,left,shrink);
+    };
+    // Only the guide moves until the shrinking side and both floors are safe.
     const prepare=()=>{
-      if(started||bounds)return;
-      started=true;
-      const channel=new MessageChannel();
-      let scan:ReturnType<typeof tableDividerSteps>|undefined;
-      channel.port1.onmessage=()=>{
-        if(signal.aborted)return;
+      if(queued||bounds)return;
+      queued=true;
+      if(channel){channel.port2.postMessage(null);return;}
+      const work=channel=new MessageChannel();
+      work.port1.onmessage=()=>{
+        if(signal.aborted||bounds){queued=false;return;}
         // The very first canvas measurement can itself start a font load.
         // Restart the reduction rather than mixing widths from two faces.
         if(revision!==widthFontRevision()){
@@ -100,7 +113,7 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
         if(!current())return reset();
         const deadline=performance.now()+4;
         if(!scan){
-          if(windowGrid(def,at))scan=measureWindowPair(def,at,left);
+          if(windowGrid(def,at))scan=measureWindowPair(def,at,left,shrink);
           else{
             const grid=plainBodyTable(def,at);
             if(!grid)return reset();
@@ -110,18 +123,19 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
         do{
           const result=scan.next();
           if(result.done){
+            queued=false;
             if(!result.value)return reset();
             bounds=result.value;
             if(released)finish();else show(position(x));
             return;
           }
         }while(performance.now()<deadline);
-        channel.port2.postMessage(null);
+        work.port2.postMessage(null);
       };
-      const frame=view.requestAnimationFrame(()=>channel.port2.postMessage(null));
+      const frame=view.requestAnimationFrame(()=>work.port2.postMessage(null));
       signal.addEventListener('abort',()=>{
         view.cancelAnimationFrame(frame);
-        channel.port1.close();channel.port2.close();
+        work.port1.close();work.port2.close();
       },{once:true});
     };
     show(initial);
@@ -129,14 +143,14 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
     edge.addEventListener('pointermove',e=>{
       if(e.pointerId!==id||released)return;
       e.stopPropagation();
-      x=e.clientX;
+      point(e.clientX);
       const next=position(x);
       if(next!==value)show(next);
       if(next!==initial)prepare();
     },{signal});
     edge.addEventListener('pointerup',e=>{
       if(e.pointerId!==id||released)return;
-      released=true;x=e.clientX;
+      released=true;point(e.clientX);
       if(bounds||position(x)===initial)return finish();
       show(position(x));prepare();
     },{signal});

@@ -918,7 +918,7 @@ export function frameContentWidth(definition:Definition,at:Ref):number{
 
 // A cell or layout column stacks these children. Only the widest child sets its minimum.
 function contentMinimum(fragment:Fragment,ids:string[],existingWidth:number,ctx?:WidthContext){
-  let width=editableWidthStep,reason='พื้นที่สำหรับเนื้อหา';
+  let width=editableWidthStep,floor=editableWidthStep,reason='พื้นที่สำหรับเนื้อหา';
   for(const id of ids){
     const child=fragment.nodes[id];
     if(!child)return;
@@ -934,6 +934,7 @@ function contentMinimum(fragment:Fragment,ids:string[],existingWidth:number,ctx?
     }else if(child.type==='text-block'){
       const inset=props?.outline?frameInsets(legacyFrameGeometry(child)).horizontal:0;
       const text=ctx?paragraphContentWidth(ctx,child):0;
+      floor=Math.max(floor,inset+editableWidthStep);
       required=Math.max(inset+editableWidthStep,Math.min(existingWidth,inset+text));
       label=text?'ข้อความใน'+(props?.outline?'กรอบ':'ช่อง'):'ขอบในของกรอบข้อความ';
     }else if(child.type==='line'||child.type==='image'){
@@ -943,7 +944,17 @@ function contentMinimum(fragment:Fragment,ids:string[],existingWidth:number,ctx?
     if(!Number.isFinite(required))return;
     if(required>width){width=required;reason=label;}
   }
-  return {width,reason};
+  return {width,reason,floor};
+}
+
+// For plain text cells the natural minimum can exceed today's track width.
+// Keep it uncapped so growing a track cannot make a later shrink lose text.
+export function windowCellMinimum(fragment:Fragment,cell:DocNode,ctx:WidthContext){
+  if(cell.type!=='table-cell'||!cell.childIds||cell.childIds.some(id=>fragment.nodes[id]?.type!=='text-block'))return;
+  const pad=widthPoints(cell.props?.padding?.left,defaultCellPadding)+widthPoints(cell.props?.padding?.right,defaultCellPadding);
+  const content=contentMinimum(fragment,cell.childIds,Infinity,ctx);
+  if(!content||!Number.isFinite(pad))return;
+  return {natural:pad+content.width,floor:pad+content.floor};
 }
 
 const sumWidths=(widths:number[])=>widths.reduce((sum,width)=>sum+width,0);

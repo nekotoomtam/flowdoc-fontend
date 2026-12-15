@@ -12,6 +12,7 @@ import {displayParagraphPart,mountWordParagraph} from './editor-word-paragraph';
 import {mountColumnEdges} from './editor-column-edges';
 import {pickTableSize} from './editor-table-picker';
 import {newTableWidth,paperTableMetrics} from './editor-structure';
+import {editedWindowCell,registerWindowTable,resizeWindowPair,windowGrid} from './editor-window-divider';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
 import {mountRowGrips} from './editor-table-rows';
 import {PaperWindows,inUse,rowThreshold,windowRows} from './editor-paper-window';
@@ -1277,6 +1278,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         release:releasePaperSubtree
       }):undefined;
       if(range){
+        registerWindowTable(draft.definition,item.ref,item.node!);
         // The selected table attaches its keyboard divider controls to the first row.
         paperWindows!.onReveal(item,table,()=>range.ensure(0));
       }else for(let i=0;i<rows.length;i++)body.append(drawRow(i));
@@ -1931,12 +1933,26 @@ function measureSelectedStructure(item:Outline){
   const selected=item.type==='table'?table:Array.from(table.rows).find(row=>row.dataset.rowRef===refKey(item.ref));
   if(!selected)return;
   const tableItem=item.type==='table'?item:item.parent;
-  const independent=paperAuthoring&&tableItem&&plainBodyTable(draft.definition,tableItem.ref);
-  const metrics=independent&&tableItem&&item.type==='table'&&paperTableMetrics(draft.definition,tableItem.ref);
-  const widths=metrics&&widthMenu(item.ref,metrics,tablePositionEnabled,change=>{
-    if(selection===item&&canUsePaperCommands())tryStage(change);
-  });
-  if(widths)q('row-measure-result').after(widths);
+  const windowed=tableItem&&windowGrid(draft.definition,tableItem.ref);
+  const independent=paperAuthoring&&tableItem&&(windowed??plainBodyTable(draft.definition,tableItem.ref));
+  let widths:HTMLElement|undefined;
+  function mountWidths(){
+    if(widths||!independent||item.type!=='table')return;
+    const plan=paperTableMetrics(draft.definition,item.ref);
+    if(!plan)return;
+    widths=widthMenu(item.ref,plan,tablePositionEnabled,change=>{
+      if(selection===item&&canUsePaperCommands())tryStage(change);
+    });
+    q('row-measure-result').after(widths);
+    return plan;
+  }
+  const openWidths=(event:Event)=>{if((event as ToggleEvent).newState==='open')mountWidths();};
+  // The standalone restore button only needs the total. Compute content
+  // minima for the other columns when the user actually opens the menu.
+  if(windowed)tools.addEventListener('beforetoggle',openWidths);
+  const metrics=windowed&&item.type==='table'
+    ?{total:tableGeometry(windowed.table).total,available:newTableWidth(draft.definition,item.ref)}
+    :mountWidths();
   const restore=metrics&&metrics.total<metrics.available-1e-7&&element('button','↔ 100%');
   if(restore){
     restore.type='button';
@@ -1979,7 +1995,7 @@ function measureSelectedStructure(item:Outline){
       const rowSelected=item.type==='table-row';
       const owner=rowSelected?item.parent:item;
       const append=q<HTMLButtonElement>('row-append');
-      append.hidden=!owner||!canAddPlainRows(draft.definition,owner.ref);
+      append.hidden=!owner||(!windowed&&!canAddPlainRows(draft.definition,owner.ref));
       append.onclick=()=>{if(owner&&canUsePaperCommands())tryStage(independent
         ?{kind:'paper-table',at:owner.ref,action:'append-row'}:{kind:'node',at:owner.ref,type:'table-row'});};
       const adjust=q<HTMLButtonElement>('row-measure-edit');
@@ -1990,7 +2006,7 @@ function measureSelectedStructure(item:Outline){
       tableActions.textContent=rowSelected?'จัดแถว ▾':'จัดตาราง ▾';
       tableActions.title=label.textContent;
       const column=q<HTMLButtonElement>('table-append-column');
-      column.hidden=!owner||!canAppendColumn(draft.definition,owner.ref)||
+      column.hidden=!owner||(!windowed&&!canAppendColumn(draft.definition,owner.ref))||
         (paperAuthoring&&!owner.ref.band&&!owner.ref.formatId&&!independent);
       column.disabled=isSaving||hasConflict;
       column.onclick=()=>{if(owner&&canUsePaperCommands())tryStage(independent
@@ -2010,6 +2026,7 @@ function measureSelectedStructure(item:Outline){
   for(const node of [sheet,wrapper,table,...(table.hasAttribute('data-windowed')?[selected]:table.rows)])observer.observe(node);
   update();
   stopStructureRuler=()=>{
+    tools.removeEventListener('beforetoggle',openWidths);
     observer.disconnect();selected.classList.remove('ruler-target');ruler.remove();
     if(widths)widths.remove();
     if(restore)restore.remove();
@@ -2457,7 +2474,9 @@ function stage(change:Change,recordUndo=true){
     });
     return;
   }
-  const result=applyStructureChange(draft.definition,change);
+  if(change.kind==='table-divider'&&liveLine?.view.composing)return;
+  const resized=change.kind==='table-divider'?resizeWindowPair(draft.definition,change):undefined;
+  const result=resized??applyStructureChange(draft.definition,change);
   const directResize=change.kind==='table-divider'&&change.frameOwner&&!change.header&&refKey(change.cell)===refKey(change.at)
     ||change.kind==='paper-table'&&change.action==='resize';
   const targetId=change.kind==='reorder'?change.targetId:undefined;
@@ -2538,6 +2557,7 @@ function stageTypedRuns(ref:Ref,parts:Inline[]){
   rememberStructureEdit();
   // Old definitions are undo and save snapshots. Copy the path to this node only.
   const nextNode={...node,children:parts};
+  const previous=draft.definition;
   const nextFragment={...fragment,nodes:{...fragment.nodes,[node.id]:nextNode}};
   if(format&&ref.formatId){
     const areaFormats={...draft.definition.areaFormats,[ref.formatId]:{...format,fragment:nextFragment}};
@@ -2547,6 +2567,9 @@ function stageTypedRuns(ref:Ref,parts:Inline[]){
       {...section,source:{...section.source,fragment:nextFragment}};
     draft={...draft,definition:{...draft.definition,sections:draft.definition.sections.map(s=>s===section?nextSection:s)}};
   }
+  const cell=paragraph.parent,row=cell?.parent,table=row?.parent;
+  if(cell?.type==='table-cell'&&row?.type==='table-row'&&row.rowIndex!==undefined&&table?.type==='table')
+    editedWindowCell(previous,draft.definition,table.ref,row.rowIndex,cell.id,node.id);
   if(first||preview||trialBase||pendingPreview||authoritativePreview)cancelPreview();
   if(emptyTransition){
     // Literal children are represented by their paragraph in the tree. Its paper copy
@@ -2662,7 +2685,10 @@ function tableProjection(section:Section,selected:Outline,action:string){
   // to the new widths so the next gesture starts at the displayed divider.
   const edges=block?.querySelector<HTMLElement>(':scope > .paper-table-edges');
   if(node?.type!=='table'||!block||!table?.isConnected||!columns||!edges||
-    table.hasAttribute('data-windowed')||columns.children.length!==node.columns?.length||table.rows.length!==node.rowIds?.length)return;
+    columns.children.length!==node.columns?.length)return;
+  if(table.hasAttribute('data-windowed')){
+    if(action!=='table-divider'||node.rowIds!==item.node?.rowIds)return;
+  }else if(table.rows.length!==node.rowIds?.length)return;
   const project=action==='reorder'?rowProjection(table,item,selected,node):undefined;
   if(action==='reorder'&&!project)return;
   return ()=>{
@@ -2716,7 +2742,8 @@ function blockProjection(section:Section,selected:Outline,targetId:string){
 
 function stagePaperChange(definition:Definition,at:Ref,action:string,recordUndo:boolean,targetId?:string){
   if(!paperAuthoring||!canUsePaperCommands()||readLost||formatWorkspace||frameParentLayer||
-    editingTransaction||literalEdit||liveHost||dropCells.size||!at.nodeId||at.band||at.formatId||at.part)return false;
+    editingTransaction||literalEdit||liveHost&&!(action==='table-divider'&&windowGrid(definition,at))||
+    dropCells.size||!at.nodeId||at.band||at.formatId||at.part)return false;
   const selected=outlines.get(refKey(at));
   const section=definition.sections.find(s=>s.id===at.sectionId);
   if(!selected||!section)return false;
@@ -4038,7 +4065,7 @@ function showActions(item:Outline){
     const editable=item.children.filter(child=>child.inline?.type==='text');
     if(editable.length===1)add('แก้ข้อความ',()=>openInlineEditor(editable[0]),'edit',false);
   }
-  const plainRows=item.type==='table'&&canAddPlainRows(draft.definition,at);
+  const plainRows=item.type==='table'&&(!!windowGrid(draft.definition,at)||canAddPlainRows(draft.definition,at));
   if(item.type==='table'&&!plainRows&&creationMode()&&at.formatId){
     add('จัดแถวและกฎการวนใน Format',()=>editPart({sectionId:at.sectionId,formatId:at.formatId},'format','จัดแถว · '+item.label,item.id),'add',false);
   }
@@ -5146,7 +5173,7 @@ function liveDividerLimits(at:Ref,left:number){
 }
 function mountTableDivider(selected:Outline,frameOwner=false){
   if(selected.type==='table'&&paperAuthoring&&canUsePaperCommands()){
-    const grid=plainBodyTable(draft.definition,selected.ref);
+    const grid=windowGrid(draft.definition,selected.ref)??plainBodyTable(draft.definition,selected.ref);
     const el=paperNodes.get(selected)?.closest('.definition-table')?.querySelector('table');
     if(!grid||!el?.rows[0])return;
     const {table}=grid;
@@ -5191,7 +5218,7 @@ function mountTableDivider(selected:Outline,frameOwner=false){
       for(const cell of affected)delete cell.dataset.frameOwnerColumn;
     };
   }
-  const bodyTable=paperAuthoring&&canUsePaperCommands()&&plainBodyTable(draft.definition,table.ref);
+  const bodyTable=paperAuthoring&&canUsePaperCommands()&&(windowGrid(draft.definition,table.ref)??plainBodyTable(draft.definition,table.ref));
   if(bodyTable&&groups[0].length===widths.length){
     return mountColumnEdges(td,widths,column,(left,fraction)=>tryStage({
       kind:'table-divider',at:table.ref,cell:cellRef,left,fraction,frameOwner:true

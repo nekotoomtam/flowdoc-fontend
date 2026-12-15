@@ -1,4 +1,5 @@
 import {plainBodyTable,tableDividerLimits,tableDividerSteps,widthFontRevision,type Change,type Definition,type DividerLimits,type Ref} from './editor-structure';
+import {measureWindowPair,readyWindowLimits,windowGrid} from './editor-window-divider';
 
 type DividerChange=Extract<Change,{kind:'table-divider'}>;
 
@@ -9,8 +10,6 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
   const total=widths.reduce((a,b)=>a+b,0);
   if(widths.length<2||!widths.every(w=>Number.isFinite(w)&&w>0))return;
   let offset=0;
-  // Scoped to this mounted layer and immutable editor revision only.
-  const prepared=new WeakMap<Definition,Map<number,{revision:number;bounds:DividerLimits}>>();
   for(let left=0;left<widths.length-1;left++){
     offset+=widths[left];
     const edge=document.createElement('span');
@@ -36,10 +35,7 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
       if(!grid)return;
       bounds=tableDividerLimits(grid.table,grid.fragment,left,{definition:def,at});
       if(!bounds)return;
-    }else{
-      const cached=prepared.get(def)?.get(left);
-      if(cached?.revision===revision)bounds=cached.bounds;
-    }
+    }else bounds=readyWindowLimits(def,at,left);
     const box=layer.getBoundingClientRect(),pair=widths[left]+widths[left+1];
     if(!box.width||!box.height||!pair)return;
     const origin=event.clientX,id=event.pointerId,initial=widths[left]/pair;
@@ -104,18 +100,18 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
         if(!current())return reset();
         const deadline=performance.now()+4;
         if(!scan){
-          const grid=plainBodyTable(def,at);
-          if(!grid)return reset();
-          scan=tableDividerSteps(grid.table,grid.fragment,left,{definition:def,at});
+          if(windowGrid(def,at))scan=measureWindowPair(def,at,left);
+          else{
+            const grid=plainBodyTable(def,at);
+            if(!grid)return reset();
+            scan=tableDividerSteps(grid.table,grid.fragment,left,{definition:def,at});
+          }
         }
         do{
           const result=scan.next();
           if(result.done){
             if(!result.value)return reset();
             bounds=result.value;
-            const cache=prepared.get(def)??new Map();
-            cache.set(left,{revision,bounds});
-            prepared.set(def,cache);
             if(released)finish();else show(position(x));
             return;
           }

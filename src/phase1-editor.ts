@@ -42,7 +42,7 @@ import {frameAvailableWidth,frameContentWidth,frameInsets,layoutDividerLimits,le
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
 type Draft = {sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
-type Outline = {id:string;ref:Ref;label:string;type:string;section:Section;format?:Format;children:Outline[];parent?:Outline;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
+type Outline = {id:string;ref:Ref;label:string;type:string;section:Section;format?:Format;children:Outline[];parent?:Outline;rowIndex?:number;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
 type DrawPage = {
   formMarks?:FieldMark[];
@@ -385,6 +385,7 @@ function outline(section: Section): Outline {
       const gap=node.type==='text-block'&&!node.children?.length&&node.props?.heightMode==='fixed'&&node.props.height;
       const label = areaField ?? ((inline&&!inline.trim()?'เว้นวรรค':inline) || (gap?'เว้นระยะ '+displayLength(gap):['table-row','table-cell'].includes(node.type) ? kinds[node.type]+' '+(position+1) : kinds[node.type]??node.type));
       const result: Outline = {id,ref:{...parent.ref,nodeId:id,part:undefined},label,type:node.type,section,node,format,parent,band:parent.band,children:[]};
+      if(node.type==='table-row'&&paperWindows)result.rowIndex=position;
       if (node.type==='area') {
         result.children = Object.entries(draft.definition.areaFormats??{}).filter(([,f])=>f.ownerAreaId===node.props?.areaId).map(([formatId,f])=>{
           const item: Outline = {id:formatId,ref:{sectionId:section.id,formatId},label:f.label??f.key,type:'format',section,parent:result,format:f,children:[]};
@@ -1591,7 +1592,10 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           viewport:paperViewport,
           current:()=>canUsePaperCommands()&&!literalEdit?.composing&&!liveLine?.view.composing&&
             !dropCells.size&&!paper.hasAttribute('data-placing-cell')?draft.definition:undefined,
-          targets:id=>reorderTargets(draft.definition,siblings.get(id)!.ref),
+          targets:id=>{
+            const item=siblings.get(id)!;
+            return reorderTargets(draft.definition,item.ref,ownerHint(item));
+          },
           begin:()=>{clearPaperHover();closePaperContext();layerTools.classList.add('block-moving');paper.dataset.movingNode='';},
           end:()=>{layerTools.classList.remove('block-moving');delete paper.dataset.movingNode;},
           commit:(id,{delta,target})=>{
@@ -1876,7 +1880,7 @@ function measureSelectedStructure(item:Outline){
     tableActions.after(restore);
   }
   const order=item.type==='table-row'&&paperAuthoring&&canUsePaperCommands()&&item.parent&&
-    plainBodyTable(draft.definition,item.parent.ref)?structureOrder(draft.definition,item.ref):undefined;
+    plainBodyTable(draft.definition,item.parent.ref)?structureOrder(draft.definition,item.ref,ownerHint(item)):undefined;
   for(const [id,delta,reason] of [['paper-row-up',-1,order?.up],['paper-row-down',1,order?.down]] as const){
     const move=q<HTMLButtonElement>(id);
     move.hidden=!order||order.ids.length<2;
@@ -2562,6 +2566,7 @@ function rowProjection(table:HTMLTableElement,item:Outline,row:Outline,node:DocN
     for(let i=Math.min(from,to);i<=Math.max(from,to);i++){
       const r=rows[i],tr=table.rows[i],handle=paperNodes.get(r)!,button=treeNodes.get(r);
       r.label='แถว '+(i+1);
+      if(paperWindows)r.rowIndex=i;
       tr.dataset.authoredRow=String(i+1);
       handle.setAttribute('aria-label','เลือก'+r.label);
       updatePlainText(handle,r.label);
@@ -2678,13 +2683,16 @@ function outlinePath(item:Outline){
   const labels=[item.label];for(let p=item.parent;p;p=p.parent)labels.unshift(p.label);
   return labels.join(' › ');
 }
+function ownerHint(item?:Outline){
+  return paperWindows?item:undefined;
+}
 function destinations(item:Outline){
   if(item.parent?.type==='column'&&(item.ref.band||bodyLane(item.parent))&&['text-block','image','line'].includes(item.type))
     return (item.parent.parent?.children??[]).filter(column=>column!==item.parent&&!item.node?.props?.anchorId);
   if(item.type==='area')return roots.filter(x=>x.section!==item.section);
   if(item.type==='format')return [...outlines.values()].filter(x=>x.type==='area'&&x!==item.parent);
   if(['text-block','image'].includes(item.type)&&item.parent?.type==='table-cell')
-    return (item.parent.parent?.children??[]).filter(x=>x!==item.parent&&canMoveBetweenCells(draft.definition,item.ref,x.ref));
+    return (item.parent.parent?.children??[]).filter(x=>x!==item.parent&&canMoveBetweenCells(draft.definition,item.ref,x.ref,ownerHint(item),ownerHint(x)));
   return [];
 }
 function askFormat(area:Outline){
@@ -3730,7 +3738,7 @@ function showPaperLocation(item:Outline){
     return;
   }
   const ordered=item;
-  const state=structureOrder(draft.definition,ordered.ref);
+  const state=structureOrder(draft.definition,ordered.ref,ownerHint(ordered));
   if(state?.ids.length===1&&state.up==='ถึงขอบเขตที่ย้ายได้แล้ว')return;
   if(item.type==='table-cell'&&item.parent){
     const row=item.parent;
@@ -3780,7 +3788,7 @@ function showColumnInsertActions(item:Outline){
   while(cell&&cell.type!=='table-cell')cell=cell.parent;
   const target=paperAuthoring&&cell?cell.ref:undefined;
   const tile=q('add-table-column');
-  const problem=target?tableColumnInsertProblem(draft.definition,target):undefined;
+  const problem=target?tableColumnInsertProblem(draft.definition,target,ownerHint(cell)):undefined;
   const available=!!target&&!problem;
   if(!available&&tile.getAttribute('aria-pressed')==='true')cellAdd?.cancel();
   controls.hidden=!available;
@@ -4534,7 +4542,7 @@ function hasLinkedBodyGrid(section:Outline['section']){
 function addAreaOwner(item:Outline|undefined){
   if(!item||item.ref.band||item.ref.formatId)return;
   if(item.type==='section'&&!hasLinkedBodyGrid(item.section))return item;
-  if(item.type==='table-cell'&&cellTextChildIds(draft.definition,item.ref))return item;
+  if(item.type==='table-cell'&&cellTextChildIds(draft.definition,item.ref,ownerHint(item)))return item;
 }
 function addFormatOwner(item:Outline|undefined){
   for(let owner=item;owner;owner=owner.parent){
@@ -4602,13 +4610,13 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
   textTarget(key){
     const item=outlines.get(key),ref=item?.ref;
     if(ref&&item&&bodyLane(item))return {ref,childIds:item.children.map(child=>child.id)};
-    const childIds=ref&&cellTextChildIds(draft.definition,ref);
+    const childIds=ref&&cellTextChildIds(draft.definition,ref,ownerHint(item));
     if(ref&&childIds)return {ref,childIds};
   },
   columnTarget(key){
     const cell=outlines.get(key);
     if(!cell)return {reason:'เลือกเซลล์ในตารางเนื้อหาที่รองรับ'};
-    const problem=tableColumnInsertProblem(draft.definition,cell.ref);
+    const problem=tableColumnInsertProblem(draft.definition,cell.ref,ownerHint(cell));
     if(!problem)return {at:cell.ref,label:cell.label};
     const row=cell.parent,table=row?.parent,host=cell.format??cell.band??cell.section.source;
     if(table?.type==='table'&&row&&host.repeats?.some(rule=>rule.tableId===table.id||rule.rowTemplateId===row.id)){
@@ -4630,7 +4638,7 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
       if(owner.type!=='section'||(bodyColumnsEnabled&&!nativeLayout(owner.section)))return;
     }else if(!nodeOptions(owner).some(([kind])=>kind===type))return;
     if(owner.type==='section'&&hasLinkedBodyGrid(owner.section))return;
-    if(owner.type==='table-cell'&&!cellTextChildIds(draft.definition,owner.ref))return;
+    if(owner.type==='table-cell'&&!cellTextChildIds(draft.definition,owner.ref,ownerHint(owner)))return;
     if(position){
       const anchor=owner.children.find(child=>child.ref.nodeId===position.anchor&&!child.ref.part);
       if(!anchor||(position.side==='after'&&anchor.node?.props?.verticalAlign==='bottom'))return;
@@ -4666,7 +4674,7 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
     }else if(tool==='text'){
       label=cell?'เซลล์นี้ใช้เพิ่มข้อความไม่ได้ · เลือกเซลล์เนื้อหาปกติที่ไม่ได้วนซ้ำ':q('add-cell-text').title;
     }else if(tool==='column'){
-      label=(cell&&owner&&tableColumnInsertProblem(draft.definition,owner.ref))||'ชิดขอบซ้ายหรือขวาของเซลล์ที่รองรับ';
+      label=(cell&&owner&&tableColumnInsertProblem(draft.definition,owner.ref,ownerHint(owner)))||'ชิดขอบซ้ายหรือขวาของเซลล์ที่รองรับ';
     }else if(tool==='two-columns'){
       label=owner&&hasLinkedBodyGrid(owner.section)?'เลือก Section ที่ไม่ได้ใช้แนวคอลัมน์ร่วม':
         'ชี้ตำแหน่งในเนื้อหาเพื่อเพิ่ม'+layoutLabel();
@@ -4851,7 +4859,7 @@ function explainDrop(target?:PaperDrop){
 }
 function paperDrops(item:Outline):PaperDrop[]{
   const drops:PaperDrop[]=[];
-  const order=reorderTargets(draft.definition,item.ref);
+  const order=reorderTargets(draft.definition,item.ref,ownerHint(item));
   for(const peer of item.parent?.children??roots){
     const delta=order.get(peer.id);
     if(delta)drops.push({target:peer,change:{kind:'reorder',at:item.ref,delta,targetId:peer.id},

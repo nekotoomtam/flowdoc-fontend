@@ -108,8 +108,33 @@ function resolve(def:Definition,ref:Ref){
 function children(n:DocNode){
   return n.rowIds??n.cellIds??n.childIds??n.columns?.flatMap(c=>c.childIds??[])??[];
 }
-function nodeList(f:Fragment,id:string):string[]{
+// Use the outline only to locate a candidate. All IDs and eligibility rules
+// are checked against the current fragment, including after a move or undo.
+type NodeHint={id:string;type:string;parent?:NodeHint;rowIndex?:number};
+function placement(f:Fragment,id:string,hint?:NodeHint){
+  if(!hint?.parent||hint.id!==id)return;
+  const parent=hint.parent;
+  if(['section','format','header','footer'].includes(parent.type)){
+    if(f.rootIds.includes(id))return {parent:undefined,ids:f.rootIds};
+    return;
+  }
+  // A column is an outline part. The columns node owns its child list.
+  const parentId=parent.type==='column'?parent.parent?.id:parent.id;
+  const node=parentId&&f.nodes[parentId];
+  if(!node)return;
+  const ids=node.rowIds??node.cellIds??node.childIds;
+  if(ids){
+    const index=hint.rowIndex;
+    if((index!==undefined&&ids[index]===id)||ids.includes(id))return {parent:node,ids};
+  }else{
+    const list=node.columns?.find(c=>c.childIds?.includes(id))?.childIds;
+    if(list)return {parent:node,ids:list};
+  }
+}
+function nodeList(f:Fragment,id:string,hint?:NodeHint):string[]{
   if(f.rootIds.includes(id))return f.rootIds;
+  const known=placement(f,id,hint);
+  if(known)return known.ids;
   for(const n of Object.values(f.nodes)){
     for(const list of [n.rowIds,n.cellIds,n.childIds,...(n.columns??[]).map(c=>c.childIds)]){
       if(list?.includes(id))return list;
@@ -117,7 +142,11 @@ function nodeList(f:Fragment,id:string):string[]{
   }
   return fail('node ไม่มีตำแหน่งในโครง');
 }
-function owner(f:Fragment,id:string){return Object.values(f.nodes).find(n=>children(n).includes(id));}
+function owner(f:Fragment,id:string,hint?:NodeHint){
+  const known=placement(f,id,hint);
+  if(known)return known.parent;
+  return Object.values(f.nodes).find(n=>children(n).includes(id));
+}
 function subtree(f:Fragment,node:DocNode){
   const all=new Set<string>();
   function visit(n:DocNode){if(all.has(n.id))return;all.add(n.id);for(const id of children(n))visit(f.nodes[id]);}
@@ -331,22 +360,26 @@ function removeArea(def:Definition,section:Section,n:DocNode){
 function dynamicRow(host:Host,rowId:string|undefined){
   return Boolean(host.repeats?.some(r=>r.rowTemplateId===rowId)||host.rowGroups?.some(g=>g.rowTemplateIds.some(x=>x===rowId)));
 }
-export function cellTextChildIds(definition:Definition,at:Ref):readonly string[]|undefined{
+export function cellTextChildIds(definition:Definition,at:Ref,hint?:NodeHint):readonly string[]|undefined{
   if(at.band||at.formatId||!at.nodeId)return;
   const source=definition.sections.find(section=>section.id===at.sectionId)?.source;
   const graph=source?.fragment;
   const cell=graph?.nodes[at.nodeId];
   if(!source||!graph||cell?.type!=='table-cell'||!cell.childIds
     ||(cell.props?.colSpan??1)!==1||(cell.props?.rowSpan??1)!==1)return;
-  const row=owner(graph,cell.id),table=row&&owner(graph,row.id);
+  const row=owner(graph,cell.id,hint),table=row&&owner(graph,row.id,hint?.parent);
   if(row?.type!=='table-row'||table?.type!=='table'||!graph.rootIds.includes(table.id)
-    ||table.rowIds!.indexOf(row.id)<(table.props?.headerRowCount??0)
     ||dynamicRow(source,row.id)||source.cellRepeats?.some(repeat=>repeat.cellId===cell.id))return;
+  const headers=table.props?.headerRowCount??0;
+  if(headers){
+    const index=hint?.parent?.rowIndex,ids=table.rowIds!;
+    if((index!==undefined&&ids[index]===row.id?index:ids.indexOf(row.id))<headers)return;
+  }
   return cell.childIds;
 }
 
-function canDetach(host:Host,f:Fragment,node:DocNode){
-  const parent=owner(f,node.id);
+function canDetach(host:Host,f:Fragment,node:DocNode,hint?:NodeHint){
+  const parent=node.type==='table-row'?owner(f,node.id,hint):undefined;
   if(node.type==='table-cell')fail('ย้ายหรือลบเซลล์แยกจากตารางไม่ได้');
   if(node.type==='table-row'&&parent){
     if(!plainTable(host,f,parent))fail('แถวในตารางที่วนซ้ำหรือผสานต้องแก้พร้อมกฎตาราง');
@@ -360,17 +393,17 @@ function reorder<T>(list:T[],item:T,delta:number,min=0){
   if(i<0||next<min||next>=list.length)fail('ถึงขอบเขตที่ย้ายได้แล้ว');
   [list[i],list[next]]=[list[next],list[i]];
 }
-function nodeReorder(host:Host,fragment:Fragment,node:DocNode,list:string[],delta:-1|1){
-  canDetach(host,fragment,node);
-  const parent=owner(fragment,node.id);
+function nodeReorder(host:Host,fragment:Fragment,node:DocNode,list:string[],delta:-1|1,hint?:NodeHint){
+  canDetach(host,fragment,node,hint);
+  const parent=owner(fragment,node.id,hint);
   reorder(list,node.id,delta,parent?.type==='table'?(parent.props?.headerRowCount??0):0);
   if(fragment.rootIds.includes(node.id)&&
     list.slice(0,-1).some(id=>fragment.nodes[id].props?.verticalAlign==='bottom'))
     fail('Area ท้ายหน้าต้องอยู่ท้าย Section');
 }
-export function reorderTargets(def:Definition,at:Ref){
+export function reorderTargets(def:Definition,at:Ref,hint?:NodeHint){
   const targets=new Map<string,-1|1>();
-  const state=structureOrder(def,at);
+  const state=structureOrder(def,at,hint);
   if(!state)return targets;
   const {host,fragment,node}=resolve(def,at);
   // At section level the only ordering boundary is a bottom-pinned Area.
@@ -388,7 +421,7 @@ export function reorderTargets(def:Definition,at:Ref){
   // For rows the two checks in structureOrder cover the whole body.
   // Visiting each intermediate row would validate the entire grid each time.
   if(node?.type==='table-row'&&fragment){
-    const parent=owner(fragment,node.id);
+    const parent=owner(fragment,node.id,hint);
     if(parent?.type==='table'&&state.ids===parent.rowIds){
       for(let i=parent.props?.headerRowCount??0;i<state.ids.length;i++){
         if(i<state.index&&!state.up)targets.set(state.ids[i],-1);
@@ -402,23 +435,23 @@ export function reorderTargets(def:Definition,at:Ref){
     const copy=[...state.ids];
     for(let i=state.index+delta;i>=0&&i<copy.length;i+=delta){
       const target=copy[i];
-      try{if(node&&fragment)nodeReorder(host,fragment,node,copy,delta);}
+      try{if(node&&fragment)nodeReorder(host,fragment,node,copy,delta,hint);}
       catch{break;}
       targets.set(target,delta);
     }
   }
   return targets;
 }
-export function structureOrder(definition:Definition,at:Ref){
+export function structureOrder(definition:Definition,at:Ref,hint?:NodeHint){
   if(at.part)return;
   const {node,fragment,host,format}=resolve(definition,at);
   if(!node&&(format||at.band))return;
-  const ids=node&&fragment?nodeList(fragment,node.id):definition.sections.map(section=>section.id);
+  const ids=node&&fragment?nodeList(fragment,node.id,hint):definition.sections.map(section=>section.id);
   const id=node?.id??at.sectionId;
   const check=(delta:-1|1)=>{
     try{
       const copy=[...ids];
-      if(node&&fragment)nodeReorder(host,fragment,node,copy,delta);
+      if(node&&fragment)nodeReorder(host,fragment,node,copy,delta,hint);
       else reorder(copy,id,delta);
       return '';
     }catch(error){return error instanceof Error?error.message:'จัดลำดับไม่ได้';}
@@ -635,21 +668,21 @@ function move(def:Definition,at:Ref,to:Ref,bindings?:Record<string,string>):Ref 
   const list=nodeList(f,node.id);list.splice(list.indexOf(node.id),1);toCell.childIds!.push(node.id);
   return {...to,nodeId:node.id};
 }
-function cellMoveTarget(from:ReturnType<typeof resolve>,target:ReturnType<typeof resolve>){
+function cellMoveTarget(from:ReturnType<typeof resolve>,target:ReturnType<typeof resolve>,hint?:NodeHint,toHint?:NodeHint){
   const {node,fragment:f}=from;
   if(!node||!f)return fail('เลือกกล่องข้อความหรือรูปภาพ');
   if(!['text-block','image'].includes(node.type)||from.host!==target.host||target.node?.type!=='table-cell')
     fail('ย้ายข้อความหรือภาพได้ระหว่างเซลล์ในโครงเดียวกัน');
-  const fromCell=owner(f,node.id), toCell=target.node!;
-  const row=fromCell?owner(f,fromCell.id):undefined;
-  if(fromCell?.type!=='table-cell'||toCell===fromCell||!row||owner(f,toCell.id)!==row||
+  const fromCell=owner(f,node.id,hint), toCell=target.node!;
+  const row=fromCell?owner(f,fromCell.id,hint?.parent):undefined;
+  if(fromCell?.type!=='table-cell'||toCell===fromCell||!row||owner(f,toCell.id,toHint)!==row||
     from.host.rowGroups?.some(group=>group.rowTemplateIds.includes(row.id)||group.memberRepeat.rowTemplateId===row.id||group.memberRepeat.emptyRowTemplateId===row.id)||from.host.cellRepeats?.some(r=>[fromCell.id,toCell.id].includes(r.cellId)))
     fail('เลือกเซลล์ในแถวเดียวกันที่ไม่ติดกฎกลุ่มแถวหรือการวนในเซลล์');
   canDetach(from.host,f,node);
   return toCell;
 }
-export function canMoveBetweenCells(def:Definition,at:Ref,to:Ref){
-  try{cellMoveTarget(resolve(def,at),resolve(def,to));return true;}catch{return false;}
+export function canMoveBetweenCells(def:Definition,at:Ref,to:Ref,hint?:NodeHint,toHint?:NodeHint){
+  try{cellMoveTarget(resolve(def,at),resolve(def,to),hint,toHint);return true;}catch{return false;}
 }
 function layoutLength(length:Length){
   if(!['pt','mm'].includes(length.unit)||!Number.isFinite(lengthInPoints(length))||length.value<0)fail('กรอกระยะตั้งแต่ 0 ขึ้นไป');
@@ -1018,15 +1051,15 @@ function appendTableColumn(def:Definition,table:DocNode,f:Fragment){
   }
 }
 
-function tableColumnInsertion(definition:Definition,at:Ref){
+function tableColumnInsertion(definition:Definition,at:Ref,hint?:NodeHint){
   const unsupported='แทรกคอลัมน์ข้างเซลล์ได้ในตารางเนื้อหาหนึ่งแถวแบบธรรมดา';
   if(at.band||at.formatId||at.part||!at.nodeId)return unsupported;
   const source=definition.sections.find(section=>section.id===at.sectionId)?.source;
   const fragment=source?.fragment;
   const cell=fragment?.nodes[at.nodeId];
   if(!source||!fragment||cell?.type!=='table-cell'||!cell.childIds)return unsupported;
-  const row=owner(fragment,cell.id);
-  const table=row&&owner(fragment,row.id);
+  const row=owner(fragment,cell.id,hint);
+  const table=row&&owner(fragment,row.id,hint?.parent);
   if(row?.type!=='table-row'||!row.cellIds||table?.type!=='table'||!table.columns||
      table.rowIds?.length!==1||!fragment.rootIds.includes(table.id)||(table.props?.headerRowCount??0)>0||
      source.repeats?.some(rule=>rule.tableId===table.id||rule.rowTemplateId===row.id)||
@@ -1058,8 +1091,8 @@ function tableColumnInsertion(definition:Definition,at:Ref){
   return {fragment,table,cellIds,columns,index,explicit,newWidth,originalWidth:{...width,value:width.value-newWidth.value}};
 }
 
-export function tableColumnInsertProblem(definition:Definition,at:Ref){
-  const plan=tableColumnInsertion(definition,at);
+export function tableColumnInsertProblem(definition:Definition,at:Ref,hint?:NodeHint){
+  const plan=tableColumnInsertion(definition,at,hint);
   return typeof plan==='string'?plan:undefined;
 }
 

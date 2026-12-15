@@ -1,7 +1,7 @@
 import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
 import {installMeasuredPaper} from './editor-measured-paper';
 import {mountCellAdd} from './editor-cell-add';
-import {captureDockOrigin,resetDockOrigin} from './editor-paper-dock';
+import {captureDockOrigin,paperToolFrame,resetDockOrigin} from './editor-paper-dock';
 import {canDuplicatePlainRow,plainBodyTable,cellTextChildIds,linkedColumnIssue,linkedGridFor,tableColumnInsertProblem} from './editor-structure';
 import {closeEditorEmbedSession,editorEmbedSession,fetchEditorEmbed} from './editor-embed-session';
 import {reviewSubmissionStatus,type ReviewSubmission} from './editor-review-submissions';
@@ -832,6 +832,7 @@ function setTextToolsOpen(open:boolean){
   textTools.toggleAttribute('data-expanded',open);
   tagToolsToggle.setAttribute('aria-expanded',String(open));
   if(floatingTextTools)positionNodeTools();
+  if(open)nodeToolFrame?.flush();
   floatingTextTools?.refresh();
 }
 const tagToolsToggle=button('เครื่องมือข้อความ',()=>{
@@ -4623,6 +4624,7 @@ function selectPaperLayer(target:Outline,focus:HTMLButtonElement){
     const item=outlines.get(ref);
     if(item)select(item,false);
   }
+  nodeToolFrame?.flush();
   (focus.hidden?layerChoice:focus).focus({preventScroll:true});
 }
 const parentChoice=button('',()=>{
@@ -4805,8 +4807,16 @@ function paperFrame(control:HTMLElement){
   if(control.matches('.definition-marker,.definition-control,.ProseMirror'))return control.closest<HTMLElement>('.definition-block')??control;
   return control;
 }
+// Opt-in for the 5100 comparison. The regular route keeps synchronous placement.
+const nodeToolFrame=paperAuthoring&&editorQuery.get('nodeTools')==='frame'
+  ?paperToolFrame(placeNodeTools):undefined;
+let paperViewportVisible=true;
 function positionNodeTools(){
-  if(!anchor?.isConnected||!workspace.offsetWidth){
+  placeNodeTools(!!nodeToolFrame);
+}
+function placeNodeTools(defer=false){
+  if(!anchor?.isConnected||(defer ? editor.hidden||!paperViewportVisible : !workspace.offsetWidth)){
+    nodeToolFrame?.cancel();
     layerTools.hidden=true;
     paperSelectionCaption.hidden=true;
     return;
@@ -4815,6 +4825,12 @@ function positionNodeTools(){
   const compactSection=selection?.type==='section'&&!!anchor.closest('.canvas-drawer-stage')&&window.matchMedia('(max-width:800px)').matches;
   const inspectingText=paperAuthoring&&!textTools.hidden;
   const docked=(paperAuthoring&&selection?.type==='table')||!tableScope.choice.hidden||inspectingText||compactSection||selection?.type==='area'||(!!anchor.closest('td')&&!!editableParagraph(selection));
+  // The dock is in normal flow. Update it immediately without measuring the paper.
+  if(defer&&!docked){
+    nodeToolFrame!.request();
+    return;
+  }
+  nodeToolFrame?.cancel();
   const parent=docked?(paperAuthoring?paperNodeDock:q('paper-edit-tools')):workspace;
   if(layerTools.parentElement!==parent)parent.append(layerTools);
   layerTools.classList.toggle('docked',docked);
@@ -5128,6 +5144,7 @@ function startPaperMove(){
   const host=box.format??box.band??box.section.source;
   const repeat=row&&host.repeats?.some(rule=>rule.rowTemplateId===row.id);
   grip.textContent='⠿ '+box.label+(repeat?' · ทุกแถวที่วนซ้ำ':'');layerChoice.disabled=parentChoice.disabled=true;positionNodeTools();
+  nodeToolFrame?.flush();
 }
 function placePaperBox(cell?:HTMLElement){
   const target=cell&&dropCells.get(cell),source=dragBox;
@@ -5214,7 +5231,7 @@ paper.addEventListener('click',e=>{
 document.addEventListener('keydown',e=>{
   if((e.key==='Enter'||e.key===' ')&&e.target instanceof HTMLElement&&dropCells.has(e.target)){
     const blocked=dropCells.get(e.target)?.blocked;
-    e.preventDefault();placePaperBox(e.target);if(!blocked)grip.focus({preventScroll:true});return;
+    e.preventDefault();placePaperBox(e.target);nodeToolFrame?.flush();if(!blocked)grip.focus({preventScroll:true});return;
   }
   if(e.key==='Escape'&&!columnMenu.hidden&&!document.querySelector('dialog[open]')){
     columnMenu.hidden=true;columnEdit.setAttribute('aria-expanded','false');columnEdit.focus();
@@ -5224,7 +5241,10 @@ document.addEventListener('keydown',e=>{
   }
 });
 paperViewport.addEventListener('scroll',positionNodeTools,{passive:true});
-new ResizeObserver(()=>{positionNodeTools();positionPaperContext();}).observe(paperViewport);
+new ResizeObserver(([entry])=>{
+  paperViewportVisible=entry.contentRect.width>0;
+  positionNodeTools();positionPaperContext();
+}).observe(paperViewport);
 function sizeWorkspace(){
   if(!workspace.offsetWidth)return;
   const top=Math.round(editor.getBoundingClientRect().top+window.scrollY);

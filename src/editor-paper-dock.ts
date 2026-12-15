@@ -1,6 +1,33 @@
 // Panel changes are not zoom commands. Preserve the paper's screen origin,
 // except where the new viewport hides the item being edited.
 type Horizontal = {left:number;right:number};
+
+// Only geometry can wait. A new selection may dock the toolbar or need focus
+// before the next paint, so never retain a node or its rectangle in the queue.
+export function paperToolFrame(place:()=>void,clock:Pick<Window,'requestAnimationFrame'|'cancelAnimationFrame'>=window){
+  let pending:number|undefined;
+  function cancel(){
+    if(pending===undefined)return;
+    clock.cancelAnimationFrame(pending);
+    pending=undefined;
+  }
+  return {
+    request(){
+      if(pending!==undefined)return;
+      pending=clock.requestAnimationFrame(()=>{
+        pending=undefined;
+        place();
+      });
+    },
+    flush(){
+      if(pending===undefined)return;
+      cancel();
+      place();
+    },
+    cancel
+  };
+}
+
 export function dockShift(view:Horizontal,previous:Horizontal,selection?:Horizontal){
   if(!selection || selection.right<=previous.left || selection.left>=previous.right)return 0;
   const left=Math.max(previous.left,selection.left),right=Math.min(previous.right,selection.right);

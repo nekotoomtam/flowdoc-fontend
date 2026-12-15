@@ -3,7 +3,46 @@ import test from 'node:test';
 import {build} from 'esbuild';
 
 const built=await build({entryPoints:['src/editor-paper-dock.ts'],bundle:true,format:'esm',platform:'node',write:false});
-const {dockShift}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
+const {dockShift,paperToolFrame}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
+
+function frameClock(){
+  const pending=new Map();
+  let id=0;
+  return {
+    requestAnimationFrame(cb){pending.set(id,cb);return id++;},
+    cancelAnimationFrame(id){pending.delete(id);},
+    size:()=>pending.size,
+    tick(){const work=[...pending.values()];pending.clear();for(const cb of work)cb();}
+  };
+}
+test('rapid selections and scroll share one placement with the latest anchor',()=>{
+  const clock=frameClock(),seen=[];
+  let anchor='first';
+  const frame=paperToolFrame(()=>seen.push(anchor),clock);
+  frame.request();anchor='last';
+  for(let i=0;i<30;i++)frame.request();
+  assert.equal(clock.size(),1);
+  clock.tick();clock.tick();
+  assert.deepEqual(seen,['last']);
+});
+test('docking cancels a pending position and keyboard focus can flush once',()=>{
+  const clock=frameClock();
+  let count=0;
+  const frame=paperToolFrame(()=>count++,clock);
+  frame.request();frame.cancel();clock.tick();
+  assert.equal(count,0);
+  frame.request();frame.flush();frame.flush();
+  assert.equal(count,1);
+  assert.equal(clock.size(),0);
+  clock.tick();assert.equal(count,1);
+});
+test('an invalidation during placement is measured on the next frame',()=>{
+  const clock=frameClock();
+  let count=0;
+  const frame=paperToolFrame(()=>{if(++count===1)frame.request();},clock);
+  frame.request();clock.tick();assert.equal(count,1);
+  clock.tick();assert.equal(count,2);
+});
 const wide={left:8,right:1500},leftPanel={left:252,right:1500},both={left:252,right:1220};
 test('extra space never moves the selection and visible targets stay put',()=>{
   assert.equal(dockShift(wide,leftPanel,{left:300,right:400}),0);

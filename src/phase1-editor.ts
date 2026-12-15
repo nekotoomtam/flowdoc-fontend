@@ -13,6 +13,8 @@ import {mountColumnEdges} from './editor-column-edges';
 import {pickTableSize} from './editor-table-picker';
 import {newTableWidth,paperTableMetrics} from './editor-structure';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
+import {mountRowGrips} from './editor-table-rows';
+import './editor-table-rows.css';
 import {mountFrameResize,paperFrameSelector} from './editor-frame-resize';
 import {treeIcon} from './editor-tree-icon';
 import {addBand,addVariable,sumSources,applyPart,canEditSectionContent,changePage,newDefinition,partValue,settings} from './editor-creation';
@@ -1170,6 +1172,29 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       }
       if(paperAuthoring&&!paperOnly&&!draft.readOnly&&plainBodyTable(draft.definition,item.ref)){
         block.append(paperTableControls(block,table,item,geometry));
+        const headers=props?.headerRowCount??0;
+        if(table.rows.length-headers>=2){
+          for(const row of item.children.slice(headers)){
+            if(row.type!=='table-row'||row.node?.props?.anchorId)continue;
+            const handle=paperNodes.get(row);
+            if(!handle)continue;
+            handle.dataset.rowGrip='';
+            handle.title='ลากย้ายทั้งแถว หรือคลิกเพื่อเลือกแถว';
+            handle.setAttribute('aria-description',handle.title);
+          }
+          mountRowGrips(table,{
+            viewport:paperViewport,headers,
+            current:()=>canUsePaperCommands()&&!literalEdit?.composing&&!dropCells.size&&
+              !paper.matches('[data-placing-cell],[data-moving-node]')&&!block.lastElementChild?.matches('[data-sizing],[data-dividing]')
+              ?draft.definition:undefined,
+            begin:()=>{clearPaperHover();closePaperContext();},
+            move:(from,to)=>{
+              const rows=item.node!.rowIds!;
+              if(!canUsePaperCommands()||!finishPaperLiteral(true))return;
+              tryStage({kind:'reorder',at:{...item.ref,nodeId:rows[from]},delta:to>from?1:-1,targetId:rows[to]});
+            },
+          });
+        }
       }
     }else if(item.type==='text-block'){
       block.classList.add('definition-text');
@@ -2243,7 +2268,8 @@ function stage(change:Change,recordUndo=true){
   const result=applyStructureChange(draft.definition,change);
   const directResize=change.kind==='table-divider'&&change.frameOwner&&!change.header&&refKey(change.cell)===refKey(change.at)
     ||change.kind==='paper-table'&&change.action==='resize';
-  if(directResize&&stageTableSize(result.definition,result.selection,change.kind,recordUndo))return;
+  const rowMove=change.kind==='reorder'&&change.targetId&&outlines.get(refKey(change.at))?.type==='table-row';
+  if((directResize||rowMove)&&stagePaperTable(result.definition,result.selection,change.kind,recordUndo))return;
   if(change.kind==='format'&&formatWorkspace){
     formatWorkspace=result.selection;
     sectionSheets.clear();paperNodes.clear();
@@ -2402,15 +2428,43 @@ function updatePlainText(el:Element,text:string){
     if(child.data!==text)child.data=text;
   }else if(el.textContent!==text)el.textContent=text;
 }
-// Only a root table's widths and offset changed. Keep the rows, caret targets
-// and tree connected. All validation and undo snapshots still use the model.
-function stageTableSize(definition:Definition,at:Ref,action:string,recordUndo:boolean){
+// Reuse existing rows for a simple body reorder. Row-specific content follows
+// its ID while position labels in both the paper and the tree follow the slot.
+function rowProjection(table:HTMLTableElement,item:Outline,row:Outline,node:DocNode){
+  const rows=item.children,from=rows.indexOf(row),to=node.rowIds!.indexOf(row.id);
+  // Edge-specific borders depend on position. Let the full renderer repaint those.
+  if(node.props?.borders||node.props?.borderStyle||rows.length!==table.rows.length||
+    from<0||to<0||from===to||rows.some((r,i)=>r.type!=='table-row'||table.rows[i].dataset.rowRef!==refKey(r.ref)))return;
+  const source=table.rows[from],target=table.rows[to];
+  const branch=treeNodes.get(row)?.closest('li'),destination=treeNodes.get(rows[to])?.closest('li');
+  if(!!branch!==!!destination)return;
+  return ()=>{
+    if(from<to){target.after(source);if(branch)destination!.after(branch);}
+    else{target.before(source);if(branch)destination!.before(branch);}
+    rows.splice(from,1);rows.splice(to,0,row);
+    for(let i=Math.min(from,to);i<=Math.max(from,to);i++){
+      const r=rows[i],tr=table.rows[i],handle=paperNodes.get(r)!,button=treeNodes.get(r);
+      r.label='แถว '+(i+1);
+      tr.dataset.authoredRow=String(i+1);
+      handle.setAttribute('aria-label','เลือก'+r.label);
+      updatePlainText(handle,r.label);
+      if(button){
+        updatePlainText(button.children[1],r.label);
+        button.title=r.label+' · แถว';
+        button.previousElementSibling?.setAttribute('aria-label','ขยายหรือยุบ '+r.label);
+      }
+    }
+  };
+}
+// Both operations still validate and snapshot the model before changing paper.
+function stagePaperTable(definition:Definition,at:Ref,action:string,recordUndo:boolean){
   if(!paperAuthoring||!canUsePaperCommands()||readLost||formatWorkspace||frameParentLayer||
     editingTransaction||literalEdit||liveHost||dropCells.size||!at.nodeId||at.band||at.formatId||at.part)return false;
-  const item=outlines.get(refKey(at));
-  if(item?.type!=='table'||item.parent?.type!=='section')return false;
+  const selected=outlines.get(refKey(at));
+  const item=action==='reorder'?selected?.parent:selected;
+  if(!selected||item?.type!=='table'||item.parent?.type!=='section')return false;
   const section=definition.sections.find(s=>s.id===at.sectionId);
-  const node=section?.source.fragment?.nodes[at.nodeId];
+  const node=section?.source.fragment?.nodes[item.id];
   const block=paperNodes.get(item)?.closest<HTMLElement>('.definition-table');
   const table=block?.querySelector<HTMLTableElement>(':scope > table');
   const columns=table?.querySelector<HTMLTableColElement>(':scope > colgroup');
@@ -2419,6 +2473,8 @@ function stageTableSize(definition:Definition,at:Ref,action:string,recordUndo:bo
   const edges=block?.querySelector<HTMLElement>(':scope > .paper-table-edges');
   if(!section||node?.type!=='table'||!block||!table?.isConnected||!columns||!edges||
     columns.children.length!==node.columns?.length||table.rows.length!==node.rowIds?.length)return false;
+  const project=action==='reorder'?rowProjection(table,item,selected,node):undefined;
+  if(action==='reorder'&&!project)return false;
 
   const started=performance.now();
   if(recordUndo)rememberStructureEdit();
@@ -2431,9 +2487,12 @@ function stageTableSize(definition:Definition,at:Ref,action:string,recordUndo:bo
   editedOutlineSections.add(section.id);
   for(const entry of outlines.values())if(entry.section.id===section.id)entry.section=section;
   item.node=node;
-  const geometry=sizePaperTable(block,table,columns,node);
-  edges.replaceWith(paperTableControls(block,table,item,geometry));
-  select(item,false);
+  if(project)project();
+  else{
+    const geometry=sizePaperTable(block,table,columns,node);
+    edges.replaceWith(paperTableControls(block,table,item,geometry));
+  }
+  select(selected,false);
   refreshDraftControls();
   updateMeasuredDraft(draft);
   finishStructureEdit(action,started);

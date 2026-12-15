@@ -3,7 +3,7 @@ import test from 'node:test';
 import {build} from 'esbuild';
 
 const bundled = await build({entryPoints:['src/editor-structure.ts'],bundle:true,format:'esm',platform:'node',write:false});
-const {applyStructureChange, canDuplicatePlainRow, plainBodyTable, tableDividerLimits} = await import(
+const {applyStructureChange, canDuplicatePlainRow, plainBodyTable, tableDividerLimits, reorderTargets} = await import(
   'data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64')
 );
 
@@ -116,4 +116,54 @@ test('adjust a shared divider within content limits, keeping the other columns a
   assert.throws(()=>applyStructureChange(def,{...change,fraction:limits.min/2}));
   cell.props.colSpan=2;
   assert.equal(plainBodyTable(def,at),undefined);
+});
+
+const rowBundle=await build({entryPoints:['src/editor-table-rows.ts'],bundle:true,format:'esm',platform:'node',write:false});
+const {rowDestination}=await import('data:text/javascript;base64,'+Buffer.from(rowBundle.outputFiles[0].text).toString('base64'));
+
+test('row drop respects unequal row heights, the header and both adjacent gaps',()=>{
+  const mids=[10,32,90,150,180];
+  assert.deepEqual(rowDestination(mids,1,1,162),{index:3,gap:4});
+  assert.deepEqual(rowDestination(mids,4,1,20),{index:1,gap:1});
+  assert.deepEqual(rowDestination(mids,2,0,0),{index:0,gap:0});
+  assert.deepEqual(rowDestination(mids,1,1,195),{index:4,gap:5});
+  assert.equal(rowDestination(mids,0,1,172),undefined);
+  assert.equal(rowDestination(mids,2,1,70),undefined);
+  assert.equal(rowDestination(mids,2,1,99),undefined);
+});
+
+test('a direct long row move retains cell identities and contents and reverses in one move',()=>{
+  const {def,at,copy}=fixture();
+  const full=applyStructureChange(def,copy).definition;
+  const before=structuredClone(full),ids=plainBodyTable(full,at).table.rowIds;
+  const [header,a,b,c]=ids;
+  const change={kind:'reorder',at:copy.at,delta:1,targetId:c};
+  assert.deepEqual([...reorderTargets(full,copy.at)],[[b,1],[c,1]]);
+  const result=applyStructureChange(full,change);
+  assert.deepEqual(full,before);
+  assert.deepEqual(result.selection,copy.at);
+  const expected=structuredClone(before);
+  plainBodyTable(expected,at).table.rowIds=[header,b,c,a];
+  assert.deepEqual(result.definition,expected);
+  assert.deepEqual(applyStructureChange(result.definition,{...change,delta:-1,targetId:b}).definition,full);
+  assert.throws(()=>applyStructureChange(full,{...change,delta:-1,targetId:header}));
+  assert.throws(()=>applyStructureChange(full,{...change,targetId:'outside'}));
+});
+
+test('header, anchored, merged and repeated rows cannot start a direct move',()=>{
+  for(const block of [
+    f=>{f.copy.at.nodeId=f.table.rowIds[0]},
+    f=>{f.row.props={anchorId:'link'}},
+    f=>{f.cell.props.rowSpan=2},
+    f=>{f.cell.props.colSpan=2},
+    f=>{f.source.repeats=[{tableId:f.table.id,rowTemplateId:f.row.id}]},
+    f=>{f.source.rowGroups=[{tableId:f.table.id}]},
+    f=>{f.source.cellRepeats=[{cellId:f.cell.id,childTemplateIds:[]}]}
+  ]){
+    const f=fixture();
+    block(f);
+    const before=structuredClone(f.def);
+    assert.throws(()=>applyStructureChange(f.def,{kind:'reorder',at:f.copy.at,delta:1,targetId:f.table.rowIds[2]}));
+    assert.deepEqual(f.def,before);
+  }
 });

@@ -1,0 +1,40 @@
+/* The outer resize strip ends 7px left of the table. The table selector
+   starts 33px out. Keep this grip on its own track between them. */
+body.paper-authoring #paper .definition-table td>.definition-row[data-row-grip]{
+  top:50%;right:calc(100% + 10px);transform:translateY(-50%);
+  width:20px;height:min(28px,94%);min-height:0;min-width:0;box-sizing:border-box;
+  padding:0;margin:0;border:1px solid transparent;border-radius:5px;
+  display:grid;place-items:center;font-size:0;line-height:0;touch-action:none;cursor:grab;
+  background:transparent;color:var(--muted);user-select:none
+}
+body.paper-authoring #paper:not([data-placing-cell],[data-moving-node]) .definition-table tr>td>.definition-row[data-row-grip]{
+  pointer-events:auto;opacity:.72
+}
+body.paper-authoring #paper .definition-table td>.definition-row[data-row-grip]::before{
+  content:'';width:10px;height:15px;background:radial-gradient(circle,currentColor 1.35px,transparent 1.55px) 0 0/5px 5px
+}
+body.paper-authoring #paper .definition-table tr:is(:hover,.node-selected-frame,.paper-row-source)>td>.definition-row[data-row-grip],
+body.paper-authoring #paper .definition-table td>.definition-row[data-row-grip]:focus-visible{
+  background:var(--selection);color:var(--selection-text);opacity:1
+}
+body.paper-authoring #paper .definition-table td>.definition-row[data-row-grip]:active{cursor:grabbing}
+#paper tr.paper-row-source{outline:2px dashed var(--selection-edge);outline-offset:-2px}
+#paper table.paper-row-dragging~.paper-table-edges{visibility:hidden}
+.paper-row-line,.paper-row-ghost{
+  position:fixed;left:0;top:0;z-index:50;pointer-events:none;user-select:none
+}
+.paper-row-ghost{
+  display:flex;height:36px;align-items:center;background:var(--surface);color:var(--selection-text);
+  box-shadow:0 5px 14px #18265c26,0 0 0 1px var(--selection-edge);opacity:.97;border-radius:4px;
+  font-size:16px;white-space:nowrap
+}
+.paper-row-ghost>span{padding:0 9px;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;border-right:1px solid var(--control-line)}
+.paper-row-ghost>b{position:absolute;bottom:calc(100% + 4px);padding:3px 9px;border-radius:5px;font-size:13px;background:var(--selection-edge);color:white}
+.paper-row-ghost>b.outside{
+  bottom:auto;right:calc(100% + 10px);width:max-content;max-width:110px;
+  box-sizing:border-box;text-align:center;white-space:normal
+}
+.paper-row-ghost[data-outside]{opacity:.58}
+.paper-row-line{height:3px;background:var(--selection-edge);z-index:51;box-shadow:0 0 0 1px var(--surface)}
+.paper-row-line::before,.paper-row-line::after{content:'';position:absolute;top:-3px;left:-4px;width:9px;height:9px;border-radius:50%;background:inherit}
+.paper-row-line::after{left:auto;right:-4px}

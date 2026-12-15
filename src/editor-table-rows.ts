@@ -1,0 +1,138 @@
+// A gap is measured before removing the source. Both gaps touching it are no-ops.
+export function rowDestination(midpoints:number[],source:number,headers:number,y:number){
+  let lo=headers,hi=midpoints.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>>1;
+    if(y<midpoints[mid])hi=mid;
+    else lo=mid+1;
+  }
+  const index=lo>source?lo-1:lo;
+  if(index===source||source<headers||source>=midpoints.length)return;
+  return {index,gap:lo};
+}
+
+type RowHooks={
+  viewport:HTMLElement;
+  headers:number;
+  current:()=>object|undefined;
+  begin:()=>void;
+  move:(from:number,to:number)=>void;
+};
+
+// Reuse the row selectors and delegate to the table. No pointer listeners per cell.
+export function mountRowGrips(table:HTMLTableElement,hooks:RowHooks){
+  const {viewport,headers}=hooks;
+  let suppress:HTMLElement|undefined;
+  table.addEventListener('click',e=>{
+    if(e.detail&&e.target===suppress){e.preventDefault();e.stopImmediatePropagation();}
+    suppress=undefined;
+  },true);
+  table.addEventListener('pointerdown',event=>{
+    if(!event.isPrimary||event.button!==0)return;
+    suppress=undefined;
+    const grip=event.target instanceof Element?event.target.closest<HTMLButtonElement>('[data-row-grip]'):null;
+    const row=grip?.closest('tr');
+    if(!grip||!row||row.closest('table')!==table)return;
+    const model=hooks.current();
+    if(!model||row.rowIndex<headers)return;
+    const from=row.rowIndex,id=event.pointerId;
+    const listeners=new AbortController(),{signal}=listeners;
+    let x=event.clientX,y=event.clientY,frame=0;
+    let drag:ReturnType<typeof start>|undefined;
+    grip.setPointerCapture(id);
+    event.preventDefault();
+    function valid(){return table.isConnected&&hooks.current()===model&&row!.rowIndex===from;}
+    function start(){
+      hooks.begin();
+      const box=table.getBoundingClientRect();
+      const rects=Array.from(table.rows,r=>r.getBoundingClientRect());
+      const tops=rects.map(r=>r.top-box.top);
+      tops.push(rects.at(-1)!.bottom-box.top);
+      const mids=rects.map((r,i)=>tops[i]+r.height/2);
+      const line=document.createElement('div'),ghost=document.createElement('div');
+      line.className='paper-row-line';ghost.className='paper-row-ghost';
+      line.setAttribute('aria-hidden','true');ghost.setAttribute('aria-hidden','true');
+      const badge=document.createElement('b'),label=document.createTextNode('');
+      badge.append(label);ghost.append(badge);
+      if(box.left>123)badge.className='outside';
+      for(const cell of row!.cells){
+        const part=document.createElement('span');
+        part.style.width=cell.getBoundingClientRect().width+'px';
+        part.textContent=Array.from(cell.querySelectorAll('[data-author-inline]'),el=>el.textContent).join(' ').trim()||'—';
+        ghost.append(part);
+      }
+      line.style.width=ghost.style.width=box.width+'px';
+      row!.classList.add('paper-row-source');
+      table.classList.add('paper-row-dragging');
+      document.body.append(ghost,line);
+      return {line,ghost,label,tops,mids};
+    }
+    function target(){
+      const box=table.getBoundingClientRect(),view=viewport.getBoundingClientRect();
+      const rel=y-box.top;
+      const inside=x>=Math.max(view.left,box.left-44)&&x<=Math.min(view.right,box.right+8)
+        &&y>=view.top&&y<=view.bottom&&rel>=(headers?drag!.tops[headers]:-8)&&rel<=box.height+8;
+      const drop=inside?rowDestination(drag!.mids,from,headers,rel):undefined;
+      return {box,view,drop,inside};
+    }
+    function render(){
+      frame=0;
+      if(!drag||!valid())return cancel();
+      const {box,view,drop,inside}=target();
+      const {line,ghost,label,tops}=drag;
+      const caption=drop?'แถว '+(from+1)+' → '+(drop.index+1):inside?'แถว '+(from+1):'วางในตารางเดิม';
+      // Retain the text node as we cross rows. Replacing the children
+      // forces Chrome to restyle the document for every new destination.
+      if(label.data!==caption)label.data=caption;
+      ghost.toggleAttribute('data-outside',!inside);
+      ghost.style.transform='translate3d('+box.left+'px,'+(y-18)+'px,0)';
+      line.style.visibility=drop?'visible':'hidden';
+      if(drop)line.style.transform='translate3d('+box.left+'px,'+(box.top+tops[drop.gap]-1)+'px,0)';
+      const dy=y<view.top+32?-12:y>view.bottom-32?12:0;
+      if(dy&&inside&&(dy<0?box.top+tops[headers]<view.top:box.bottom>view.bottom)){
+        const before=viewport.scrollTop;
+        viewport.scrollTop+=dy;
+        if(viewport.scrollTop!==before)schedule();
+      }
+    }
+    function schedule(){if(drag&&!frame)frame=requestAnimationFrame(render);}
+    function cancel(){
+      listeners.abort();
+      cancelAnimationFrame(frame);
+      if(drag){
+        drag.line.remove();drag.ghost.remove();row!.classList.remove('paper-row-source');
+        table.classList.remove('paper-row-dragging');
+        drag=undefined;
+      }
+      if(grip!.hasPointerCapture(id))grip!.releasePointerCapture(id);
+    }
+    grip.addEventListener('pointermove',e=>{
+      if(e.pointerId!==id)return;
+      x=e.clientX;y=e.clientY;
+      if(!drag){
+        if(Math.hypot(x-event.clientX,y-event.clientY)<5)return;
+        suppress=grip;
+        if(!valid())return cancel();
+        drag=start();
+      }
+      e.stopPropagation();
+      schedule();
+    },{signal});
+    grip.addEventListener('pointerup',e=>{
+      if(e.pointerId!==id)return;
+      x=e.clientX;y=e.clientY;
+      const drop=drag&&valid()?target().drop:undefined;
+      cancel();
+      if(drop)hooks.move(from,drop.index);
+    },{signal});
+    for(const name of ['lostpointercapture','pointercancel'] as const)
+      grip.addEventListener(name,e=>{if(e.pointerId===id)cancel();},{signal});
+    window.addEventListener('keydown',e=>{
+      if(e.key!=='Escape')return;
+      e.preventDefault();e.stopPropagation();suppress=grip;cancel();
+    },{capture:true,signal});
+    window.addEventListener('blur',cancel,{signal});
+    window.addEventListener('resize',cancel,{signal});
+    viewport.addEventListener('scroll',schedule,{signal,passive:true});
+  });
+}

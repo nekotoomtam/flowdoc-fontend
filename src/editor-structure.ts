@@ -71,6 +71,8 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'cell-outline';at:Ref;enabled:boolean}
   | {kind:'table-edges';at:Ref;styles:Partial<Record<TableEdge,StrokeStyle|'inherit'>>}
   | {kind:'table-column';at:Ref}
+  | {kind:'paper-table';at:Ref;action:'resize';percent:number}
+  | {kind:'paper-table';at:Ref;action:'fit'|'equal'|'append-column'|'append-row'}
   | {kind:'table-insert-column';at:Ref;side:'before'|'after'}
   | {kind:'area-bottom';at:Ref;bottom:boolean}
   | {kind:'repeat-row';at:Ref;scope:'local'|'section'|'global';key:string;fields?:{key:string;type:'string'|'number'|'date'}[];header:boolean}
@@ -409,7 +411,7 @@ export function tableSizeIssue(size:TableSize,available:number){
     return 'ระบุจำนวนเต็มอย่างน้อย 2 ทั้งคอลัมน์และแถว';
   if(columns*rows>tableInsertCellLimit)return 'สร้างได้ครั้งละไม่เกิน '+tableInsertCellLimit+' ช่อง · ลดจำนวนคอลัมน์หรือแถว';
   // Reserve room for text in addition to the default left and right padding.
-  const minimum=2*defaultCellPadding+12;
+  const minimum=minimumTrack;
   if(!Number.isFinite(available)||available<minimum*2)return 'พื้นที่แคบเกินไปสำหรับตาราง · ลองลดระยะขอบ';
   if(available/columns<minimum)return 'พื้นที่นี้วางได้ไม่เกิน '+Math.floor(available/minimum)+' คอลัมน์ · ลดจำนวนคอลัมน์';
 }
@@ -786,13 +788,13 @@ function measureWord(def:Definition,word:string,font:string,size:number){
   return units*size;
 }
 
-function paragraphContentWidth(ctx:WidthContext,node:DocNode){
+function paragraphContentWidth(ctx:WidthContext,node:DocNode,wholeLine=false){
   const {definition:def,at}=ctx;
   const {section,format}=resolve(def,at),band=at.band?section[at.band]:undefined;
   const baseId=node.props?.textStyleId??band?.baseTextStyleId??'';
-  let widest=0;
+  let widest=0,line=0;
   for(const inline of node.children??[]){
-    if(inline.type==='line-break')continue;
+    if(inline.type==='line-break'){line=0;continue;}
     const style=def.styles[inline.textStyleId??baseId] as WidthStyle|undefined;
     const override=inline.styleOverride;
     const size=override?.fontSizePt??widthPoints(style?.fontSize,0);
@@ -814,7 +816,13 @@ function paragraphContentWidth(ctx:WidthContext,node:DocNode){
       const sample=source?.fields[inline.key]?.default;
       if(typeof sample==='string'||typeof sample==='number')value=String(sample);
     }
-    for(const part of wordBreaks.segment(value))consider(part.segment);
+    if(wholeLine){
+      for(const [i,part] of value.split(/\r?\n/).entries()){
+        if(i)line=0;
+        line+=measureWord(def,part,font,size);
+        widest=Math.max(widest,line);
+      }
+    }else for(const part of wordBreaks.segment(value))consider(part.segment);
   }
   return Math.ceil(widest*100)/100;
 }
@@ -863,6 +871,92 @@ function contentMinimum(fragment:Fragment,ids:string[],existingWidth:number,ctx?
     if(required>width){width=required;reason=label;}
   }
   return {width,reason};
+}
+
+const sumWidths=(widths:number[])=>widths.reduce((sum,width)=>sum+width,0);
+const minimumTrack=2*defaultCellPadding+12;
+
+// Only independent body tables have the same tracks in Build, Preview and export.
+// Preserve already narrow legacy columns, but never squeeze them further.
+export function paperTableMetrics(definition:Definition,at:Ref,measureLines=false){
+  const grid=plainBodyTable(definition,at);
+  if(!grid)return;
+  const {table,fragment}=grid,available=newTableWidth(definition,at);
+  const widths=table.columns!.map(c=>widthPoints(c.width,NaN)),total=sumWidths(widths);
+  if(!Number.isFinite(available)||available<=0||!widths.every(w=>Number.isFinite(w)&&w>0))return;
+  const minimum=widths.map(w=>Math.min(w,minimumTrack)),preferred=[...minimum];
+  const ctx={definition,at};
+  for(const row of table.rowIds!){
+    for(const [index,id] of fragment.nodes[row].cellIds!.entries()){
+      const cell=fragment.nodes[id],pad=cell.props?.padding;
+      const inset=widthPoints(pad?.left,defaultCellPadding)+widthPoints(pad?.right,defaultCellPadding);
+      const content=contentMinimum(fragment,cell.childIds??[],widths[index]-inset,ctx);
+      if(!content||!Number.isFinite(inset)||inset+content.width>widths[index]+1e-7)return;
+      minimum[index]=Math.max(minimum[index],inset+content.width);
+      if(measureLines)for(const childId of cell.childIds??[]){
+        const child=fragment.nodes[childId];
+        if(child.type!=='text-block')continue;
+        const frame=child.props?.outline?frameInsets(legacyFrameGeometry(child)).horizontal:0;
+        preferred[index]=Math.max(preferred[index],inset+frame+paragraphContentWidth(ctx,child,true)+1);
+      }
+    }
+  }
+  const minTotal=Math.max(...minimum.map((m,i)=>m*total/widths[i]));
+  return {widths,total,available,minimum,minTotal,preferred:preferred.map((w,i)=>Math.max(w,minimum[i]))};
+}
+
+// Keep the original ratios until a column hits its own minimum. Redistribute
+// only the remaining space, so a wide image never steals the next cell's room.
+function fitTracks(preferred:number[],minimum:number[],total:number){
+  if(sumWidths(minimum)>total+1e-7)return fail('พื้นที่ไม่พอสำหรับคอลัมน์นี้ · ขยายตารางหรือลดเนื้อหาในช่องก่อน');
+  const widths=[...preferred];
+  let open=widths.map((_,i)=>i),free=total;
+  while(open.length){
+    const ratio=free/sumWidths(open.map(i=>preferred[i]));
+    const rest=[];
+    for(const i of open){
+      widths[i]=preferred[i]*ratio;
+      if(widths[i]<minimum[i]){
+        widths[i]=minimum[i];free-=minimum[i];
+      }else rest.push(i);
+    }
+    if(rest.length===open.length)break;
+    open=rest;
+  }
+  return widths;
+}
+
+function paperWidths(def:Definition,change:Extract<Change,{kind:'paper-table'}>){
+  const plan=paperTableMetrics(def,change.at,change.action==='fit');
+  if(!plan)return fail('ปรับได้เฉพาะตารางเนื้อหาที่ไม่มีการวนซ้ำ เซลล์ผสาน หรือแนวร่วม');
+  const {widths,total,available,minimum,preferred,minTotal}=plan;
+  if(change.action==='resize'){
+    const target=available*change.percent/100;
+    if(!Number.isFinite(target)||target<=0||target>available+1e-7)return fail('ระบุความกว้างมากกว่า 0 และไม่เกิน 100%');
+    if(target<minTotal-1e-7)return fail('เนื้อหาต้องการความกว้างอย่างน้อย '+Math.ceil(minTotal/available*1000)/10+'% · ลองปรับให้พอดีเนื้อหา');
+    return widths.map(w=>w*target/total);
+  }
+  if(change.action==='fit')return fitTracks(preferred,minimum,Math.min(available,sumWidths(preferred)));
+  if(total>available+1e-7)return fail('ตารางกว้างเกินพื้นที่ · ปรับให้พอดีเนื้อหาก่อน');
+  if(change.action==='equal'){
+    const width=total/widths.length;
+    if(minimum.some(m=>m>width+1e-7))return fail('แบ่งเท่ากันแล้วช่องแคบเกินไป · ขยายตารางก่อน');
+    return widths.map(()=>width);
+  }
+  if(change.action==='append-column')return fitTracks([...widths,total/widths.length],[...minimum,minimumTrack],total);
+  return widths;
+}
+
+function appendTableColumn(def:Definition,table:DocNode,f:Fragment){
+  const index=table.columns!.length;
+  table.columns!.push(structuredClone(table.columns![index-1]));
+  for(const id of table.rowIds!){
+    const cells=f.nodes[id].cellIds!,previous=f.nodes[cells[index-1]];
+    const t=text(def),cid=uid();
+    f.nodes[t.id]=t;
+    f.nodes[cid]={id:cid,type:'table-cell',props:previous.props?.columnIndex===undefined?{}:{columnIndex:index},childIds:[t.id]};
+    cells.push(cid);
+  }
 }
 
 function tableColumnInsertion(definition:Definition,at:Ref){
@@ -1267,16 +1361,19 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     selection={...change.at,nodeId:id};
   }else if(change.kind==='table-column'){
     if(!canAppendColumn(def,change.at))return fail('เพิ่มคอลัมน์ได้ในตารางที่มีช่องตรงกันทุกแถว');
-    const {node,fragment}=resolve(def,change.at),table=node!,f=fragment!;
-    const index=table.columns!.length;
-    table.columns!.push(structuredClone(table.columns![index-1]));
-    for(const id of table.rowIds!){
-      const cells=f.nodes[id].cellIds!,previous=f.nodes[cells[index-1]];
-      const t=text(def),cid=uid();
-      f.nodes[t.id]=t;
-      f.nodes[cid]={id:cid,type:'table-cell',props:previous.props?.columnIndex===undefined?{}:{columnIndex:index},childIds:[t.id]};
-      cells.push(cid);
+    const {node,fragment}=resolve(def,change.at);
+    appendTableColumn(def,node!,fragment!);
+    selection=change.at;
+  }else if(change.kind==='paper-table'){
+    const widths=paperWidths(def,change);
+    const {node,fragment}=resolve(def,change.at),table=node!;
+    if(change.action==='append-row'){
+      table.rowIds!.push(makeRow(def,fragment!,widths.length));
+    }else{
+      if(change.action==='append-column')appendTableColumn(def,table,fragment!);
+      widths.forEach((w,i)=>{table.columns![i].width=pt(w);});
     }
+    ensureCellContentWidth(table,fragment!);
     selection=change.at;
   }else if(change.kind==='area-bottom'){
     const {node}=resolve(def,change.at);

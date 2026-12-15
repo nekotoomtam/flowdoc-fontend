@@ -11,7 +11,8 @@ import {TextSelection} from 'prosemirror-state';
 import {displayParagraphPart,mountWordParagraph} from './editor-word-paragraph';
 import {mountColumnEdges} from './editor-column-edges';
 import {pickTableSize} from './editor-table-picker';
-import {newTableWidth} from './editor-structure';
+import {newTableWidth,paperTableMetrics} from './editor-structure';
+import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
 import {mountFrameResize,paperFrameSelector} from './editor-frame-resize';
 import {treeIcon} from './editor-tree-icon';
 import {addBand,addVariable,sumSources,applyPart,canEditSectionContent,changePage,newDefinition,partValue,settings} from './editor-creation';
@@ -1146,6 +1147,11 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         }
         body.append(tr);
       }
+      if(paperAuthoring&&!paperOnly&&!draft.readOnly&&plainBodyTable(draft.definition,item.ref)){
+        block.append(tableEdgesOnPaper(table,item.ref,()=>canUsePaperCommands()?draft.definition:undefined,change=>{
+          if(block.isConnected&&canUsePaperCommands()&&finishPaperLiteral(true))tryStage(change);
+        }));
+      }
     }else if(item.type==='text-block'){
       block.classList.add('definition-text');
       const direct=(paperAuthoring||creationMode())&&!draft.readOnly&&editableParagraph(item);
@@ -1697,6 +1703,24 @@ function measureSelectedStructure(item:Outline){
   if(!table||!sheet||!wrapper)return;
   const selected=item.type==='table'?table:Array.from(table.rows).find(row=>row.dataset.rowRef===refKey(item.ref));
   if(!selected)return;
+  const tableItem=item.type==='table'?item:item.parent;
+  const independent=paperAuthoring&&tableItem&&plainBodyTable(draft.definition,tableItem.ref);
+  const metrics=independent&&tableItem&&item.type==='table'&&paperTableMetrics(draft.definition,tableItem.ref);
+  const widths=metrics&&widthMenu(item.ref,metrics,change=>{
+    if(selection===item&&canUsePaperCommands())tryStage(change);
+  });
+  if(widths)q('row-measure-result').after(widths);
+  const restore=metrics&&metrics.total<metrics.available-1e-7&&element('button','↔ 100%');
+  if(restore){
+    restore.type='button';
+    restore.className='table-restore-width';
+    restore.title='ขยายตารางเต็มพื้นที่เนื้อหา';
+    restore.setAttribute('aria-label',restore.title);
+    restore.onclick=()=>{
+      if(selection===item&&canUsePaperCommands())tryStage({kind:'paper-table',at:item.ref,action:'resize',percent:100});
+    };
+    tableActions.after(restore);
+  }
   const order=item.type==='table-row'&&paperAuthoring&&canUsePaperCommands()&&item.parent&&
     plainBodyTable(draft.definition,item.parent.ref)?structureOrder(draft.definition,item.ref):undefined;
   for(const [id,delta,reason] of [['paper-row-up',-1,order?.up],['paper-row-down',1,order?.down]] as const){
@@ -1729,7 +1753,8 @@ function measureSelectedStructure(item:Outline){
       const owner=rowSelected?item.parent:item;
       const append=q<HTMLButtonElement>('row-append');
       append.hidden=!owner||!canAddPlainRows(draft.definition,owner.ref);
-      append.onclick=()=>{if(owner)tryStage({kind:'node',at:owner.ref,type:'table-row'});};
+      append.onclick=()=>{if(owner&&canUsePaperCommands())tryStage(independent
+        ?{kind:'paper-table',at:owner.ref,action:'append-row'}:{kind:'node',at:owner.ref,type:'table-row'});};
       const adjust=q<HTMLButtonElement>('row-measure-edit');
       adjust.hidden=!rowSelected||!item.node?.cellIds?.length;
       append.disabled=adjust.disabled=isSaving||hasConflict;
@@ -1738,8 +1763,11 @@ function measureSelectedStructure(item:Outline){
       tableActions.textContent=rowSelected?'จัดแถว ▾':'จัดตาราง ▾';
       tableActions.title=label.textContent;
       const column=q<HTMLButtonElement>('table-append-column');
-      column.hidden=!owner||!canAppendColumn(draft.definition,owner.ref);
-      column.onclick=()=>{if(owner)tryStage({kind:'table-column',at:owner.ref});};
+      column.hidden=!owner||!canAppendColumn(draft.definition,owner.ref)||
+        (paperAuthoring&&!owner.ref.band&&!owner.ref.formatId&&!independent);
+      column.disabled=isSaving||hasConflict;
+      column.onclick=()=>{if(owner&&canUsePaperCommands())tryStage(independent
+        ?{kind:'paper-table',at:owner.ref,action:'append-column'}:{kind:'table-column',at:owner.ref});};
       const repeat=q<HTMLButtonElement>('set-row-repeat');
       const host=item.format??item.section.source;
       const rule=host.repeats?.find(r=>r.rowTemplateId===item.id);
@@ -1754,7 +1782,11 @@ function measureSelectedStructure(item:Outline){
   const observer=new ResizeObserver(update);
   for(const node of [sheet,wrapper,table,...table.rows])observer.observe(node);
   update();
-  stopStructureRuler=()=>{observer.disconnect();selected.classList.remove('ruler-target');ruler.remove();};
+  stopStructureRuler=()=>{
+    observer.disconnect();selected.classList.remove('ruler-target');ruler.remove();
+    if(widths)widths.remove();
+    if(restore)restore.remove();
+  };
 }
 function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
   if(literalEdit&&literalEdit.item!==item){
@@ -4459,7 +4491,8 @@ if(paperAuthoring){
     menu.style.maxHeight=Math.max(80,innerHeight-r.bottom-18)+'px';
   });
   menu.addEventListener('click',event=>{
-    if((event.target as Element).closest('button')&&menu.matches(':popover-open'))menu.hidePopover();
+    const target=event.target as Element;
+    if(!target.closest('.paper-table-widths')&&target.closest('button')&&menu.matches(':popover-open'))menu.hidePopover();
   });
   for(const [i,arrow] of rowArrows.entries()){
     arrow.title=i?'เลื่อนแถวลง':'เลื่อนแถวขึ้น';
@@ -4716,6 +4749,23 @@ function editColumn(item:Outline){
   del.disabled=columns.length<=1;columnMenu.append(del);
 }
 function mountTableDivider(selected:Outline,frameOwner=false){
+  if(selected.type==='table'&&paperAuthoring&&canUsePaperCommands()){
+    const grid=plainBodyTable(draft.definition,selected.ref);
+    const el=paperNodes.get(selected)?.closest('.definition-table')?.querySelector('table');
+    if(!grid||!el?.rows[0])return;
+    const {table,fragment}=grid;
+    const widths=table.columns!.map(c=>c.width?lengthInPoints(c.width):0);
+    const columns=Array.from(el.querySelectorAll<HTMLTableColElement>(':scope > colgroup > col'));
+    if(columns.length!==widths.length||widths.some(w=>w<=0))return;
+    const clear=Array.from(el.rows[0].cells).slice(0,-1).map((td,i)=>
+      mountColumnEdges(td,widths,i,(left,fraction)=>{
+        if(selection===selected&&canUsePaperCommands())tryStage({
+          kind:'table-divider',at:selected.ref,cell:selected.ref,left,fraction,frameOwner:true
+        });
+      },{columns:[columns],linked:false,rightOnly:true,
+        limits:left=>tableDividerLimits(table,fragment,left,{definition:draft.definition,at:selected.ref})}));
+    return ()=>clear.forEach(remove=>remove());
+  }
   let cell:Outline|undefined=selected;
   while(cell&&cell.type!=='table-cell')cell=cell.parent;
   const table=cell?.parent?.parent;

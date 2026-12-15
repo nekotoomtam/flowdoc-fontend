@@ -3,6 +3,7 @@ import './editor-column-feedback.css';
 
 type EdgeOptions={
   colSpan?:number;
+  rightOnly?:boolean;
   limits?:(left:number)=>DividerLimits|undefined;
   pairPoints?:(left:number)=>number;
 };
@@ -16,7 +17,7 @@ export function mountColumnEdges(frame:HTMLElement,weights:number[],selected:num
   const cleanups:(()=>void)[]=[];
   const span=options.colSpan??1;
   if(!Number.isInteger(span)||span<1||selected<0||selected+span>weights.length)return ()=>{};
-  for(const left of [selected-1,selected+span-1]){
+  for(const left of options.rightOnly?[selected+span-1]:[selected-1,selected+span-1]){
     if(left<0||left+1>=weights.length)continue;
     const bounds=options.limits?.(left);
     if(options.limits&&!bounds)continue;
@@ -123,7 +124,9 @@ export function mountColumnEdges(frame:HTMLElement,weights:number[],selected:num
       const next=limit(initial+(e.key==='ArrowLeft'?-.01:.01),width());
       if(bounds?Math.abs(next-initial)>1e-10:next!==initial){
         commit(left,next);
-        frame.ownerDocument.querySelector<HTMLElement>('.node-selected-frame>.column-resize-edge[data-edge="'+edge.dataset.edge+'"]')?.focus({preventScroll:true});
+        const selector=options.rightOnly?'.node-selected-frame>table>tbody>tr:first-child>td:nth-child('+(left+1)+')>.column-resize-edge'
+          :'.node-selected-frame>.column-resize-edge[data-edge="'+edge.dataset.edge+'"]';
+        frame.ownerDocument.querySelector<HTMLElement>(selector)?.focus({preventScroll:true});
       }else showFeedback();
     };
     edge.onfocus=()=>showFeedback();

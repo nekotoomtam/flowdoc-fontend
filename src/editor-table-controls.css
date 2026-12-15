@@ -1,0 +1,61 @@
+#row-measure-tools .paper-table-widths{
+  display:grid;gap:6px;padding:6px 3px;border-block:1px solid var(--control-line)
+}
+.paper-table-widths strong,.paper-table-widths small{padding-inline:4px}
+.paper-table-widths>div,.paper-table-widths form{display:flex;align-items:center;gap:4px;margin:0}
+#row-measure-tools .paper-table-widths>div>button{
+  flex:1;padding:4px 0;text-align:center;border:1px solid var(--control-line)
+}
+#row-measure-tools .paper-table-widths button[aria-pressed=true]{
+  background:var(--selection);color:var(--selection-text);border-color:var(--selection-edge)
+}
+.paper-table-widths input{width:78px;min-width:0;padding:3px 5px}
+#row-measure-tools .paper-table-widths form button{margin-inline-start:auto;background:var(--selection);color:var(--selection-text)}
+.paper-table-widths small[data-invalid]{color:var(--warning-text,#9d4815);font-weight:600}
+body.paper-authoring #paper:not([data-placing-cell]) .definition-table.node-selected-frame:has(>.paper-table-edges):not(.node-drop,.node-drag-source),
+body.paper-authoring #paper.show-guides:not([data-placing-cell],[data-moving-node]) .definition-table.node-hover-frame:has(>.paper-table-edges):not(.node-selected-frame){
+  outline:none
+}
+#paper .definition-table.node-selected-frame>.paper-table-edges{
+  outline:2px solid var(--selection-edge);outline-offset:2px
+}
+#paper .paper-table-edges{
+  position:absolute;inset:0 auto 0 0;z-index:8;pointer-events:none;opacity:0;
+  font:14px/1.4 sans-serif;color:var(--selection-text)
+}
+#paper:not([data-placing-cell]) .definition-table:is(:hover,.node-selected-frame)>.paper-table-edges,
+#paper:not([data-placing-cell]) .paper-table-edges:is(:focus-within,[data-sizing]){opacity:1}
+#paper .paper-table-edges button{
+  position:absolute;display:grid;place-items:center;min-width:0;min-height:0;padding:0;
+  border:1px solid var(--selection-edge);border-radius:50%;color:var(--selection-text);background:var(--surface);
+  width:24px;height:24px;font:600 18px/1 sans-serif;box-shadow:0 1px 4px #18265c20;pointer-events:none
+}
+#paper:not([data-placing-cell]) .definition-table:is(:hover,.node-selected-frame)>.paper-table-edges button,
+#paper:not([data-placing-cell]) .paper-table-edges:focus-within button{pointer-events:auto}
+#paper .paper-table-edges button:is(:hover,:focus-visible){color:white;background:var(--selection-edge)}
+#paper .paper-table-edges .append-column{left:100%;top:calc(25% - 12px)}
+#paper .paper-table-edges .append-row{left:calc(50% - 12px);top:calc(100% - 2px)}
+/* A following paragraph or table may start exactly on the bottom border.
+   Keep its text and click targets free by using the outer corner. */
+#paper .definition-table:has(~ [data-build-node])>.paper-table-edges .append-row{
+  left:calc(100% + 3px);top:calc(100% - 4px)
+}
+.node-tools.moving .table-restore-width{display:none}
+#paper .paper-table-edges .paper-table-resize{
+  cursor:ew-resize;touch-action:none;right:-7px;top:max(calc(25% + 15px),calc(72% - 13px));
+  width:14px;height:26px;border-radius:6px;color:white;background:var(--selection-edge)
+}
+#paper .paper-table-resize::after{content:'';height:12px;width:4px;box-sizing:border-box;border-inline:1px solid currentColor}
+#paper .paper-table-edges[data-sizing]{border-right:2px solid var(--selection-edge);box-sizing:border-box}
+#paper .paper-table-edges[data-sizing] button:not(.paper-table-resize){display:none}
+#paper .paper-table-edges[data-sizing=full]{border-color:var(--paper-field-edge)}
+#paper .paper-table-edges[data-sizing=min]{border-color:var(--warning-edge)}
+#paper .paper-table-edges output{
+  position:absolute;right:10px;top:calc(72% - 16px);white-space:nowrap;
+  padding:5px 9px;color:white;background:var(--selection-edge);border-radius:6px
+}
+#paper .paper-table-edges[data-space-right] output{left:calc(100% + 17px);right:auto}
+#paper .definition-table:has(>.paper-table-edges[data-sizing])::after{
+  content:'';position:absolute;right:0;top:-10px;bottom:-10px;
+  border-right:1px dashed var(--selection-edge);pointer-events:none
+}

@@ -34,6 +34,10 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
     const origin=event.clientX,id=event.pointerId,initial=widths[left]/pair;
     const start=parseFloat(edge.style.left);
     const tip=document.createElement('output');
+    // Keep the label node stable. Replacing its children on every move
+    // would schedule a rebuild of the paper's insertion points.
+    const label=document.createTextNode('');
+    tip.append(label);
     const listeners=new AbortController(),{signal}=listeners;
     const view=layer.ownerDocument.defaultView!;
     let value=initial;
@@ -47,7 +51,7 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
     function show(next:number){
       value=next;
       edge.style.left=start+(value-initial)*pair/total*100+'%';
-      tip.textContent=Number((value*pair).toFixed(1))+'  |  '+Number(((1-value)*pair).toFixed(1))+' pt';
+      label.data=Number((value*pair).toFixed(1))+'  |  '+Number(((1-value)*pair).toFixed(1))+' pt';
       edge.toggleAttribute('data-at-limit',value===min||value===max);
     }
     function position(x:number){
@@ -66,6 +70,7 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
     show(initial);
     edge.addEventListener('pointermove',e=>{
       if(e.pointerId!==id)return;
+      e.stopPropagation();
       const next=position(e.clientX);
       if(next!==value)show(next);
     },{signal});

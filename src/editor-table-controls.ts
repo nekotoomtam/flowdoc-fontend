@@ -91,6 +91,8 @@ export function tableEdgesOnPaper(table:HTMLTableElement,at:Ref,widths:number[],
   add('append-row','เพิ่มแถวที่ขอบล่าง');
   add('append-column','เพิ่มคอลัมน์ที่ขอบขวา');
   const tip=document.createElement('output'),wrapper=table.parentElement!;
+  const sizeLabel=document.createTextNode('');
+  tip.append(sizeLabel);
   const initial=table.style.width,start=wrapper.style.getPropertyValue('--table-start');
   let drag:{id:number;x:number;px:number;m:Metrics;width:number;edge:HTMLButtonElement}|undefined;
   function mount(side:'left'|'right'){
@@ -131,8 +133,8 @@ export function tableEdgesOnPaper(table:HTMLTableElement,at:Ref,widths:number[],
       layer.toggleAttribute('data-space-right',px*(m.available-width-offset)/m.available>190);
       layer.toggleAttribute('data-space-left',px*offset/m.available>190);
       layer.dataset.sizing=width===limit?'full':width===m.minTotal?'min':'free';
-      tip.textContent=dimensions(width,m.available)+(width===limit?' · สุดขอบ':width===m.minTotal?' · ต่ำสุด':'');
-      edge.setAttribute('aria-valuenow',String(compact(100*width/m.available)));tip.hidden=false;
+      sizeLabel.data=dimensions(width,m.available)+(width===limit?' · สุดขอบ':width===m.minTotal?' · ต่ำสุด':'');
+      edge.setAttribute('aria-valuenow',String(compact(100*width/m.available)));if(tip.hidden)tip.hidden=false;
     };
     edge.onfocus=()=>{if(edge.matches(':focus-visible'))metrics();};
     edge.onpointerdown=e=>{
@@ -146,7 +148,10 @@ export function tableEdgesOnPaper(table:HTMLTableElement,at:Ref,widths:number[],
       drag={id:e.pointerId,x:e.clientX,px,m,width:m.total,edge};
       layer.dataset.sizing='free';layer.dataset.activeEdge=side;
     };
-    edge.onpointermove=e=>{if(drag?.id===e.pointerId&&drag.edge===edge)paint(e.clientX-drag.x);};
+    edge.onpointermove=e=>{
+      if(drag?.id!==e.pointerId||drag.edge!==edge)return;
+      e.stopPropagation();paint(e.clientX-drag.x);
+    };
     edge.onpointerup=e=>{
       if(!drag||drag.edge!==edge||drag.id!==e.pointerId)return;
       const {m,width,x}=drag;

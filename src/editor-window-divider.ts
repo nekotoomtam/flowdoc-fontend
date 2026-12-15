@@ -1,5 +1,5 @@
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
-import {defaultCellPadding,lengthInPoints,refKey,widthFontRevision,windowCellFloor,windowCellMinimum,
+import {defaultCellPadding,lengthInPoints,refKey,widthFontRevision,windowCellFloor,windowCellMinimum,windowWidthContext,
   type Change,type Definition,type DividerLimits,type DocNode,type Ref} from './editor-structure';
 
 // One max tree per measured track. A smaller replacement must also remove
@@ -101,7 +101,7 @@ export function* measureWindowPair(definition:Definition,at:Ref,left:number,shri
   const {table,fragment,entry}=grid,rows=table.rowIds!,columns=table.columns!;
   if(!Number.isInteger(left)||left<0||left+1>=columns.length||!rows.length)return;
   if(shrink!==undefined&&shrink!==left&&shrink!==left+1)return;
-  const ctx={definition,at},revision=entry.revision;
+  const ctx=windowWidthContext(definition,at),revision=entry.revision;
   const widths=columns.map(c=>c.width?lengthInPoints(c.width):NaN);
   if(widths.some(w=>!Number.isFinite(w)||w<=0))return;
   const current=()=>revision===widthFontRevision()&&active.get(definition)?.get(refKey(at))===entry;

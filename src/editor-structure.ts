@@ -817,43 +817,79 @@ export function linkedColumnIssue(def:Definition){
   }
 }
 
-type WidthContext={definition:Definition;at:Ref};
+type WidthContext={definition:Definition;at:Ref;scan?:LiteralScan};
 type WidthStyle={fontSize?:Length;fontFamilyKey?:string;fontWeight?:string;fontStyle?:string;
   font?:{releaseId?:string;weight?:number;style?:string}};
+// Exists only while measuring windowed body cells. The generator is discarded
+// on a font revision, edit, cancellation or change of drag direction.
+type LiteralScan={style?:WidthStyle;size?:number;font?:string;labels:Map<string,number>};
+export function windowWidthContext(definition:Definition,at:Ref):WidthContext{
+  return {definition,at,scan:{labels:new Map()}};
+}
 const wordBreaks=new Intl.Segmenter('th',{granularity:'word'});
 const glyphBreaks=new Intl.Segmenter('th',{granularity:'grapheme'});
 let measureContext:CanvasRenderingContext2D|null|undefined;
-let widthCache=new WeakMap<Definition,Map<string,number>>();
+let canvasFont:string|undefined;
+let widthCache=new WeakMap<Definition,Map<string,Map<string,number>>>();
 // Literal runs survive immutable edits to neighbouring rows. Always compare
 // the resolved style and text as callers can also edit definitions in place.
 let literalWidths=new WeakMap<DocNode,{font:string;size:number;text:string;width:number}>();
 let fontRevision=0;
 export function widthFontRevision(){return fontRevision;}
 export function invalidateTextWidths(){
-  widthCache=new WeakMap();literalWidths=new WeakMap();fontRevision++;
+  widthCache=new WeakMap();literalWidths=new WeakMap();canvasFont=undefined;fontRevision++;
 }
 function measureWord(def:Definition,word:string,font:string,size:number){
   if(measureContext===undefined&&typeof document!=='undefined'){
     measureContext=document.createElement('canvas').getContext('2d');
     document.fonts?.addEventListener('loadingdone',invalidateTextWidths);
   }
-  let cache=widthCache.get(def);
-  if(!cache){cache=new Map();widthCache.set(def,cache);}
-  const key=font+'\n'+word;
-  let units=cache.get(key);
+  let faces=widthCache.get(def);
+  if(!faces){faces=new Map();widthCache.set(def,faces);}
+  let cache=faces.get(font);
+  if(!cache){cache=new Map();faces.set(font,cache);}
+  let units=cache.get(word);
   if(units===undefined){
     if(measureContext){
       // A large reference em avoids hinting and fractional-pixel rounding at small paper sizes.
-      measureContext.font=font;
+      if(canvasFont!==font){measureContext.font=font;canvasFont=font;}
       const measured=measureContext.measureText(word);
       units=(Math.max(0,measured.actualBoundingBoxLeft)+Math.max(measured.width,measured.actualBoundingBoxRight))/100;
     }else{
       // Document-only consumers have no browser font service. Reserve one em per grapheme.
       units=Array.from(glyphBreaks.segment(word)).length;
     }
-    cache.set(key,units);
+    cache.set(word,units);
   }
   return units*size;
+}
+
+function measurementFont(def:Definition,style?:WidthStyle,override?:InlineStyle){
+  const familyStyle=override?.familyStyleId?def.styles[override.familyStyleId] as WidthStyle|undefined:undefined;
+  const release=familyStyle?.font?.releaseId??style?.font?.releaseId;
+  const family=release&&typeof document!=='undefined'
+    ?document.documentElement.style.getPropertyValue('--release-'+CSS.escape(release)):'';
+  const weight=override?.bold===undefined?(style?.font?.weight??style?.fontWeight??'normal'):(override.bold?700:400);
+  const slant=override?.italic===undefined?(style?.font?.style??style?.fontStyle??'normal'):(override.italic?'italic':'normal');
+  return slant+' '+weight+' 100px '+(family?family+', ':'')+'FlowDocLab, sans-serif';
+}
+
+function scannedLiteralWidth(def:Definition,scan:LiteralScan,font:string,size:number,value:string){
+  if(/^[0-9]+$/.test(value))return measureWord(def,value,font,size);
+  // A plain space separates the word label from a final decimal token.
+  // Keep joined IDs, signs, decimal points, NBSP and punctuation intact.
+  const serial=/^([a-zA-Z\u0e01-\u0e3a\u0e40-\u0e4e ]+) ([0-9]+)$/.exec(value);
+  const label=serial?serial[1]:value;
+  let width=scan.labels.get(label);
+  if(width===undefined){
+    width=0;
+    for(const part of wordBreaks.segment(label)){
+      if(part.segment.trim())width=Math.max(width,measureWord(def,part.segment,font,size));
+    }
+    if(scan.labels.size<256&&label.length<=160)scan.labels.set(label,width);
+  }
+  // Measure the entire number: even equal-length strings can shape differently.
+  return serial?Math.max(width,measureWord(def,serial[2],font,size)):width;
 }
 
 function paragraphContentWidth(ctx:WidthContext,node:DocNode,wholeLine=false){
@@ -867,16 +903,18 @@ function paragraphContentWidth(ctx:WidthContext,node:DocNode,wholeLine=false){
     const override=inline.styleOverride;
     const size=override?.fontSizePt??widthPoints(style?.fontSize,0);
     if(size<=0)continue;
-    const familyStyle=override?.familyStyleId?def.styles[override.familyStyleId] as WidthStyle|undefined:undefined;
-    const release=familyStyle?.font?.releaseId??style?.font?.releaseId;
-    const family=release&&typeof document!=='undefined'
-      ?document.documentElement.style.getPropertyValue('--release-'+CSS.escape(release)):'';
-    const weight=override?.bold===undefined?(style?.font?.weight??style?.fontWeight??'normal'):(override.bold?700:400);
-    const slant=override?.italic===undefined?(style?.font?.style??style?.fontStyle??'normal'):(override.italic?'italic':'normal');
-    const font=slant+' '+weight+' 100px '+(family?family+', ':'')+'FlowDocLab, sans-serif';
-    const consider=(word:string)=>{if(word.trim())widest=Math.max(widest,measureWord(def,word,font,size));};
     let value=inline.text??'';
     const literal=!wholeLine&&inline.type==='text'&&node.children?.length===1;
+    const scan=literal&&!override?ctx.scan:undefined;
+    let font:string;
+    if(scan){
+      if(scan.style!==style||scan.size!==size||!scan.font){
+        scan.style=style;scan.size=size;scan.font=measurementFont(def,style);
+        scan.labels.clear();
+      }
+      font=scan.font;
+    }else font=measurementFont(def,style,override);
+    const consider=(word:string)=>{if(word.trim())widest=Math.max(widest,measureWord(def,word,font,size));};
     if(literal){
       const hit=literalWidths.get(node);
       if(hit&&hit.text===value&&hit.size===size&&hit.font===font)return hit.width;
@@ -895,7 +933,8 @@ function paragraphContentWidth(ctx:WidthContext,node:DocNode,wholeLine=false){
         line+=measureWord(def,part,font,size);
         widest=Math.max(widest,line);
       }
-    }else if(/^[0-9]+$/.test(value))consider(value);
+    }else if(scan)widest=scannedLiteralWidth(def,scan,font,size,value);
+    else if(/^[0-9]+$/.test(value))consider(value);
     else for(const part of wordBreaks.segment(value))consider(part.segment);
     if(literal)literalWidths.set(node,{font,size,text:value,width:Math.ceil(widest*100)/100});
   }

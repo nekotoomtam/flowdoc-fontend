@@ -103,6 +103,7 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
       queued=true;
       if(channel){channel.port2.postMessage(null);return;}
       const work=channel=new MessageChannel();
+      let yieldedForFonts=false;
       work.port1.onmessage=()=>{
         if(signal.aborted||bounds){queued=false;return;}
         // The very first canvas measurement can itself start a font load.
@@ -127,6 +128,23 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
             if(!result.value)return reset();
             bounds=result.value;
             if(released)finish();else show(position(x));
+            return;
+          }
+          // The first canvas batch can start a local font request. Continuing
+          // immediately would measure hundreds of rows about to be discarded.
+          // Wait once, with a cap for slow or unrelated fonts. The guide
+          // keeps following pointer moves and the revision check still applies.
+          if(windowed&&!yieldedForFonts&&view.document.fonts?.status==='loading'){
+            yieldedForFonts=true;
+            const fonts=view.document.fonts;
+            const resume=()=>{
+              view.clearTimeout(timer);
+              fonts.removeEventListener('loadingdone',resume);
+              if(!signal.aborted)work.port2.postMessage(null);
+            };
+            const timer=view.setTimeout(resume,64);
+            fonts.addEventListener('loadingdone',resume,{once:true,signal});
+            signal.addEventListener('abort',()=>view.clearTimeout(timer),{once:true});
             return;
           }
         }while(performance.now()<deadline);

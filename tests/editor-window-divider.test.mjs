@@ -4,7 +4,7 @@ import {build} from 'esbuild';
 const result=await build({stdin:{contents:"export * from './src/editor-window-divider.ts';export * from './src/editor-structure.ts';",
   resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm'});
 const {applyStructureChange,tableDividerLimits,invalidateTextWidths,registerWindowTable,windowGrid,
-  measureWindowPair,readyWindowLimits,editedWindowCell,resizeWindowPair}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
+  measureWindowPair,readyWindowLimits,editedWindowCell,resizeWindowPair,windowCellMinimum,windowWidthContext}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
 
 const at={sectionId:'s',nodeId:'t'},pt=value=>({unit:'pt',value});
 function sample(count=65){
@@ -42,6 +42,79 @@ function compare(def,left=0){
   return count;
 }
 const move=fraction=>({kind:'table-divider',at,cell:at,left:0,fraction,frameOwner:true});
+
+test('label reuse matches an independent full scan including mixed styles, bindings and ambiguous numbers',()=>{
+  const values=['สินค้า 1','สินค้า 009','สินค้า 00007','สินค้า 98','AB cd 23','สินค้า  23',
+    'ราคา ๑๒๓','รหัส001','A12B','1 000','สินค้า -120','สินค้า 1.20','ส่ง\u00a0009','กล่อง/ลัง 19',
+    '   ','','ชิ้น 2\nชิ้น 3','ทดสอบคำไทยต่อเนื่อง 4','a\u0301 9','🧰 17','สินค้า 99999999999'];
+  const {def,table,nodes}=sample(values.length+4);
+  def.styles.large={fontSize:pt(14),fontWeight:'bold'};
+  def.globalSchema.fields.code={type:'string',default:'defaultCode'};
+  for(let i=0;i<values.length;i++){
+    nodes['pa'+i].children[0].text=values[i];
+    nodes['pb'+i].children[0].text='ชื่อสินค้า '+i;
+  }
+  nodes.pb3.children[0].textStyleId='large';
+  nodes.pa2.children[0].styleOverride={bold:true,fontSizePt:12};
+  nodes.pa21.children=[{type:'field-ref',scope:'global',key:'code'}];
+  nodes.pa22.children=[{type:'text',text:'multi'},{type:'line-break'},{type:'text',text:'line'}];
+  nodes.pb23.children[0].styleOverride={italic:true,fontSizePt:11};
+  // Never let the full scan pre-populate the optimized path's per-node cache.
+  const copy=structuredClone(def),f=copy.sections[0].source.fragment;
+  const expected=tableDividerLimits(f.nodes.t,f,0,{definition:copy,at});
+  const probe=structuredClone(def),pf=probe.sections[0].source.fragment,ctx=windowWidthContext(probe,at);
+  for(const row of table.rowIds)for(const id of nodes[row].cellIds){
+    assert.deepEqual(windowCellMinimum(pf,pf.nodes[id],ctx),windowCellMinimum(f,f.nodes[id],{definition:copy,at}),id);
+  }
+  registerWindowTable(def,at,table);
+  const bounds=direction(def,0);
+  assert.equal(bounds.min,expected.min);
+  assert.equal(direction(def,1).max,expected.max);
+  const next=edit(def,0,'a','สินค้า 0000000000000000');
+  const snapshot=structuredClone(next),fragment=snapshot.sections[0].source.fragment;
+  assert.equal(direction(next,0).min,tableDividerLimits(fragment.nodes.t,fragment,0,{definition:snapshot,at}).min);
+});
+
+test('repeated labels segment once, each distinct numeric token keeps its actual ink width, and font changes reset reuse',async()=>{
+  // Isolate the private canvas so the other tests keep their document-only fallback.
+  const lib=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64')+'#canvas');
+  const {def,table,nodes}=sample(500);
+  for(let i=0;i<500;i++)nodes['pa'+i].children[0].text='สินค้า '+(i%2?'0011':'1111');
+  nodes.pa499.children[0].text='สินค้า 8888';
+  const seen=[],calls=[],fonts=[];
+  let ready,ink=800;
+  const canvas={
+    set font(v){fonts.push(v);},
+    measureText(text){
+      calls.push(text);
+      return {width:100,actualBoundingBoxLeft:5,actualBoundingBoxRight:text==='8888'?ink:200};
+    }
+  };
+  const original=globalThis.document,segment=Intl.Segmenter.prototype.segment;
+  try{
+    globalThis.document={createElement:()=>({getContext:()=>canvas}),fonts:{addEventListener:(_,f)=>{ready=f;}}};
+    Intl.Segmenter.prototype.segment=function(text){seen.push(text);return segment.call(this,text);};
+    lib.registerWindowTable(def,at,table);
+    const measure=()=>{
+      const gen=lib.measureWindowPair(def,at,0,0);
+      let r=gen.next();while(!r.done)r=gen.next();
+      return r.value.min;
+    };
+    const min=measure();
+    assert.deepEqual(seen,['สินค้า']);
+    assert.deepEqual(calls,['สินค้า','1111','0011','8888']);
+    assert.equal(fonts.length,1);
+    assert.equal(measure(),min);
+    assert.equal(calls.length,4);
+    ink=1100;ready();
+    assert.ok(measure()>min);
+    assert.equal(fonts.length,2);
+    assert.equal(calls.length,8);
+  }finally{
+    Intl.Segmenter.prototype.segment=segment;
+    if(original===undefined)delete globalThis.document;else globalThis.document=original;
+  }
+});
 
 function direction(def,shrink,left=0){
   const scan=measureWindowPair(def,at,left,shrink);

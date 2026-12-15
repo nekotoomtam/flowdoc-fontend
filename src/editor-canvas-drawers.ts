@@ -2,7 +2,7 @@ import './editor-canvas-drawers.css';
 
 type DrawerKey = 'tree'|'add'|'properties';
 type Drawer = {key:DrawerKey; panel:HTMLElement; toggle:HTMLButtonElement};
-type Dock = {paper:HTMLElement; capturePosition:()=>()=>void; focusPaper:()=>void};
+type Dock = {paper:HTMLElement; capturePosition:()=>()=>void; focusPaper:()=>void; treeVisibilityChanged:(open:boolean)=>void};
 
 /** Keep the editing surface mounted when opening or closing its tools. */
 export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTMLElement, dock:Dock) {
@@ -31,6 +31,7 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
   });
   const sideTabs=drawers.filter(({key})=>key!=='properties');
   const order:DrawerKey[] = narrow.matches ? [] : ['tree'];
+  let treeOpen=order.includes('tree');
   let lastLeft:DrawerKey='tree';
   stage.classList.add('canvas-drawer-stage','canvas-docked-stage');
   nav.classList.add('canvas-drawer-controls');
@@ -70,7 +71,10 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     fold.setAttribute('aria-label',closeLabel);
     fold.setAttribute('title',closeLabel);
     fold.setAttribute('aria-pressed',String(!last));
+    const wasOpen=treeOpen;
+    treeOpen=order.includes('tree');
     restore?.();
+    if(wasOpen!==treeOpen)dock.treeVisibilityChanged(treeOpen);
   }
   function close(key:DrawerKey, restore=false) {
     const entry = drawers.find(d=>d.key===key);
@@ -158,5 +162,5 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     event.preventDefault();
   });
   paint(true);
-  return {open,close,closeAll};
+  return {open,close,closeAll,get treeOpen(){return treeOpen;}};
 }

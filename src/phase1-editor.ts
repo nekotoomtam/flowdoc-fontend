@@ -132,6 +132,7 @@ const buildRuler=editor.querySelector<HTMLElement>('.paper-toolbar')!;
 const buildDrawers=paperAuthoring?mountCanvasDrawers(editor,q('build-panels'),buildRuler,{
   paper:q('editor-paper-panel'),
   focusPaper:focusVisiblePaperSelection,
+  treeVisibilityChanged,
   capturePosition(){
     if(!compactWorkbench.matches&&!editor.hidden&&!showingPreview&&paperViewport.clientWidth&&paper.querySelector('.definition-sheet[data-width-pt]')){
       const control=selection&&paperNodes.get(selection);
@@ -959,6 +960,39 @@ function switchFormatWorkspace(target:Outline){
 function visibleTreeRoots(){
   const focused=formatWorkspace&&outlines.get(refKey(formatWorkspace));
   return focused?[focused]:roots;
+}
+function treeActive(){
+  return !paperWindows||buildDrawers?.treeOpen;
+}
+function drawTree(){
+  const treeRoots=visibleTreeRoots();
+  showSpacingColumns.hidden=!treeRoots.some(hasSpacingColumns);
+  tree.replaceChildren(drawBranch(treeRoots));
+}
+function scrollTreeTarget(target:HTMLElement){
+  // In the docked layout the outer panel can own the scrollbar instead of #tree.
+  scrollWithin(tree,target);
+  if(paperWindows)scrollWithin(q('editor-tree-panel'),target);
+}
+function treeVisibilityChanged(open:boolean){
+  if(!paperWindows)return;
+  if(!open){
+    // Keep expansion preferences, but release both caches that own tree controls.
+    treeNodes.clear();rootRows.clear();tree.replaceChildren();
+    return;
+  }
+  if(!selection)return;
+  // The draft may have changed while folded. Use the live selection without
+  // selecting it again, so paper focus, caret and scroll stay independent.
+  const item=treeItem(selection);
+  reveal(item);
+  drawTree();
+  measuredPaper.refreshLabels();
+  const target=treeNodes.get(item);
+  if(target){
+    target.setAttribute('aria-current','true');
+    scrollTreeTarget(target);
+  }
 }
 function canUsePaperCommands(){
   return !paperOnly&&!showingPreview&&!draft.readOnly&&!isSaving&&!hasConflict&&!accessLost;
@@ -1978,11 +2012,13 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
   if(liveRef&&refKey(item.parent?.type==='text-block'?item.parent.ref:item.ref)!==refKey(liveRef))closePaperParagraph();
   selection=item;
   updateAddOwner();
-  const currentControl=treeNodes.get(treeItem(item));
-  if(!currentControl||currentControl.closest("[hidden]")){
-    reveal(treeItem(item));
-    const scroll=tree.scrollTop;
-    treeNodes.clear();rootRows.clear();tree.replaceChildren(drawBranch(visibleTreeRoots()));tree.scrollTop=scroll;
+  if(treeActive()){
+    const currentControl=treeNodes.get(treeItem(item));
+    if(!currentControl||currentControl.closest("[hidden]")){
+      reveal(treeItem(item));
+      const scroll=tree.scrollTop;
+      treeNodes.clear();rootRows.clear();tree.replaceChildren(drawBranch(visibleTreeRoots()));tree.scrollTop=scroll;
+    }
   }
   let root=item;
   const path=[root.label];
@@ -2004,7 +2040,7 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
   }
   const treeTarget=treeNodes.get(treeItem(item));
   treeTarget?.setAttribute('aria-current','true');
-  if(!measure&&treeTarget)scrollWithin(tree,treeTarget);
+  if(!measure&&treeTarget)scrollTreeTarget(treeTarget);
   if(item.ref.band){
     const key=CSS.escape(refKey(item.ref));
     for(const control of paper.querySelectorAll('[data-paper-ref="'+key+'"]'))control.setAttribute('aria-current','true');
@@ -2259,19 +2295,19 @@ function showDraft(data: Draft, keep?: Ref) {
   const requested=keep&&outlines.get(refKey(keep));
   const selected=focused&&requested?.ref.formatId!==focused.ref.formatId?focused:requested??roots[0];
   for(const [key,id] of activeFormats)if(!data.definition.areaFormats?.[id])activeFormats.delete(key);
-  reveal(treeItem(selected));
-  const scroll=tree.scrollTop;
   if(selection){
     treeNodes.get(treeItem(selection))?.removeAttribute('aria-current');
     paperNodes.get(selection)?.removeAttribute('aria-current');
   }
   selection=undefined;
-  for(const item of treeNodes.keys())if(outlines.get(refKey(item.ref))!==item)treeNodes.delete(item);
-  for(const item of rootRows.keys())if(!roots.includes(item))rootRows.delete(item);
-  const treeRoots=visibleTreeRoots();
-  showSpacingColumns.hidden=!treeRoots.some(hasSpacingColumns);
-  tree.replaceChildren(drawBranch(treeRoots));
-  tree.scrollTop=scroll;
+  if(treeActive()){
+    reveal(treeItem(selected));
+    const scroll=tree.scrollTop;
+    for(const item of treeNodes.keys())if(outlines.get(refKey(item.ref))!==item)treeNodes.delete(item);
+    for(const item of rootRows.keys())if(!roots.includes(item))rootRows.delete(item);
+    drawTree();
+    tree.scrollTop=scroll;
+  }
   const viewport=paper.parentElement!,paperScroll=viewport.scrollTop,paperScrollLeft=viewport.scrollLeft;
   for(const [root] of sectionSheets)if(!roots.includes(root))sectionSheets.delete(root);
   for(const [item] of paperNodes)if(outlines.get(refKey(item.ref))!==item)paperNodes.delete(item);

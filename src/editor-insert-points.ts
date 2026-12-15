@@ -180,11 +180,16 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
           row.onclick=event=>{if(event.target===row)button.click();};
         }
         if(!vertical&&!nested&&left<31)row.classList.add('inset');
+        if(!nested&&children[i]?.classList.contains('definition-table')){
+          const inset=left<57;
+          children[i].toggleAttribute('data-inset-trigger',inset);
+          row.classList.add('before-table');
+          if(inset)row.classList.add('inset');
+        }
         if(active?.tool==='table'){
-          const sheet=owner.closest<HTMLElement>('.definition-sheet');
           const ghost=document.createElement('span');ghost.className='paper-insert-table';
           ghost.setAttribute('aria-hidden','true');
-          if(sheet)ghost.style.width=Math.min(right-left,180*sheet.getBoundingClientRect().width/Number(sheet.dataset.widthPt))+'px';
+          ghost.style.width='100%';
           row.append(ghost);
         }
         if(button.dataset.slot===focus)restore=button;

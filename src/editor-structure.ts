@@ -43,7 +43,7 @@ export type Definition = {nodeModelVersion:number;book:{defaultPageLayoutId:stri
 export type Ref = {sectionId:string;formatId?:string;band?:'header'|'footer';nodeId?:string;part?:string};
 export type FrameGeometry=Pick<NonNullable<DocNode['props']>,'width'|'height'|'minHeight'|'padding'|'border'>;
 export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:string;format:string}
-  | {kind:'format';at:Ref;key:string} | {kind:'node';at:Ref;type:string;layoutWeights?:number[];tablePreset?:'two-columns';source?:{scope:string;key:string};imageFrame?:{width:number;height:number;declare?:boolean};pageField?:'current'|'total'|'sectionTotal';position?:{anchor:string;side:'before'|'after'}}
+  | {kind:'format';at:Ref;key:string} | {kind:'node';at:Ref;type:string;layoutWeights?:number[];tableSize?:TableSize;tablePreset?:'two-columns';source?:{scope:string;key:string};imageFrame?:{width:number;height:number;declare?:boolean};pageField?:'current'|'total'|'sectionTotal';position?:{anchor:string;side:'before'|'after'}}
   | {kind:'duplicate-row';at:Ref}
   | {kind:'tag-style';at:Ref;style:InlineStyle} | {kind:'remove-tag';at:Ref}
   | {kind:'paragraph-style';at:Ref;styleId:string}
@@ -398,7 +398,32 @@ export function structureOrder(definition:Definition,at:Ref){
   };
   return {ids,index:ids.indexOf(id),up:check(-1),down:check(1)};
 }
-function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:string},pageField?:'current'|'total'|'sectionTotal',position?:{anchor:string;side:'before'|'after'},tablePreset?:'two-columns',layoutWeights?:number[]):Ref {
+export type TableSize={columns:number;rows:number};
+
+// A single insertion creates a row node and two nodes plus an inline per cell.
+// Bound the interactive allocation independently of the document schema.
+export const tableInsertCellLimit=500;
+export function tableSizeIssue(size:TableSize,available:number){
+  const {columns,rows}=size;
+  if(!Number.isSafeInteger(columns)||!Number.isSafeInteger(rows)||columns<2||rows<2)
+    return 'ระบุจำนวนเต็มอย่างน้อย 2 ทั้งคอลัมน์และแถว';
+  if(columns*rows>tableInsertCellLimit)return 'สร้างได้ครั้งละไม่เกิน '+tableInsertCellLimit+' ช่อง · ลดจำนวนคอลัมน์หรือแถว';
+  // Reserve room for text in addition to the default left and right padding.
+  const minimum=2*defaultCellPadding+12;
+  if(!Number.isFinite(available)||available<minimum*2)return 'พื้นที่แคบเกินไปสำหรับตาราง · ลองลดระยะขอบ';
+  if(available/columns<minimum)return 'พื้นที่นี้วางได้ไม่เกิน '+Math.floor(available/minimum)+' คอลัมน์ · ลดจำนวนคอลัมน์';
+}
+export function newTableWidth(def:Definition,at:Ref){
+  const {section}=resolve(def,at);
+  const band=at.band&&section[at.band];
+  const page=def.pageLayouts?.[section.pageLayoutId??def.book.defaultPageLayoutId]?.page;
+  const size=paperSizes[page?.size??'A4'];
+  if(!size)return fail('ไม่พบขนาดกระดาษสำหรับตาราง');
+  return size[page?.orientation==='landscape'?1:0]
+    -widthPoints(band?.placement?.left??page?.margin?.left,0)
+    -widthPoints(band?.placement?.right??page?.margin?.right,0);
+}
+function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:string},pageField?:'current'|'total'|'sectionTotal',position?:{anchor:string;side:'before'|'after'},tablePreset?:'two-columns',layoutWeights?:number[],tableSize?:TableSize):Ref {
   const {section,host,node,fragment,format}=resolve(def,at);
   if(type==='table-row'){
     if(node?.type!=='table'||!fragment||!plainTable(host,fragment,node))return fail('เพิ่มแถวตรงนี้ได้เฉพาะตารางที่ไม่มีแถววนหรือเซลล์ผสาน');
@@ -431,8 +456,15 @@ function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:str
   }
   if(type==='table-of-contents')next.props={textStyleId:Object.keys(def.styles)[0],scope:{kind:'section'}} as DocNode['props'];
   if(type==='table'){
+    const {columns=2,rows=1}=tableSize??{};
     let width=90;
-    if(tablePreset){
+    if(tableSize){
+      if(tablePreset||node)return fail('ตำแหน่งนี้ไม่รองรับการสร้างตารางตามขนาด');
+      const available=newTableWidth(def,at);
+      const problem=tableSizeIssue(tableSize,available);
+      if(problem)return fail(problem);
+      width=available/columns;
+    }else if(tablePreset){
       if(node||at.band||format)return fail('สองคอลัมน์วางได้ในเนื้อหา Section');
       const page=def.pageLayouts?.[section.pageLayoutId??def.book.defaultPageLayoutId]?.page;
       const [short,long]=paperSizes[page?.size??'A4']??paperSizes.A4;
@@ -443,7 +475,8 @@ function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:str
       width=available/2;
     }
     Object.assign(next,{props:{headerRowCount:0,repeatHeaderRows:false,...(tablePreset?{borderStyle:'none'}:{})},
-      columns:[{width:pt(width)},{width:pt(width)}],rowIds:[makeRow(def,f,2)]});
+      columns:Array.from({length:columns},()=>({width:pt(width)})),
+      rowIds:Array.from({length:rows},()=>makeRow(def,f,columns))});
   }
   f.nodes[next.id]=next;
   if(position){
@@ -1118,7 +1151,7 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
         key(change.source.key,target.fields);target.fields[change.source.key]={type:'image',required:false};
       }
     }
-    selection=addNode(def,change.at,change.type,change.source,change.pageField,change.position,change.tablePreset,change.layoutWeights);
+    selection=addNode(def,change.at,change.type,change.source,change.pageField,change.position,change.tablePreset,change.layoutWeights,change.tableSize);
     if(frame){const props=resolve(def,selection).node!.props!;props.width=pt(frame.width);props.height=pt(frame.height);}
   }else if(change.kind==='column-boundary'){
     const {columns,index}=layoutColumn(def,change.at);

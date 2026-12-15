@@ -1386,7 +1386,23 @@ body.paper-authoring #editor .definition-viewport{width:100%;box-sizing:border-b
   opacity:0;pointer-events:none
 }
 /* Give table, row and cell controls separate edges so the first and last cells cannot cover them. */
-body.paper-authoring #paper .definition-table>.definition-table-handle{top:auto;bottom:100%;z-index:4}
+/* Leave the inner gutter for the insert button and row selectors. */
+body.paper-authoring #paper .definition-table>.definition-table-handle{
+  top:0;left:-55px;right:auto;z-index:4;box-sizing:border-box;
+  width:22px;height:22px;min-width:0;padding:3px;display:grid;place-items:center;
+  font-size:0;border-radius:5px
+}
+body.paper-authoring #paper .definition-table>.definition-table-handle::after{
+  content:"";box-sizing:border-box;width:14px;height:12px;border:1px solid currentColor;border-radius:2px;
+  background:linear-gradient(currentColor,currentColor) 50% 40%/100% 1px no-repeat,
+    linear-gradient(currentColor,currentColor) 45% 0/1px 100% no-repeat
+}
+body.paper-authoring #paper:not([data-placing-cell]) .definition-table>.definition-table-handle:not(:focus-visible){
+  pointer-events:auto;opacity:.8
+}
+body.paper-authoring #paper .definition-table[data-inset-trigger]>.definition-table-handle{
+  left:0;top:auto;bottom:100%
+}
 body.paper-authoring #paper .definition-table td>.definition-row{left:auto;right:100%;z-index:4}
 body.paper-authoring #paper .definition-table td>.definition-cell-control{
   display:grid;place-items:center;box-sizing:border-box;inline-size:16px;block-size:16px;

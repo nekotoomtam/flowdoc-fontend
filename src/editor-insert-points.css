@@ -75,4 +75,6 @@
 .paper-insert-points[data-mode=idle] .paper-insert-slot.local:not([data-empty],[data-near],:focus-within,:has([aria-expanded=true])) .paper-insert-trigger{
   opacity:0;pointer-events:none
 }
+.paper-insert-points .paper-insert-slot.before-table:not(.inset) .paper-insert-trigger{top:-24px}
+.paper-insert-points .paper-insert-slot.before-table.inset .paper-insert-trigger{left:25px;top:-24px}
 @media print{.paper-insert-points{display:none!important}}

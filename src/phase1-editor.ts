@@ -10,6 +10,8 @@ import {installTemplateStyles} from './template-styles';
 import {TextSelection} from 'prosemirror-state';
 import {displayParagraphPart,mountWordParagraph} from './editor-word-paragraph';
 import {mountColumnEdges} from './editor-column-edges';
+import {pickTableSize} from './editor-table-picker';
+import {newTableWidth} from './editor-structure';
 import {mountFrameResize,paperFrameSelector} from './editor-frame-resize';
 import {treeIcon} from './editor-tree-icon';
 import {addBand,addVariable,sumSources,applyPart,canEditSectionContent,changePage,newDefinition,partValue,settings} from './editor-creation';
@@ -251,7 +253,9 @@ let roots:Outline[] = [], outlines=new Map<string,Outline>();
 // These outline instances reflect edits since their section was last fully rendered.
 const editedOutlineSections=new Set<string>();
 const expanded=new Map<string,boolean>();
-const history:{definition:Definition;selection:Ref;focusPaper:boolean}[]=[];
+const history:{definition:Definition;selection:Ref;focusPaper:boolean;insertedTable?:Ref}[]=[];
+let dismissTablePicker:(()=>void)|undefined;
+let undoneTable:{base:Definition;definition:Definition;table:Ref}|undefined;
 let previewInputsPending=false;
 let invalidInspector:'frame'|'cell'|undefined;
 let isSaving = false, isLoading = false, hasConflict = false, showingPreview = false;
@@ -1068,7 +1072,8 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       if(total)table.style.width='min(100%, '+unit(total)+')';
       const tableHandle=choose(item,'ตาราง','definition-control definition-table-handle');
       const tableNumber=(item.parent?.children.filter(child=>child.type==='table').indexOf(item)??0)+1;
-      tableHandle.setAttribute('aria-label','เลือกตาราง '+tableNumber);
+      tableHandle.title='เลือกตาราง '+tableNumber;
+      tableHandle.setAttribute('aria-label',tableHandle.title);
       block.classList.add('definition-table');
       if(draft.tableMeasurement){
         const size=element('span');
@@ -2023,6 +2028,8 @@ function updateMeasuredDraft(data:Draft){
 }
 function showDraft(data: Draft, keep?: Ref) {
   if(readLost)return;
+  dismissTablePicker?.();dismissTablePicker=undefined;
+  clearTableReplay();
   cellAdd?.cancel();
   clearParagraphCopies();
   clearTimeout(typedMeasurementTimer);
@@ -2170,12 +2177,28 @@ function ask(title:string, fields:FormField[], run:(values:Record<string,string>
 }
 function stage(change:Change,recordUndo=true){
   if(compactPreviewOnly()||isSaving||hasConflict||draft.readOnly)return;
+  if(paperAuthoring&&change.kind==='node'&&change.type==='table'&&!change.tablePreset&&!change.tableSize){
+    if(!canUsePaperCommands())return;
+    const current=draft.definition;
+    dismissTablePicker?.();
+    dismissTablePicker=pickTableSize({
+      paper,key:refKey(change.at),position:change.position,available:newTableWidth(current,change.at),
+      commit:tableSize=>{
+        if(current===draft.definition&&canUsePaperCommands())tryStage({...change,tableSize});
+      },
+    });
+    return;
+  }
   const result=applyStructureChange(draft.definition,change);
   if(change.kind==='format'&&formatWorkspace){
     formatWorkspace=result.selection;
     sectionSheets.clear();paperNodes.clear();
   }
   stageDefinition(result.definition,result.selection,change.kind,recordUndo);
+  if(change.kind==='node'&&change.tableSize){
+    if(recordUndo&&history.length)history[history.length-1].insertedTable=result.selection;
+    focusTableStart(result.selection);
+  }
   if(change.kind==='table-insert-column')focusPlacedCell();
   if(change.kind==='duplicate-row'&&selection){
     status.textContent='เพิ่มสำเนาใต้แถวเดิมแล้ว · เลือก '+selection.label+' · ย้อนกลับได้';
@@ -2184,6 +2207,22 @@ function stage(change:Change,recordUndo=true){
     if(!copyRow.hidden)copyRow.focus({preventScroll:true});
   }
 }
+function focusTableStart(ref:Ref){
+  const table=outlines.get(refKey(ref));
+  const cell=table?.children.find(child=>child.type==='table-row')?.children.find(child=>child.type==='table-cell');
+  const paragraph=cell?.children.find(child=>child.type==='text-block');
+  const literal=paragraph?.children.find(child=>child.inline?.type==='text');
+  const control=literal&&paperNodes.get(literal);
+  if(!paragraph||!literal||!control){focusPlacedCell();return;}
+  scrollWithin(paperViewport,control);
+  pickPaperItem(literal,control);
+  // Replace only the fresh cell's starter text. Selecting it is not an edit.
+  if(liveLine&&liveRef&&refKey(liveRef)===refKey(paragraph.ref)){
+    const {view}=liveLine;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,1,view.state.doc.content.size-1)));
+    view.focus();
+  }else if(literalEdit?.control===control)window.getSelection()?.selectAllChildren(control);
+}
 function focusPlacedCell(){
   const control=selection&&paperNodes.get(selection);
   if(!control){paperViewport.focus({preventScroll:true});return;}
@@ -2191,6 +2230,7 @@ function focusPlacedCell(){
   control.focus({preventScroll:true});
 }
 function rememberStructureEdit(focusPaper=false){
+  clearTableReplay();
   history.push({definition:draft.definition,selection:selection!.ref,focusPaper});
   if(history.length>20)history.shift();
 }
@@ -2536,13 +2576,14 @@ function bandSettings(item:Outline){
     });
 }
 function nodeOptions(item:Outline):[string,string][]{
+  const tableName=paperAuthoring?'ตาราง…':'ตาราง 2 คอลัมน์';
   if(bodyLane(item))return [['text-block','ข้อความ'],['image','ภาพ'],['line','เส้น']];
   if(item.type==='table-cell'){
     const options:[string,string][]=[['text-block','ข้อความ'],['image','ภาพ']];
     if(cellRulesEnabled)options.push(['line','เส้น']);return options;
   }
-  if(['header','footer'].includes(item.type))return [['text-block','ข้อความ'],['table','ตาราง 2 คอลัมน์'],['line','เส้น'],['image','ภาพ']];
-  if(['section','format'].includes(item.type))return [['text-block','ข้อความ'],['table','ตาราง 2 คอลัมน์'],['line','เส้น'],['page-break','ขึ้นหน้าใหม่'],['image','ภาพ'],['table-of-contents','สารบัญ']];
+  if(['header','footer'].includes(item.type))return [['text-block','ข้อความ'],['table',tableName],['line','เส้น'],['image','ภาพ']];
+  if(['section','format'].includes(item.type))return [['text-block','ข้อความ'],['table',tableName],['line','เส้น'],['page-break','ขึ้นหน้าใหม่'],['image','ภาพ'],['table-of-contents','สารบัญ']];
   return [];
 }
 function moveToBand(at:Ref){
@@ -2579,7 +2620,7 @@ function addNodeAt(item:Outline,type:string,position?:{anchor:string;side:'befor
 }
 function chooseNode(item:Outline,options:[string,string][],position?:{anchor:string;side:'before'|'after'}){
   ask((position?(position.side==='before'?'แทรกก่อน':'แทรกหลัง'):'เพิ่มใน')+' · '+item.label,[{key:'type',label:'ชนิดองค์ประกอบ',options}],v=>{
-    if(v.type==='image')queueMicrotask(()=>addNodeAt(item,v.type,position));
+    if(v.type==='image'||v.type==='table')queueMicrotask(()=>addNodeAt(item,v.type,position));
     else addNodeAt(item,v.type,position);
   });
 }
@@ -4959,11 +5000,32 @@ q('add-palette-section').addEventListener('click',()=>{
     addSection();
   }
 });
+// A one-step replay of this insertion only. Any subsequent edit or draft
+// change invalidates it, including edits made directly in a paragraph.
+const replayTable=button('ทำซ้ำการแทรกตาราง',()=>{
+  const replay=undoneTable;
+  if(!replay||replay.base!==draft.definition||!canUsePaperCommands()||pendingSave||compactPreviewOnly())return;
+  stageDefinition(replay.definition,replay.table,'node');
+  history[history.length-1].insertedTable=replay.table;
+  focusTableStart(replay.table);
+});
+replayTable.id='redo-table';
+replayTable.hidden=true;
+q('structure-pending').after(replayTable);
+function clearTableReplay(){
+  undoneTable=undefined;
+  replayTable.hidden=true;
+}
 q('undo-structure').addEventListener('click',()=>{
   if(isSaving||hasConflict)return;
   const prior=history.pop();
   if(!prior)return;
+  const definition=draft.definition;
   showDraft({...draft,definition:prior.definition},prior.selection);
+  if(prior.insertedTable){
+    undoneTable={base:prior.definition,definition,table:prior.insertedTable};
+    replayTable.hidden=false;
+  }
   if(prior.focusPaper)focusPlacedCell();
   status.textContent='ย้อนการแก้โครงขั้นล่าสุดแล้ว';
 });

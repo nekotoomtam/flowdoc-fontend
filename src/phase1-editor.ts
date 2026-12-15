@@ -988,6 +988,33 @@ function connectPaperLiteral(item:Outline,control:HTMLElement){
     event.preventDefault();pickPaperItem(item,control);
   });
 }
+const points=(value?:Length)=>value?(value.unit==='mm'?value.value*72/25.4:value.value):0;
+const unit=(n:number)=>'calc('+n+' * var(--sheet-pt))';
+function tableGeometry(node:DocNode){
+  const widths=(node.columns??[]).map(column=>points(column.width));
+  return {widths,total:widths.reduce((sum,width)=>sum+width,0)};
+}
+function sizePaperTable(block:HTMLElement,table:HTMLTableElement,columns:HTMLTableColElement,node:DocNode){
+  const {widths,total}=tableGeometry(node);
+  widths.forEach((width,index)=>{
+    const col=columns.children[index] as HTMLTableColElement;
+    col.style.width=total?(width/total*100)+'%':'';
+  });
+  table.style.width=total?'min(100%, '+unit(total)+')':'';
+  // Keep the wrapper at body width for insertion points and pointer deltas.
+  const offset=node.props?.tableOffsetRatio;
+  if(offset)block.style.setProperty('--table-start','max(0px, calc((100% - '+unit(total)+') * '+offset+'))');
+  else block.style.removeProperty('--table-start');
+  return {widths,total};
+}
+function paperTableControls(block:HTMLElement,table:HTMLTableElement,item:Outline,{widths,total}:ReturnType<typeof tableGeometry>){
+  const percent=100*total/newTableWidth(draft.definition,item.ref);
+  const movable=tablePositionEnabled&&item.section.role!=='cover'&&!item.node?.props?.extendVerticalBordersToBodyEnd;
+  return tableEdgesOnPaper(table,item.ref,widths,percent,movable,()=>
+    canUsePaperCommands()&&!literalEdit?.composing&&!dropCells.size?draft.definition:undefined,change=>{
+    if(block.isConnected&&canUsePaperCommands()&&finishPaperLiteral(true))tryStage(change);
+  });
+}
 function drawSectionPaper(root: Outline, preferred?: Format) {
   const sheet=element('div');sheet.className='definition-sheet';sheet.dataset.sectionId=root.id;
   setSheetBackground(sheet,root.section.id);
@@ -995,8 +1022,6 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   const layout=draft.definition.pageLayouts?.[root.section.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
   const [short,long]=paperSizes[layout?.size??'A4']??paperSizes.A4;
   const [width,height]=layout?.orientation==='landscape'?[long,short]:[short,long];
-  const points=(value?:Length)=>value?(value.unit==='mm'?value.value*72/25.4:value.value):0;
-  const unit=(n:number)=>'calc('+n+' * var(--sheet-pt))';
   const length=(value?:Length)=>value?unit(points(value)):'';
   const hex=(value?:string)=>value&&/^[0-9a-f]{6}$/i.test(value)?'#'+value:'';
   let registerControl=true;
@@ -1065,22 +1090,13 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       }else block.append(choose(item),...item.children.map(contents));
     }else if(item.type==='table'){
       const table=element('table'), body=element('tbody'), columns=element('colgroup');
-      const widths=(item.node?.columns??[]).map(column=>points(column.width));
-      const total=widths.reduce((sum,width)=>sum+width,0);
-      for(const width of widths){
-        const col=element('col');if(total)col.style.width=(width/total*100)+'%';columns.append(col);
-      }
-      if(total)table.style.width='min(100%, '+unit(total)+')';
+      for(const _ of item.node!.columns??[])columns.append(element('col'));
+      const geometry=sizePaperTable(block,table,columns,item.node!);
       const tableHandle=choose(item,'ตาราง','definition-control definition-table-handle');
       const tableNumber=(item.parent?.children.filter(child=>child.type==='table').indexOf(item)??0)+1;
       tableHandle.title='เลือกตาราง '+tableNumber;
       tableHandle.setAttribute('aria-label',tableHandle.title);
       block.classList.add('definition-table');
-      // Keep the wrapper at the body width for insertion points and pointer deltas.
-      // Offset the real table and its own controls within that fixed area.
-      if(props?.tableOffsetRatio){
-        block.style.setProperty('--table-start','max(0px, calc((100% - '+unit(total)+') * '+props.tableOffsetRatio+'))');
-      }
       if(draft.tableMeasurement){
         const size=element('span');
         size.className='structure-table-height';size.dataset.tableHeightRef=refKey(item.ref);
@@ -1117,7 +1133,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           const start=cellProps?.columnIndex??cellIndex, endRow=index+td.rowSpan;
           const edges:Record<typeof sides[number],TableEdge>={
             left:start===0?'left':'insideVertical',
-            right:start+td.colSpan===widths.length?'right':'insideVertical',
+            right:start+td.colSpan===geometry.widths.length?'right':'insideVertical',
             top:index===0?'top':index===props?.headerRowCount?'headerBottom':'insideHorizontal',
             bottom:endRow===item.node?.rowIds?.length?'bottom':endRow===props?.headerRowCount?'headerBottom':'insideHorizontal'
           };
@@ -1153,12 +1169,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         body.append(tr);
       }
       if(paperAuthoring&&!paperOnly&&!draft.readOnly&&plainBodyTable(draft.definition,item.ref)){
-        const percent=100*total/newTableWidth(draft.definition,item.ref);
-        const movable=tablePositionEnabled&&item.section.role!=='cover'&&!props?.extendVerticalBordersToBodyEnd;
-        block.append(tableEdgesOnPaper(table,item.ref,widths,percent,movable,()=>
-          canUsePaperCommands()&&!literalEdit?.composing&&!dropCells.size?draft.definition:undefined,change=>{
-          if(block.isConnected&&canUsePaperCommands()&&finishPaperLiteral(true))tryStage(change);
-        }));
+        block.append(paperTableControls(block,table,item,geometry));
       }
     }else if(item.type==='text-block'){
       block.classList.add('definition-text');
@@ -2230,6 +2241,9 @@ function stage(change:Change,recordUndo=true){
     return;
   }
   const result=applyStructureChange(draft.definition,change);
+  const directResize=change.kind==='table-divider'&&change.frameOwner&&!change.header&&refKey(change.cell)===refKey(change.at)
+    ||change.kind==='paper-table'&&change.action==='resize';
+  if(directResize&&stageTableSize(result.definition,result.selection,change.kind,recordUndo))return;
   if(change.kind==='format'&&formatWorkspace){
     formatWorkspace=result.selection;
     sectionSheets.clear();paperNodes.clear();
@@ -2388,12 +2402,52 @@ function updatePlainText(el:Element,text:string){
     if(child.data!==text)child.data=text;
   }else if(el.textContent!==text)el.textContent=text;
 }
+// Only a root table's widths and offset changed. Keep the rows, caret targets
+// and tree connected. All validation and undo snapshots still use the model.
+function stageTableSize(definition:Definition,at:Ref,action:string,recordUndo:boolean){
+  if(!paperAuthoring||!canUsePaperCommands()||readLost||formatWorkspace||frameParentLayer||
+    editingTransaction||literalEdit||liveHost||dropCells.size||!at.nodeId||at.band||at.formatId||at.part)return false;
+  const item=outlines.get(refKey(at));
+  if(item?.type!=='table'||item.parent?.type!=='section')return false;
+  const section=definition.sections.find(s=>s.id===at.sectionId);
+  const node=section?.source.fragment?.nodes[at.nodeId];
+  const block=paperNodes.get(item)?.closest<HTMLElement>('.definition-table');
+  const table=block?.querySelector<HTMLTableElement>(':scope > table');
+  const columns=table?.querySelector<HTMLTableColElement>(':scope > colgroup');
+  // Only plain, independent tables have this layer. Rebind its drag handlers
+  // to the new widths so the next gesture starts at the displayed divider.
+  const edges=block?.querySelector<HTMLElement>(':scope > .paper-table-edges');
+  if(!section||node?.type!=='table'||!block||!table?.isConnected||!columns||!edges||
+    columns.children.length!==node.columns?.length||table.rows.length!==node.rowIds?.length)return false;
+
+  const started=performance.now();
+  if(recordUndo)rememberStructureEdit();
+  cancelPreview();
+  clearPaperHover();
+  clearParagraphCopies();
+  clearTimeout(typedMeasurementTimer);
+  clearColumnEdges?.();clearColumnEdges=undefined;
+  draft={...draft,definition};
+  editedOutlineSections.add(section.id);
+  for(const entry of outlines.values())if(entry.section.id===section.id)entry.section=section;
+  item.node=node;
+  const geometry=sizePaperTable(block,table,columns,node);
+  edges.replaceWith(paperTableControls(block,table,item,geometry));
+  select(item,false);
+  refreshDraftControls();
+  updateMeasuredDraft(draft);
+  finishStructureEdit(action,started);
+  return true;
+}
 function stageDefinition(definition:Definition,keep:Ref,action:string,recordUndo=true){
   if(isSaving||hasConflict||draft.readOnly)return;
   const started=performance.now();
   if(recordUndo)rememberStructureEdit(action==='table-insert-column');
   cancelPreview();
   showDraft({...draft,definition},keep);
+  finishStructureEdit(action,started);
+}
+function finishStructureEdit(action:string,started:number){
   status.textContent=workingPreview()?'แก้บนกระดาษแล้ว · เปิด Preview ได้ก่อนบันทึก':'แก้บนกระดาษแล้ว · กดบันทึกร่างก่อนเปิด Preview';
   afterPaint('flowdoc:structure-edit',started,{action});
 }
@@ -4549,14 +4603,18 @@ type PaperDrop={target:Outline;change:Change;label:string;blocked?:string;fields
 const dropCells=new Map<HTMLElement,PaperDrop>();
 const hoverLabel=element('span');
 hoverLabel.className='node-hover-label';
-hoverLabel.hidden=true;
+// Keep this fixed, non-interactive label in the layout. Replacing its
+// children or toggling display on every crossing restyles long tables.
+hoverLabel.append(document.createTextNode(''));
+hoverLabel.style.visibility='hidden';
 hoverLabel.setAttribute('aria-hidden','true');
 workspace.append(hoverLabel);
 let hoverFrame:HTMLElement|undefined;
 function clearPaperHover(){
-  hoverFrame?.classList.remove('node-hover-frame');
+  if(!hoverFrame)return;
+  hoverFrame.classList.remove('node-hover-frame');
   hoverFrame=undefined;
-  hoverLabel.hidden=true;
+  hoverLabel.style.visibility='hidden';
 }
 const dropReason=element('p');dropReason.className='node-drop-reason';dropReason.hidden=true;
 dropReason.setAttribute('role','status');workspace.append(dropReason);
@@ -4678,8 +4736,8 @@ paper.addEventListener('pointermove',event=>{
   clearPaperHover();
   hoverFrame=box;
   box.classList.add('node-hover-frame');
-  hoverLabel.textContent=itemType(item);
-  hoverLabel.hidden=false;
+  updatePlainText(hoverLabel,itemType(item));
+  hoverLabel.style.visibility='visible';
   const bounds=box.getBoundingClientRect(),view=paperViewport.getBoundingClientRect();
   hoverLabel.style.left=Math.max(view.left,Math.min(bounds.left,view.right-hoverLabel.offsetWidth))+'px';
   hoverLabel.style.top=Math.max(view.top,bounds.top-hoverLabel.offsetHeight-2)+'px';

@@ -822,10 +822,18 @@ const wordBreaks=new Intl.Segmenter('th',{granularity:'word'});
 const glyphBreaks=new Intl.Segmenter('th',{granularity:'grapheme'});
 let measureContext:CanvasRenderingContext2D|null|undefined;
 let widthCache=new WeakMap<Definition,Map<string,number>>();
+// Literal runs survive immutable edits to neighbouring rows. Always compare
+// the resolved style and text as callers can also edit definitions in place.
+let literalWidths=new WeakMap<DocNode,{font:string;size:number;text:string;width:number}>();
+let fontRevision=0;
+export function widthFontRevision(){return fontRevision;}
+export function invalidateTextWidths(){
+  widthCache=new WeakMap();literalWidths=new WeakMap();fontRevision++;
+}
 function measureWord(def:Definition,word:string,font:string,size:number){
   if(measureContext===undefined&&typeof document!=='undefined'){
     measureContext=document.createElement('canvas').getContext('2d');
-    document.fonts?.addEventListener('loadingdone',()=>{widthCache=new WeakMap();});
+    document.fonts?.addEventListener('loadingdone',invalidateTextWidths);
   }
   let cache=widthCache.get(def);
   if(!cache){cache=new Map();widthCache.set(def,cache);}
@@ -866,6 +874,11 @@ function paragraphContentWidth(ctx:WidthContext,node:DocNode,wholeLine=false){
     const font=slant+' '+weight+' 100px '+(family?family+', ':'')+'FlowDocLab, sans-serif';
     const consider=(word:string)=>{if(word.trim())widest=Math.max(widest,measureWord(def,word,font,size));};
     let value=inline.text??'';
+    const literal=!wholeLine&&inline.type==='text'&&node.children?.length===1;
+    if(literal){
+      const hit=literalWidths.get(node);
+      if(hit&&hit.text===value&&hit.size===size&&hit.font===font)return hit.width;
+    }
     if(inline.type==='field-ref'&&inline.key){
       // The Build tag is atomic. A supplied default is also representative of the printed value.
       consider('{{'+inline.key+'}}');
@@ -880,7 +893,9 @@ function paragraphContentWidth(ctx:WidthContext,node:DocNode,wholeLine=false){
         line+=measureWord(def,part,font,size);
         widest=Math.max(widest,line);
       }
-    }else for(const part of wordBreaks.segment(value))consider(part.segment);
+    }else if(/^[0-9]+$/.test(value))consider(value);
+    else for(const part of wordBreaks.segment(value))consider(part.segment);
+    if(literal)literalWidths.set(node,{font,size,text:value,width:Math.ceil(widest*100)/100});
   }
   return Math.ceil(widest*100)/100;
 }
@@ -1098,6 +1113,15 @@ export function tableColumnInsertProblem(definition:Definition,at:Ref,hint?:Node
 
 /** The divider fraction is always the left track's share of its adjacent pair. */
 export function tableDividerLimits(table:DocNode,fragment:Fragment,left:number,ctx?:WidthContext):DividerLimits|undefined{
+  const scan=tableDividerSteps(table,fragment,left,ctx);
+  let result=scan.next();
+  while(!result.done)result=scan.next();
+  return result.value;
+}
+
+// Keep exactly the same occupancy, span and content checks for asynchronous
+// pointer previews and synchronous command validation. No partial bounds escape.
+export function* tableDividerSteps(table:DocNode,fragment:Fragment,left:number,ctx?:WidthContext):Generator<void,DividerLimits|undefined>{
   const widths=table.columns?.map(column=>widthPoints(column.width,NaN));
   if(table.type!=='table'||!table.rowIds?.length||!widths?.every(w=>Number.isFinite(w)&&w>0)||
      !Number.isInteger(left)||left<0||left+1>=widths.length)return;
@@ -1134,6 +1158,7 @@ export function tableDividerLimits(table:DocNode,fragment:Fragment,left:number,c
       if(!isLeft&&minimum>rightMinWidth){rightMinWidth=minimum;maxReason=reason;}
     }
     if(occupiedUntil.some(end=>end<=rowIndex))return;
+    if((rowIndex+1)%8===0)yield;
   }
   if(minWidth>widths[left]+1e-7||rightMinWidth>widths[left+1]+1e-7||pair-minWidth-rightMinWidth<1e-7)return;
   return {min:Math.min(widths[left],minWidth)/pair,max:1-Math.min(widths[left+1],rightMinWidth)/pair,minReason,maxReason};
@@ -1403,6 +1428,10 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
   }else if(change.kind==='table-divider'){
     const {left,fraction}=change;
     if(!Number.isInteger(left)||!Number.isFinite(fraction)||fraction<=0||fraction>=1)return fail('ระยะคอลัมน์ไม่ถูกต้อง');
+    // A column resize clones the section without changing text or fonts.
+    // Reuse measured glyphs, but validate every row again before writing.
+    const measured=widthCache.get(source);
+    if(measured)widthCache.set(def,new Map(measured));
     for(const ref of change.header?[change.at,change.header]:[change.at]){
       const {node,fragment}=resolve(def,ref);
       const first=node?.columns?.[left],second=node?.columns?.[left+1];

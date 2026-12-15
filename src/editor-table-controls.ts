@@ -87,7 +87,7 @@ export function tableEdgesOnPaper(table:HTMLTableElement,at:Ref,widths:number[],
     button.onpointerdown=e=>e.preventDefault();
     layer.append(button);
   };
-  addDividerTargets(layer,at,widths,definition,commit);
+  addDividerTargets(layer,at,widths,definition,commit,table.hasAttribute('data-windowed'));
   add('append-row','เพิ่มแถวที่ขอบล่าง');
   add('append-column','เพิ่มคอลัมน์ที่ขอบขวา');
   const tip=document.createElement('output'),wrapper=table.parentElement!;

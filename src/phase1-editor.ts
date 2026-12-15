@@ -39,7 +39,7 @@ import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 import type {Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
 
 import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
-import {frameAvailableWidth,frameContentWidth,frameInsets,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
+import {frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
 type Draft = {sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
@@ -718,7 +718,11 @@ function activateParagraph(item:Outline,block:HTMLElement){
     for(const font of fonts){
       faces.set(font.releaseId,font.faces);
       fontNames.set(font.releaseId,font.familyName);
-      document.documentElement.style.setProperty('--release-'+CSS.escape(font.releaseId),'"'+CSS.escape(font.familyName)+'"');
+      const name='--release-'+CSS.escape(font.releaseId),family='"'+CSS.escape(font.familyName)+'"';
+      if(document.documentElement.style.getPropertyValue(name)!==family){
+        document.documentElement.style.setProperty(name,family);
+        invalidateTextWidths();
+      }
     }
     for(const opt of family.options){
       const release=(draft.definition.styles[opt.value] as FamilyStyle|undefined)?.font?.releaseId;
@@ -5136,12 +5140,16 @@ function editColumn(item:Outline){
     item.children.length?'ลบเนื้อหาภายใน '+item.children.length+' รายการด้วย':'คอลัมน์นี้ว่าง'));
   del.disabled=columns.length<=1;columnMenu.append(del);
 }
+function liveDividerLimits(at:Ref,left:number){
+  const grid=plainBodyTable(draft.definition,at);
+  return grid&&tableDividerLimits(grid.table,grid.fragment,left,{definition:draft.definition,at});
+}
 function mountTableDivider(selected:Outline,frameOwner=false){
   if(selected.type==='table'&&paperAuthoring&&canUsePaperCommands()){
     const grid=plainBodyTable(draft.definition,selected.ref);
     const el=paperNodes.get(selected)?.closest('.definition-table')?.querySelector('table');
     if(!grid||!el?.rows[0])return;
-    const {table,fragment}=grid;
+    const {table}=grid;
     const widths=table.columns!.map(c=>c.width?lengthInPoints(c.width):0);
     const columns=Array.from(el.querySelectorAll<HTMLTableColElement>(':scope > colgroup > col'));
     if(columns.length!==widths.length||widths.some(w=>w<=0))return;
@@ -5150,8 +5158,8 @@ function mountTableDivider(selected:Outline,frameOwner=false){
         if(selection===selected&&canUsePaperCommands())tryStage({
           kind:'table-divider',at:selected.ref,cell:selected.ref,left,fraction,frameOwner:true
         });
-      },{columns:[columns],linked:false,rightOnly:true,
-        limits:left=>tableDividerLimits(table,fragment,left,{definition:draft.definition,at:selected.ref})}));
+      },{columns:[columns],linked:false,rightOnly:true,deferLimits:el.hasAttribute('data-windowed'),
+        limits:left=>liveDividerLimits(selected.ref,left)}));
     return ()=>clear.forEach(remove=>remove());
   }
   let cell:Outline|undefined=selected;
@@ -5185,11 +5193,10 @@ function mountTableDivider(selected:Outline,frameOwner=false){
   }
   const bodyTable=paperAuthoring&&canUsePaperCommands()&&plainBodyTable(draft.definition,table.ref);
   if(bodyTable&&groups[0].length===widths.length){
-    const {table:node,fragment}=bodyTable;
     return mountColumnEdges(td,widths,column,(left,fraction)=>tryStage({
       kind:'table-divider',at:table.ref,cell:cellRef,left,fraction,frameOwner:true
-    }),{columns:groups,linked:false,
-      limits:left=>tableDividerLimits(node,fragment,left,{definition:draft.definition,at:table.ref})});
+    }),{columns:groups,linked:false,deferLimits:td.closest('table')!.hasAttribute('data-windowed'),
+      limits:left=>liveDividerLimits(table.ref,left)});
   }
   // Delivery Order headings live in the page header, separately from each cargo line.
   // Verify the labels, bindings and geometry before treating two tables as a pair.

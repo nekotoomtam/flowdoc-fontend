@@ -4,6 +4,7 @@ import './editor-column-feedback.css';
 type EdgeOptions={
   colSpan?:number;
   rightOnly?:boolean;
+  deferLimits?:boolean;
   limits?:(left:number)=>DividerLimits|undefined;
   pairPoints?:(left:number)=>number;
 };
@@ -19,8 +20,9 @@ export function mountColumnEdges(frame:HTMLElement,weights:number[],selected:num
   if(!Number.isInteger(span)||span<1||selected<0||selected+span>weights.length)return ()=>{};
   for(const left of options.rightOnly?[selected+span-1]:[selected-1,selected+span-1]){
     if(left<0||left+1>=weights.length)continue;
-    const bounds=options.limits?.(left);
-    if(options.limits&&!bounds)continue;
+    const deferred=options.deferLimits&&options.limits;
+    let bounds=deferred?undefined:options.limits?.(left);
+    if(options.limits&&!deferred&&!bounds)continue;
     if(table&&(!table.columns.length||table.columns.some(cols=>!cols[left]||!cols[left+1])))continue;
     const first=siblings[left],second=siblings[left+1],total=weights[left]+weights[left+1];
     const initial=weights[left]/total;
@@ -30,12 +32,26 @@ export function mountColumnEdges(frame:HTMLElement,weights:number[],selected:num
     edge.dataset.edge=left===selected-1?'left':'right';
     edge.title='ลากเพื่อปรับความกว้างระหว่างคอลัมน์ '+(left+1)+' และ '+(left+2);
     if(table?.linked)edge.title+=' · ขยับหัวตารางพร้อมข้อมูล';
-    if(bounds){
+    if(bounds||deferred){
       edge.dataset.frameOwner='true';
       edge.title+=' · ปรับสองคอลัมน์พร้อมกัน';
+    }
+    function publishRange(){
+      if(!bounds)return;
       edge.setAttribute('aria-valuemin',String(bounds.min*100));
       edge.setAttribute('aria-valuemax',String(bounds.max*100));
     }
+    function ready(){
+      if(!deferred)return true;
+      bounds=deferred(left);
+      edge.setAttribute('aria-disabled',String(!bounds));
+      if(!bounds){
+        edge.removeAttribute('aria-valuemin');edge.removeAttribute('aria-valuemax');
+        hideFeedback();return false;
+      }
+      publishRange();update();return true;
+    }
+    publishRange();
     edge.setAttribute('role','separator');edge.setAttribute('aria-orientation','vertical');edge.setAttribute('aria-label',edge.title);
     let start:{x:number;width:number;id:number}|undefined,fraction=initial;
     const update=()=>edge.setAttribute('aria-valuenow',String(bounds?fraction*100:Math.round(fraction*100)));
@@ -104,7 +120,9 @@ export function mountColumnEdges(frame:HTMLElement,weights:number[],selected:num
       :first.getBoundingClientRect().width+second.getBoundingClientRect().width;
     edge.onpointerdown=e=>{
       if(e.button!==0||start)return;
-      e.preventDefault();edge.focus({preventScroll:true});edge.setPointerCapture(e.pointerId);
+      e.preventDefault();edge.focus({preventScroll:true});
+      if(deferred&&!bounds)return;
+      edge.setPointerCapture(e.pointerId);
       start={x:e.clientX,width:width(),id:e.pointerId};edge.classList.add('resizing');showFeedback();
     };
     edge.onpointermove=e=>{
@@ -121,6 +139,7 @@ export function mountColumnEdges(frame:HTMLElement,weights:number[],selected:num
       if(e.key==='Escape'&&(start||feedback)){e.preventDefault();e.stopPropagation();if(start)reset();else hideFeedback();return;}
       if(start||!['ArrowLeft','ArrowRight'].includes(e.key))return;
       e.preventDefault();e.stopPropagation();
+      if(!ready())return;
       const next=limit(initial+(e.key==='ArrowLeft'?-.01:.01),width());
       if(bounds?Math.abs(next-initial)>1e-10:next!==initial){
         commit(left,next);
@@ -129,7 +148,7 @@ export function mountColumnEdges(frame:HTMLElement,weights:number[],selected:num
         frame.ownerDocument.querySelector<HTMLElement>(selector)?.focus({preventScroll:true});
       }else showFeedback();
     };
-    edge.onfocus=()=>showFeedback();
+    edge.onfocus=()=>{if(ready())showFeedback();};
     edge.onblur=()=>{if(!start)hideFeedback();};
     edge.onclick=e=>e.stopPropagation();
     update();frame.append(edge);cleanups.push(()=>{if(start)reset();hideFeedback();edge.remove();});

@@ -1,17 +1,21 @@
 // A gap is measured before removing the source. Both gaps touching it are no-ops.
 export function rowDestination(midpoints:number[],source:number,headers:number,y:number){
-  let lo=headers,hi=midpoints.length;
+  return findDestination(midpoints.length,i=>midpoints[i],source,headers,y);
+}
+function findDestination(count:number,midpoint:(i:number)=>number,source:number,headers:number,y:number){
+  let lo=headers,hi=count;
   while(lo<hi){
     const mid=(lo+hi)>>>1;
-    if(y<midpoints[mid])hi=mid;
+    if(y<midpoint(mid))hi=mid;
     else lo=mid+1;
   }
   const index=lo>source?lo-1:lo;
-  if(index===source||source<headers||source>=midpoints.length)return;
+  if(index===source||source<headers||source>=count)return;
   return {index,gap:lo};
 }
 
 type RowHooks={
+  geometry?:()=>{count:number;top:(i:number)=>number};
   viewport:HTMLElement;
   headers:number;
   current:()=>object|undefined;
@@ -34,21 +38,23 @@ export function mountRowGrips(table:HTMLTableElement,hooks:RowHooks){
     const row=grip?.closest('tr');
     if(!grip||!row||row.closest('table')!==table)return;
     const model=hooks.current();
-    if(!model||row.rowIndex<headers)return;
-    const from=row.rowIndex,id=event.pointerId;
+    const authored=()=>hooks.geometry?Number(row.dataset.authoredRow)-1:row.rowIndex;
+    const from=authored(),id=event.pointerId;
+    if(!model||from<headers)return;
     const listeners=new AbortController(),{signal}=listeners;
     let x=event.clientX,y=event.clientY,frame=0;
     let drag:ReturnType<typeof start>|undefined;
     grip.setPointerCapture(id);
     event.preventDefault();
-    function valid(){return table.isConnected&&hooks.current()===model&&row!.rowIndex===from;}
+    function valid(){return row!.isConnected&&hooks.current()===model&&authored()===from;}
     function start(){
       hooks.begin();
       const box=table.getBoundingClientRect();
-      const rects=Array.from(table.rows,r=>r.getBoundingClientRect());
+      const rects=hooks.geometry?[]:Array.from(table.rows,r=>r.getBoundingClientRect());
       const tops=rects.map(r=>r.top-box.top);
-      tops.push(rects.at(-1)!.bottom-box.top);
-      const mids=rects.map((r,i)=>tops[i]+r.height/2);
+      if(rects.length)tops.push(rects.at(-1)!.bottom-box.top);
+      const top=(i:number)=>hooks.geometry?hooks.geometry().top(i):tops[i];
+      const count=hooks.geometry?.().count??rects.length;
       const line=document.createElement('div'),ghost=document.createElement('div');
       line.className='paper-row-line';ghost.className='paper-row-ghost';
       line.setAttribute('aria-hidden','true');ghost.setAttribute('aria-hidden','true');
@@ -65,21 +71,22 @@ export function mountRowGrips(table:HTMLTableElement,hooks:RowHooks){
       row!.classList.add('paper-row-source');
       table.classList.add('paper-row-dragging');
       document.body.append(ghost,line);
-      return {line,ghost,label,tops,mids};
+      return {line,ghost,label,top,count};
     }
     function target(){
       const box=table.getBoundingClientRect(),view=viewport.getBoundingClientRect();
       const rel=y-box.top;
+      const {top,count}=drag!;
       const inside=x>=Math.max(view.left,box.left-44)&&x<=Math.min(view.right,box.right+8)
-        &&y>=view.top&&y<=view.bottom&&rel>=(headers?drag!.tops[headers]:-8)&&rel<=box.height+8;
-      const drop=inside?rowDestination(drag!.mids,from,headers,rel):undefined;
+        &&y>=view.top&&y<=view.bottom&&rel>=(headers?top(headers):-8)&&rel<=box.height+8;
+      const drop=inside?findDestination(count,i=>(top(i)+top(i+1))/2,from,headers,rel):undefined;
       return {box,view,drop,inside};
     }
     function render(){
       frame=0;
       if(!drag||!valid())return cancel();
       const {box,view,drop,inside}=target();
-      const {line,ghost,label,tops}=drag;
+      const {line,ghost,label,top}=drag;
       const caption=drop?'แถว '+(from+1)+' → '+(drop.index+1):inside?'แถว '+(from+1):'วางในตารางเดิม';
       // Retain the text node as we cross rows. Replacing the children
       // forces Chrome to restyle the document for every new destination.
@@ -87,9 +94,9 @@ export function mountRowGrips(table:HTMLTableElement,hooks:RowHooks){
       ghost.toggleAttribute('data-outside',!inside);
       ghost.style.transform='translate3d('+box.left+'px,'+(y-18)+'px,0)';
       line.style.visibility=drop?'visible':'hidden';
-      if(drop)line.style.transform='translate3d('+box.left+'px,'+(box.top+tops[drop.gap]-1)+'px,0)';
+      if(drop)line.style.transform='translate3d('+box.left+'px,'+(box.top+top(drop.gap)-1)+'px,0)';
       const dy=y<view.top+32?-12:y>view.bottom-32?12:0;
-      if(dy&&inside&&(dy<0?box.top+tops[headers]<view.top:box.bottom>view.bottom)){
+      if(dy&&inside&&(dy<0?box.top+top(headers)<view.top:box.bottom>view.bottom)){
         const before=viewport.scrollTop;
         viewport.scrollTop+=dy;
         if(viewport.scrollTop!==before)schedule();

@@ -131,7 +131,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
       const nested=owner.matches('td,[data-body-column]');
       const vertical=active?.tool==='column';
       const scope=owner.hasAttribute('data-body-column')?'คอลัมน์ '+(Array.from(owner.parentElement!.children).filter(n=>n.hasAttribute('data-body-column')).indexOf(owner)+1):
-        owner instanceof HTMLTableCellElement?'แถว '+((owner.parentElement as HTMLTableRowElement).rowIndex+1)+' เซลล์ '+owner.dataset.authoredColumn:'';
+        owner instanceof HTMLTableCellElement?'แถว '+owner.parentElement!.dataset.authoredRow+' เซลล์ '+owner.dataset.authoredColumn:'';
       if(right<=left)continue;
       const local=!active&&nested,empty=!ids.length;
       if(local&&owner.querySelector('[data-paper-literal-edit],.ProseMirror:focus-within'))continue;

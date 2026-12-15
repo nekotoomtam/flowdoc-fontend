@@ -15,6 +15,7 @@ import {newTableWidth,paperTableMetrics} from './editor-structure';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
 import {mountRowGrips} from './editor-table-rows';
 import {PaperWindows,inUse,rowThreshold,windowRows} from './editor-paper-window';
+import {branchIndex,TreeWindows} from './editor-tree-window';
 import {mountBlockGrips} from './editor-block-grips';
 import './editor-block-grips.css';
 import './editor-table-rows.css';
@@ -469,12 +470,22 @@ function treeCaption(item:Outline){
   const summary=treeContentLabel(item,primary)??treeContentLabel(item,primary==='text'?'field-ref':'text');
   return summary?summary+' · '+item.label:item.label;
 }
-function drawBranch(items: Outline[], depth = 0) {
+function releaseTreeBranch(container:HTMLElement){
+  // Follow mounted controls only. Walking Outline.children would visit all
+  // offscreen rows of a table when its enclosing section leaves the viewport.
+  for(const button of container.querySelectorAll<HTMLButtonElement>('button[data-ref]')){
+    const item=outlines.get(button.dataset.ref!);
+    if(item&&treeNodes.get(item)===button)treeNodes.delete(item);
+  }
+}
+function drawBranch(items: Outline[], depth = 0, wanted=selection) {
   const list = element('ul');
   list.className='tree';
-  for (const item of items) {
-    const prior=depth===0?rootRows.get(item):undefined;
-    if(prior){list.append(prior);continue;}
+  const windowed=treeWindows&&items.length>=rowThreshold;
+  function create(index:number){
+    const item=items[index];
+    const prior=depth===0&&!windowed?rootRows.get(item):undefined;
+    if(prior)return prior;
     const li=element('li'), row=element('div');
     row.className='tree-row';
     const itemButton=button(item.label,()=>{
@@ -506,7 +517,11 @@ function drawBranch(items: Outline[], depth = 0) {
       expanded.set(refKey(item.ref),!branch.hidden);
       toggle.textContent=branch.hidden?'▸':'▾';
       if(!branch.hidden)measuredPaper.refreshLabels();
+      else if(treeWindows&&(branch.dataset.treeWindow||branch.querySelector('[data-tree-window]'))){
+        releaseTreeBranch(branch);branch.remove();branch=undefined;treeWindows.prune();
+      }
       if(selection)treeNodes.get(treeItem(selection))?.setAttribute('aria-current','true');
+      treeWindows?.schedule();
     });
     toggle.className='toggle';
     toggle.setAttribute('aria-label','ขยายหรือยุบ '+treeLabel);
@@ -519,12 +534,14 @@ function drawBranch(items: Outline[], depth = 0) {
     li.append(row);
     let branch: HTMLUListElement|undefined;
     if(open){
-      branch=li.appendChild(drawBranch(children,depth+1));
+      branch=li.appendChild(drawBranch(children,depth+1,wanted));
       toggle.textContent='▾';
     }
-    if(depth===0)rootRows.set(item,li);
-    list.append(li);
+    if(depth===0&&!windowed)rootRows.set(item,li);
+    return li;
   }
+  if(windowed)treeWindows.mount(list,items.length,branchIndex(items,wanted),create);
+  else for(let i=0;i<items.length;i++)list.append(create(i));
   return list;
 }
 let sampleView=false;
@@ -964,21 +981,35 @@ function visibleTreeRoots(){
 function treeActive(){
   return !paperWindows||buildDrawers?.treeOpen;
 }
-function drawTree(){
+function drawTree(wanted=selection){
   const treeRoots=visibleTreeRoots();
+  if(treeWindows&&treeRoots.length>=rowThreshold){
+    treeNodes.clear();rootRows.clear();
+  }
   showSpacingColumns.hidden=!treeRoots.some(hasSpacingColumns);
-  tree.replaceChildren(drawBranch(treeRoots));
+  tree.replaceChildren(drawBranch(treeRoots,0,wanted));
+  treeWindows?.prune();
 }
 function scrollTreeTarget(target:HTMLElement){
   // In the docked layout the outer panel can own the scrollbar instead of #tree.
-  scrollWithin(tree,target);
-  if(paperWindows)scrollWithin(q('editor-tree-panel'),target);
+  function align(){
+    scrollWithin(tree,target);
+    if(paperWindows)scrollWithin(q('editor-tree-panel'),target);
+  }
+  align();
+  // A previously expanded neighbour above the target can add several lines
+  // as the new window replaces its estimated gap with the measured rows.
+  if(treeWindows&&target.closest('[data-tree-window]')){
+    treeWindows.paint();
+    align();
+  }
 }
 function treeVisibilityChanged(open:boolean){
   if(!paperWindows)return;
   if(!open){
     // Keep expansion preferences, but release both caches that own tree controls.
     treeNodes.clear();rootRows.clear();tree.replaceChildren();
+    treeWindows?.prune();
     return;
   }
   if(!selection)return;
@@ -2017,7 +2048,7 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
     if(!currentControl||currentControl.closest("[hidden]")){
       reveal(treeItem(item));
       const scroll=tree.scrollTop;
-      treeNodes.clear();rootRows.clear();tree.replaceChildren(drawBranch(visibleTreeRoots()));tree.scrollTop=scroll;
+      treeNodes.clear();rootRows.clear();drawTree(item);tree.scrollTop=scroll;
     }
   }
   let root=item;
@@ -2305,7 +2336,7 @@ function showDraft(data: Draft, keep?: Ref) {
     const scroll=tree.scrollTop;
     for(const item of treeNodes.keys())if(outlines.get(refKey(item.ref))!==item)treeNodes.delete(item);
     for(const item of rootRows.keys())if(!roots.includes(item))rootRows.delete(item);
-    drawTree();
+    drawTree(selected);
     tree.scrollTop=scroll;
   }
   const viewport=paper.parentElement!,paperScroll=viewport.scrollTop,paperScrollLeft=viewport.scrollLeft;
@@ -2588,6 +2619,8 @@ function updatePlainText(el:Element,text:string){
 // Reuse existing rows for a simple body reorder. Row-specific content follows
 // its ID while position labels in both the paper and the tree follow the slot.
 function rowProjection(table:HTMLTableElement,item:Outline,row:Outline,node:DocNode){
+  // Rebuild indexed windows after reordering instead of moving a single LI.
+  if(treeWindows&&treeActive()&&item.children.length>=rowThreshold)return;
   const rows=item.children,from=rows.indexOf(row),to=node.rowIds!.indexOf(row.id);
   // Edge-specific borders depend on position. Let the full renderer repaint those.
   if(node.props?.borders||node.props?.borderStyle||rows.length!==table.rows.length||
@@ -2642,6 +2675,7 @@ function tableProjection(section:Section,selected:Outline,action:string){
 function blockProjection(section:Section,selected:Outline,targetId:string){
   const parent=selected.parent,ids=section.source.fragment?.rootIds;
   if(parent?.type!=='section'||!ids)return;
+  if(treeWindows&&treeActive()&&parent.children.length>=rowThreshold)return;
   const items=parent.children,from=items.indexOf(selected);
   const to=items.findIndex(i=>i.id===targetId&&!i.ref.band);
   if(from<0||to<0||from===to)return;
@@ -4461,6 +4495,7 @@ let fitMode:'page'|'width'|'manual'=unifiedPaper?'width':'manual';
 const paperViewport=paper.parentElement!;
 const paperWindows=paperAuthoring&&editorQuery.get('paperWindow')==='1'
   ?new PaperWindows(paperViewport,()=>paperZoom*4/300):undefined;
+const treeWindows=paperWindows?new TreeWindows(q('editor-tree-panel'),tree,releaseTreeBranch):undefined;
 let pendingPaperAnchor:ReturnType<typeof paperAnchor>;
 const buildSheets=()=>Array.from(paper.querySelectorAll<HTMLElement>('.definition-sheet'));
 const previewSheets=()=>Array.from(previewPaper.querySelectorAll<HTMLElement>('.preview-page-sheet'));

@@ -41,13 +41,28 @@ body.paper-authoring #paper.show-guides:not([data-placing-cell],[data-moving-nod
   left:calc(100% + 3px);top:calc(100% - 4px)
 }
 .node-tools.moving .table-restore-width{display:none}
-#paper .paper-table-edges .paper-table-resize{
+#paper .definition-table>:is(table,.paper-table-edges,.definition-table-handle){
+  margin-left:var(--table-start,0px)
+}
+#row-measure-tools .paper-table-align button::before{
+  content:'';display:block;width:22px;height:12px;margin:2px auto 3px;
+  background:linear-gradient(currentColor 0 0) center top/100% 1px no-repeat,
+    linear-gradient(currentColor 0 0) var(--offset) 50%/60% 5px no-repeat,
+    linear-gradient(currentColor 0 0) center bottom/100% 1px no-repeat
+}
+.paper-table-align button{--offset:50%}
+.paper-table-align button:first-child{--offset:0%}
+.paper-table-align button:last-child{--offset:100%}
+#paper .paper-table-edges [data-resize-edge]{
   cursor:ew-resize;touch-action:none;right:-7px;top:max(calc(25% + 15px),calc(72% - 13px));
   width:14px;height:26px;border-radius:6px;color:white;background:var(--selection-edge)
 }
-#paper .paper-table-resize::after{content:'';height:12px;width:4px;box-sizing:border-box;border-inline:1px solid currentColor}
-#paper .paper-table-edges[data-sizing]{border-right:2px solid var(--selection-edge);box-sizing:border-box}
-#paper .paper-table-edges[data-sizing] button:not(.paper-table-resize){display:none}
+#paper .paper-table-edges [data-resize-edge=left]{right:auto;left:-7px}
+#paper .paper-table-edges [data-resize-edge]::after{content:'';height:12px;width:4px;box-sizing:border-box;border-inline:1px solid currentColor}
+#paper .paper-table-edges[data-sizing]{box-sizing:border-box}
+#paper .paper-table-edges[data-active-edge=right]{border-right:2px solid var(--selection-edge)}
+#paper .paper-table-edges[data-active-edge=left]{border-left:2px solid var(--selection-edge)}
+#paper .paper-table-edges[data-sizing] button:not([data-resize-edge]){display:none}
 #paper .paper-table-edges[data-sizing=full]{border-color:var(--paper-field-edge)}
 #paper .paper-table-edges[data-sizing=min]{border-color:var(--warning-edge)}
 #paper .paper-table-edges output{
@@ -55,7 +70,11 @@ body.paper-authoring #paper.show-guides:not([data-placing-cell],[data-moving-nod
   padding:5px 9px;color:white;background:var(--selection-edge);border-radius:6px
 }
 #paper .paper-table-edges[data-space-right] output{left:calc(100% + 17px);right:auto}
+#paper .paper-table-edges[data-active-edge=left] output{left:11px;right:auto}
+#paper .paper-table-edges[data-active-edge=left][data-space-left] output{right:calc(100% + 17px);left:auto}
+#paper .definition-table:has(>.paper-table-edges[data-active-edge=left])::after{left:0}
+#paper .definition-table:has(>.paper-table-edges[data-active-edge=right])::after{right:0}
 #paper .definition-table:has(>.paper-table-edges[data-sizing])::after{
-  content:'';position:absolute;right:0;top:-10px;bottom:-10px;
+  content:'';position:absolute;top:-10px;bottom:-10px;
   border-right:1px dashed var(--selection-edge);pointer-events:none
 }

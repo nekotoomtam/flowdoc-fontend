@@ -83,6 +83,44 @@ test('new columns redistribute spare space around fixed cells or refuse an impos
   assert.deepEqual(before,def);
 });
 
+test('alignment uses the unused width and follows menu width changes without rewriting columns',()=>{
+  const {def,ref,tab}=grid();
+  const change=(d,action,args)=>applyStructureChange(d,{kind:'paper-table',at:ref,action,...args}).definition;
+  for(const [align,ratio] of [['left',0],['center',.5],['right',1]]){
+    const resized=change(def,'resize',{percent:60});
+    const aligned=change(resized,'align',{align});
+    const plan=paperTableMetrics(aligned,ref);
+    near(plan.left,216*ratio);near(plan.right,216*(1-ratio));near(plan.total,324);
+    const narrow=change(aligned,'resize',{percent:50});
+    near(paperTableMetrics(narrow,ref).left,270*ratio);
+    const again=change(aligned,'align',{align:'left'});
+    assert.equal('tableOffsetRatio' in again.sections[0].source.fragment.nodes[tab.id].props,false);
+  }
+  assert.equal(tab.props.tableOffsetRatio,undefined);
+  assert.throws(()=>change(def,'align',{align:'invalid'}));
+  def.sections[0].role='cover';
+  assert.throws(()=>change(def,'align',{align:'right'}));
+  assert.throws(()=>change(def,'resize',{edge:'left',percent:60}));
+});
+
+test('dragging either edge fixes its opposite and preserves proportions within both limits',()=>{
+  const {def,ref,tab}=grid();
+  tab.columns[0].width=pt(90);tab.columns[1].width=pt(270);
+  const resize=(d,edge,percent)=>applyStructureChange(d,{kind:'paper-table',at:ref,action:'resize',edge,percent}).definition;
+  const right=resize(def,'left',80);
+  near(paperTableMetrics(right,ref).ratio,1);
+  const shifted=resize(right,'right',60);
+  const m=paperTableMetrics(shifted,ref);
+  near(m.left,108);near(m.right,108);near(m.ratio,.5);
+  const free=resize(shifted,'left',50),p=paperTableMetrics(free,ref);
+  near(p.left,162);near(p.right,108);near(p.ratio,.6);near(p.widths[1]/p.widths[0],3);
+  assert.throws(()=>resize(free,'left',81));
+  assert.throws(()=>resize(free,'right',71));
+  assert.throws(()=>resize(free,'left',3));
+  near(paperTableMetrics(resize(free,'left',80),ref).left,0);
+  near(paperTableMetrics(resize(free,'right',70),ref).right,0);
+});
+
 test('paper controls fail closed for repeat, merge and non-body grids',()=>{
   for(const kind of ['repeat','merge','band','group']){
     const {def,ref,tab,rows,run}=grid();

@@ -17,7 +17,7 @@ type Stroke={style?:StrokeStyle;width?:Length;color?:string};
 export type DocNode = {
   id:string; type:string; role?:{role:string};
   props?:{outline?:boolean;areaId?:string;verticalAlign?:string;colSpan?:number;rowSpan?:number;columnIndex?:number;
-    anchorId?:unknown;headerRowCount?:number;extendVerticalBordersToBodyEnd?:boolean;repeatHeaderRows?:boolean;allowBreak?:boolean;textStyleId?:string;heightMode?:'content'|'fixed';
+    anchorId?:unknown;tableOffsetRatio?:number;headerRowCount?:number;extendVerticalBordersToBodyEnd?:boolean;repeatHeaderRows?:boolean;allowBreak?:boolean;textStyleId?:string;heightMode?:'content'|'fixed';
     borders?:Partial<Record<TableEdge,Stroke>>;borderStyle?:StrokeStyle;
     width?:Length;height?:Length;minHeight?:Length;gap?:Length;border?:{width?:Length;color?:string};
     borderWidth?:Length;borderColor?:string;headerFillColor?:string;fillColor?:string;
@@ -71,7 +71,8 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'cell-outline';at:Ref;enabled:boolean}
   | {kind:'table-edges';at:Ref;styles:Partial<Record<TableEdge,StrokeStyle|'inherit'>>}
   | {kind:'table-column';at:Ref}
-  | {kind:'paper-table';at:Ref;action:'resize';percent:number}
+  | {kind:'paper-table';at:Ref;action:'resize';percent:number;edge?:'left'|'right'}
+  | {kind:'paper-table';at:Ref;action:'align';align:'left'|'center'|'right'}
   | {kind:'paper-table';at:Ref;action:'fit'|'equal'|'append-column'|'append-row'}
   | {kind:'table-insert-column';at:Ref;side:'before'|'after'}
   | {kind:'area-bottom';at:Ref;bottom:boolean}
@@ -906,7 +907,23 @@ export function paperTableMetrics(definition:Definition,at:Ref,measureLines=fals
     }
   }
   const minTotal=Math.max(...minimum.map((m,i)=>m*total/widths[i]));
-  return {widths,total,available,minimum,minTotal,preferred:preferred.map((w,i)=>Math.max(w,minimum[i]))};
+  const ratio=table.props?.tableOffsetRatio??0;
+  if(!Number.isFinite(ratio)||ratio<0||ratio>1)return;
+  const movable=definition.sections.find(s=>s.id===at.sectionId)?.role!=='cover'&&!table.props?.extendVerticalBordersToBodyEnd;
+  const free=Math.max(0,available-total);
+  return {widths,total,available,minimum,minTotal,preferred:preferred.map((w,i)=>Math.max(w,minimum[i])),
+    movable,ratio,left:free*ratio,right:free*(1-ratio)};
+}
+
+export function edgeLimit(plan:NonNullable<ReturnType<typeof paperTableMetrics>>,edge:'left'|'right'){
+  return plan.available-(edge==='left'?plan.right:plan.left);
+}
+
+function setTableOffset(table:DocNode,ratio:number){
+  if(!Number.isFinite(ratio)||ratio < -1e-7||ratio>1+1e-7)return fail('ตำแหน่งตารางอยู่นอกพื้นที่เนื้อหา');
+  if(ratio<1e-7){
+    if(table.props)delete table.props.tableOffsetRatio;
+  }else (table.props??={}).tableOffsetRatio=ratio>1-1e-7?1:Math.abs(ratio-.5)<1e-7 ? .5 : ratio;
 }
 
 // Keep the original ratios until a column hits its own minimum. Redistribute
@@ -934,10 +951,24 @@ function paperWidths(def:Definition,change:Extract<Change,{kind:'paper-table'}>)
   const plan=paperTableMetrics(def,change.at,change.action==='fit');
   if(!plan)return fail('ปรับได้เฉพาะตารางเนื้อหาที่ไม่มีการวนซ้ำ เซลล์ผสาน หรือแนวร่วม');
   const {widths,total,available,minimum,preferred,minTotal}=plan;
+  if(change.action==='align'){
+    if(!plan.movable||total>available+1e-7)return fail('จัดแนวได้เฉพาะตารางเนื้อหาที่อยู่ในพื้นที่กระดาษ');
+    const ratio=change.align==='left'?0:change.align==='center' ? .5 :change.align==='right'?1:NaN;
+    setTableOffset(resolve(def,change.at).node!,ratio);
+    return widths;
+  }
   if(change.action==='resize'){
     const target=available*change.percent/100;
     if(!Number.isFinite(target)||target<=0||target>available+1e-7)return fail('ระบุความกว้างมากกว่า 0 และไม่เกิน 100%');
     if(target<minTotal-1e-7)return fail('เนื้อหาต้องการความกว้างอย่างน้อย '+Math.ceil(minTotal/available*1000)/10+'% · ลองปรับให้พอดีเนื้อหา');
+    if(change.edge){
+      if((change.edge==='left'&&!plan.movable)||target>edgeLimit(plan,change.edge)+1e-7)
+        return fail('ขอบตารางเกินพื้นที่เนื้อหา');
+      // Hold the opposite edge fixed. Menu sizes keep the existing alignment.
+      const free=available-target;
+      const ratio=free<1e-7?0:change.edge==='left'?1-plan.right/free:plan.left/free;
+      setTableOffset(resolve(def,change.at).node!,ratio);
+    }
     return widths.map(w=>w*target/total);
   }
   if(change.action==='fit')return fitTracks(preferred,minimum,Math.min(available,sumWidths(preferred)));
@@ -1373,7 +1404,7 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     const {node,fragment}=resolve(def,change.at),table=node!;
     if(change.action==='append-row'){
       table.rowIds!.push(makeRow(def,fragment!,widths.length));
-    }else{
+    }else if(change.action!=='align'){
       if(change.action==='append-column')appendTableColumn(def,table,fragment!);
       widths.forEach((w,i)=>{table.columns![i].width=pt(w);});
     }

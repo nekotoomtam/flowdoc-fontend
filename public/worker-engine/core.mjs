@@ -1,4 +1,7 @@
 // src/composition/resolvedDocument.ts
+function validTableOffset(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+}
 function toPt(length) {
   return length.unit === "mm" ? length.value * 72 / 25.4 : length.value;
 }
@@ -1151,10 +1154,11 @@ function validateGraph(input, ctx, path = "fragment") {
       }
       if (!Number.isFinite(total)) fail(p + ".columns");
     } else if (n.type === "table") {
-      if (!keys(n, ["id", "type", "props", "columns", "rowIds", ...ctx.resolved && ctx.rowGroups ? ["rowGroups"] : []]) || !object(n.props) || !keys(n.props, ["headerRowCount", "repeatHeaderRows", ...ctx.cellContent ? ["headerFillColor", "borderColor", "borderStyle", "borderWidth", "borders", ...!ctx.bandText ? ["extendVerticalBordersToBodyEnd"] : []] : []]) || !Number.isInteger(n.props.headerRowCount) || n.props.headerRowCount < 0 || n.props.headerRowCount > 1 || typeof n.props.repeatHeaderRows !== "boolean" || !Array.isArray(n.columns) || !n.columns.length) {
+      if (!keys(n, ["id", "type", "props", "columns", "rowIds", ...ctx.resolved && ctx.rowGroups ? ["rowGroups"] : []]) || !object(n.props) || !keys(n.props, ["headerRowCount", "repeatHeaderRows", ...ctx.cellContent ? ["headerFillColor", "borderColor", "borderStyle", "borderWidth", "borders", ...!ctx.bandText ? ["extendVerticalBordersToBodyEnd"] : [], ...ctx.bodyColumns ? ["tableOffsetRatio"] : []] : []]) || !Number.isInteger(n.props.headerRowCount) || n.props.headerRowCount < 0 || n.props.headerRowCount > 1 || typeof n.props.repeatHeaderRows !== "boolean" || !Array.isArray(n.columns) || !n.columns.length) {
         fail(p);
         continue;
       }
+      if (own(n.props, "tableOffsetRatio") && (!validTableOffset(n.props.tableOffsetRatio) || !input.rootIds.includes(id) || n.props.extendVerticalBordersToBodyEnd)) fail(p + ".props.tableOffsetRatio");
       if (own(n.props, "extendVerticalBordersToBodyEnd") && typeof n.props.extendVerticalBordersToBodyEnd !== "boolean") fail(p + ".props.extendVerticalBordersToBodyEnd");
       for (const key of tableStrokeErrors(n.props)) fail(p + ".props." + key);
       for (const k of ["headerFillColor", "borderColor"]) if (own(n.props, k) && (typeof n.props[k] !== "string" || !/^([0-9a-fA-F]{6})$/.test(n.props[k]))) fail(p + ".props." + k);
@@ -2508,6 +2512,7 @@ async function documentFlow(d, runtime, images = {}, bounds) {
       const bounded = !!fixed;
       if (bounded) y += 0.25;
       {
+        const offset = t.props.tableOffsetRatio === void 0 ? 0 : Math.max(0, available - t.columns.reduce((sum, column) => sum + toPt(column.width), 0)) * t.props.tableOffsetRatio;
         await cellTableFlow(d, t, runtime, {
           bounded,
           omitImage(nodeId) {
@@ -2531,7 +2536,7 @@ async function documentFlow(d, runtime, images = {}, bounds) {
             const g = geometry(sectionPageIndex);
             return g.bottom - g.top;
           },
-          left,
+          left: left + offset,
           availableWidth: available,
           get y() {
             return y;
@@ -3449,6 +3454,8 @@ function validateSections(d, issues) {
           if (object4(c))
             members.set(c.id, s.sectionId);
       }
+      if (n.type === "table" && n.props?.tableOffsetRatio !== void 0 && (s.role !== "body" || s.sourceKind !== "authored" || d.sourceMap[id]?.areaId !== void 0))
+        fail(p + ".rootIds");
       if (n.type === "columns" && Array.isArray(n.columns)) {
         if (s.role !== "body" || s.sourceKind !== "authored" || d.sourceMap[id]?.areaId !== void 0)
           fail(p + ".rootIds");

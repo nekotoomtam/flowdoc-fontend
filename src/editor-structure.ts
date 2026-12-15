@@ -373,6 +373,18 @@ export function reorderTargets(def:Definition,at:Ref){
   const state=structureOrder(def,at);
   if(!state)return targets;
   const {host,fragment,node}=resolve(def,at);
+  // At section level the only ordering boundary is a bottom-pinned Area.
+  // Reuse the two direction checks instead of scanning every cell for
+  // every possible destination of a large table.
+  if(node&&fragment&&state.ids===fragment.rootIds&&!at.band&&!at.formatId&&
+    !state.ids.slice(0,-1).some(id=>fragment.nodes[id].props?.verticalAlign==='bottom')){
+    for(let i=0;i<state.ids.length;i++){
+      const id=state.ids[i];
+      if(i<state.index&&!state.up)targets.set(id,-1);
+      if(i>state.index&&!state.down&&fragment.nodes[id].props?.verticalAlign!=='bottom')targets.set(id,1);
+    }
+    return targets;
+  }
   // For rows the two checks in structureOrder cover the whole body.
   // Visiting each intermediate row would validate the entire grid each time.
   if(node?.type==='table-row'&&fragment){
@@ -1663,7 +1675,15 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     const distance=change.targetId===undefined?1:(ids.indexOf(change.targetId)-ids.indexOf(node?.id??section.id))*change.delta;
     if(change.targetId!==undefined&&(!ids.includes(change.targetId)||distance<=0))fail('ปลายทางต้องอยู่ในกลุ่มเดียวกัน');
     const table=node?.type==='table-row'&&f?owner(f,node.id):undefined;
-    if(node&&f&&table?.type==='table'&&table.rowIds===ids&&change.targetId!==undefined){
+    if(node&&f&&ids===f.rootIds&&change.targetId!==undefined&&!change.at.band&&!change.at.formatId&&
+      !ids.slice(0,-1).some(id=>f.nodes[id].props?.verticalAlign==='bottom')){
+      canDetach(host,f,node);
+      const index=ids.indexOf(change.targetId);
+      ids.splice(ids.indexOf(node.id),1);
+      ids.splice(index,0,node.id);
+      if(ids.slice(0,-1).some(id=>f.nodes[id].props?.verticalAlign==='bottom'))
+        fail('Area ท้ายหน้าต้องอยู่ท้าย Section');
+    }else if(node&&f&&table?.type==='table'&&table.rowIds===ids&&change.targetId!==undefined){
       // Same row protection as a single step. An insertion inside the body
       // preserves every other row's relative order and cannot cross a header.
       canDetach(host,f,node);

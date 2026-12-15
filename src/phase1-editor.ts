@@ -14,6 +14,8 @@ import {pickTableSize} from './editor-table-picker';
 import {newTableWidth,paperTableMetrics} from './editor-structure';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
 import {mountRowGrips} from './editor-table-rows';
+import {mountBlockGrips} from './editor-block-grips';
+import './editor-block-grips.css';
 import './editor-table-rows.css';
 import {mountFrameResize,paperFrameSelector} from './editor-frame-resize';
 import {treeIcon} from './editor-tree-icon';
@@ -679,7 +681,7 @@ function activateParagraph(item:Outline,block:HTMLElement){
   closePaperParagraph();
   select(item,false);
   const host=element('div');host.className='word-input tree-paper-line';
-  for(const child of block.children)(child as HTMLElement).hidden=true;
+  for(const child of block.children)if(!child.hasAttribute('data-block-grip'))(child as HTMLElement).hidden=true;
   block.append(host);liveHost=host;liveRef=item.ref;trackParagraphInput(host,item.ref);
   const bold=q<HTMLButtonElement>('tag-bold');
   const old=[bold.onclick,bold.onmousedown,tagSize.onchange,tagSize.onkeydown] as const;
@@ -1526,6 +1528,44 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     const page=index===0?sheet:sheet.cloneNode(false) as HTMLElement;
     const content=index===0?body:body.cloneNode(false) as HTMLElement;
     content.replaceChildren(...blocks);
+    if(paperAuthoring&&!paperOnly&&!draft.readOnly&&!focused&&root.section.source.fragment){
+      const fragment=root.section.source.fragment;
+      const peers=blocks.filter(block=>block.dataset.buildNode&&block.dataset.kind!=='page-break'&&
+        fragment.nodes[block.dataset.buildNode]?.props?.verticalAlign!=='bottom');
+      if(peers.length>1){
+        // In the normal page margin, keep a lane free for row grips and +.
+        content.style.setProperty('--block-outset','clamp(27px, '+unit(points(margin.left))+' + 5px, 56px)');
+        const siblings=new Map(root.children.filter(item=>!item.ref.band).map(item=>[item.id,item]));
+        for(const block of peers){
+          const item=siblings.get(block.dataset.buildNode!);
+          if(!item||!['text-block','image','table','columns'].includes(item.type)||item.node?.props?.anchorId)continue;
+          const control=paperNodes.get(item);
+          if(!control)continue;
+          const label=kinds[item.type];
+          const grip=item.type==='table'?control:button('',()=>pickPaperItem(item,control));
+          if(grip!==control){
+            grip.setAttribute('aria-label','เลือก'+label+'ทั้งก้อน');
+            block.append(grip);
+          }
+          grip.dataset.blockGrip=label;
+          grip.title='ลากย้าย'+label+'ทั้งก้อน หรือคลิกเพื่อเลือก';
+          grip.setAttribute('aria-description',grip.title);
+        }
+        mountBlockGrips(content,{
+          viewport:paperViewport,
+          current:()=>canUsePaperCommands()&&!literalEdit?.composing&&!liveLine?.view.composing&&
+            !dropCells.size&&!paper.hasAttribute('data-placing-cell')?draft.definition:undefined,
+          targets:id=>reorderTargets(draft.definition,siblings.get(id)!.ref),
+          begin:()=>{clearPaperHover();closePaperContext();layerTools.classList.add('block-moving');paper.dataset.movingNode='';},
+          end:()=>{layerTools.classList.remove('block-moving');delete paper.dataset.movingNode;},
+          commit:(id,{delta,target})=>{
+            if(!canUsePaperCommands()||!finishPaperLiteral(true))return;
+            if(liveHost)closePaperParagraph();
+            tryStage({kind:'reorder',at:siblings.get(id)!.ref,delta,targetId:target});
+          }
+        });
+      }
+    }
     if(root.section.bodySideBorders&&!focused){
       const frame=element('div');frame.className='definition-body-frame';frame.setAttribute('aria-hidden','true');
       frame.style.insetInlineStart=length(margin.left);frame.style.insetInlineEnd=length(margin.right);
@@ -2176,7 +2216,7 @@ function showDraft(data: Draft, keep?: Ref) {
         if(sheet.parentElement!==paper)paper.insertBefore(sheet,oldSheets[index]??null);
       });
       if(active&&block&&liveHost.parentElement!==block){
-        for(const child of block.children)(child as HTMLElement).hidden=true;
+        for(const child of block.children)if(!child.hasAttribute('data-block-grip'))(child as HTMLElement).hidden=true;
         if('moveBefore' in Element.prototype)(block as HTMLElement & {moveBefore:(n:Node,b:Node|null)=>void}).moveBefore(liveHost,null);
         else{
           block.append(liveHost);
@@ -2268,8 +2308,8 @@ function stage(change:Change,recordUndo=true){
   const result=applyStructureChange(draft.definition,change);
   const directResize=change.kind==='table-divider'&&change.frameOwner&&!change.header&&refKey(change.cell)===refKey(change.at)
     ||change.kind==='paper-table'&&change.action==='resize';
-  const rowMove=change.kind==='reorder'&&change.targetId&&outlines.get(refKey(change.at))?.type==='table-row';
-  if((directResize||rowMove)&&stagePaperTable(result.definition,result.selection,change.kind,recordUndo))return;
+  const targetId=change.kind==='reorder'?change.targetId:undefined;
+  if((directResize||targetId)&&stagePaperChange(result.definition,result.selection,change.kind,recordUndo,targetId))return;
   if(change.kind==='format'&&formatWorkspace){
     formatWorkspace=result.selection;
     sectionSheets.clear();paperNodes.clear();
@@ -2456,25 +2496,77 @@ function rowProjection(table:HTMLTableElement,item:Outline,row:Outline,node:DocN
     }
   };
 }
-// Both operations still validate and snapshot the model before changing paper.
-function stagePaperTable(definition:Definition,at:Ref,action:string,recordUndo:boolean){
-  if(!paperAuthoring||!canUsePaperCommands()||readLost||formatWorkspace||frameParentLayer||
-    editingTransaction||literalEdit||liveHost||dropCells.size||!at.nodeId||at.band||at.formatId||at.part)return false;
-  const selected=outlines.get(refKey(at));
-  const item=action==='reorder'?selected?.parent:selected;
-  if(!selected||item?.type!=='table'||item.parent?.type!=='section')return false;
-  const section=definition.sections.find(s=>s.id===at.sectionId);
-  const node=section?.source.fragment?.nodes[item.id];
+function tableProjection(section:Section,selected:Outline,action:string){
+  const item=action==='reorder'?selected.parent:selected;
+  if(item?.type!=='table'||item.parent?.type!=='section')return;
+  const node=section.source.fragment?.nodes[item.id];
   const block=paperNodes.get(item)?.closest<HTMLElement>('.definition-table');
   const table=block?.querySelector<HTMLTableElement>(':scope > table');
   const columns=table?.querySelector<HTMLTableColElement>(':scope > colgroup');
   // Only plain, independent tables have this layer. Rebind its drag handlers
   // to the new widths so the next gesture starts at the displayed divider.
   const edges=block?.querySelector<HTMLElement>(':scope > .paper-table-edges');
-  if(!section||node?.type!=='table'||!block||!table?.isConnected||!columns||!edges||
-    columns.children.length!==node.columns?.length||table.rows.length!==node.rowIds?.length)return false;
+  if(node?.type!=='table'||!block||!table?.isConnected||!columns||!edges||
+    columns.children.length!==node.columns?.length||table.rows.length!==node.rowIds?.length)return;
   const project=action==='reorder'?rowProjection(table,item,selected,node):undefined;
-  if(action==='reorder'&&!project)return false;
+  if(action==='reorder'&&!project)return;
+  return ()=>{
+    item.node=node;
+    if(project)project();
+    else{
+      const geometry=sizePaperTable(block,table,columns,node);
+      edges.replaceWith(paperTableControls(block,table,item,geometry));
+    }
+  };
+}
+// Root reorders preserve descendant IDs. Move the mounted block and its
+// tree branch together. Rebuild normally for split pages and complex layouts.
+function blockProjection(section:Section,selected:Outline,targetId:string){
+  const parent=selected.parent,ids=section.source.fragment?.rootIds;
+  if(parent?.type!=='section'||!ids)return;
+  const items=parent.children,from=items.indexOf(selected);
+  const to=items.findIndex(i=>i.id===targetId&&!i.ref.band);
+  if(from<0||to<0||from===to)return;
+  const source=paperNodes.get(selected)?.closest<HTMLElement>('.definition-body > [data-build-node]');
+  const body=source?.parentElement;
+  if(!body?.isConnected||!source||!source.querySelector(':scope > [data-block-grip]'))return;
+  const peers=Array.from(body.children).filter((el):el is HTMLElement=>el instanceof HTMLElement&&!!el.dataset.buildNode);
+  const target=peers.find(el=>el.dataset.buildNode===targetId);
+  if(!target||peers.length!==ids.length||peers.some(el=>!['text-block','image','table','columns','line'].includes(el.dataset.kind!)))return;
+  const order=items.slice();
+  order.splice(from,1);order.splice(to,0,selected);
+  const roots=order.filter(i=>!i.ref.band);
+  if(roots.length!==ids.length||roots.some((i,n)=>i.id!==ids[n]))return;
+  const branch=treeNodes.get(selected)?.closest('li'),other=treeNodes.get(items[to])?.closest('li');
+  if(!!branch!==!!other)return;
+  return ()=>{
+    const next=from<to?target.nextSibling:target;
+    // Keep the table connected, including all of its cell controls.
+    if('moveBefore' in Element.prototype)
+      (body as HTMLElement & {moveBefore:(node:Node,before:Node|null)=>void}).moveBefore(source,next);
+    else body.insertBefore(source,next);
+    if(branch)other!.parentElement!.insertBefore(branch,from<to?other!.nextSibling:other!);
+    // The tree's expand handler retains this array, so preserve its identity.
+    items.splice(from,1);items.splice(to,0,selected);
+    let number=0;
+    for(const item of roots)if(item.type==='table'){
+      const control=paperNodes.get(item);
+      const name='เลือกตาราง '+(++number);
+      control?.setAttribute('aria-label',name);
+      if(control&&!control.hasAttribute('data-block-grip'))control.title=name;
+    }
+  };
+}
+
+function stagePaperChange(definition:Definition,at:Ref,action:string,recordUndo:boolean,targetId?:string){
+  if(!paperAuthoring||!canUsePaperCommands()||readLost||formatWorkspace||frameParentLayer||
+    editingTransaction||literalEdit||liveHost||dropCells.size||!at.nodeId||at.band||at.formatId||at.part)return false;
+  const selected=outlines.get(refKey(at));
+  const section=definition.sections.find(s=>s.id===at.sectionId);
+  if(!selected||!section)return false;
+  const project=targetId&&selected.parent?.type==='section'
+    ?blockProjection(section,selected,targetId):tableProjection(section,selected,action);
+  if(!project)return false;
 
   const started=performance.now();
   if(recordUndo)rememberStructureEdit();
@@ -2486,12 +2578,7 @@ function stagePaperTable(definition:Definition,at:Ref,action:string,recordUndo:b
   draft={...draft,definition};
   editedOutlineSections.add(section.id);
   for(const entry of outlines.values())if(entry.section.id===section.id)entry.section=section;
-  item.node=node;
-  if(project)project();
-  else{
-    const geometry=sizePaperTable(block,table,columns,node);
-    edges.replaceWith(paperTableControls(block,table,item,geometry));
-  }
+  project();
   select(selected,false);
   refreshDraftControls();
   updateMeasuredDraft(draft);

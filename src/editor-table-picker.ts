@@ -72,12 +72,17 @@ export function pickTableSize({paper,key,position,available,commit}:Options){
     return {left,top,width};
   };
   function positionMenu(){
+    if(closed||!dialog.open)return;
     const view=viewport.getBoundingClientRect(),point=gap();
     const left=Math.max(0,view.left),top=Math.max(0,view.top);
-    const right=Math.min(innerWidth,view.left+viewport.clientWidth),bottom=Math.min(innerHeight,view.top+viewport.clientHeight);
-    const space=bottom-top;
-    form.style.maxHeight=Math.max(0,space-12)+'px';
-    form.style.maxWidth=Math.max(0,right-left-12)+'px';
+    const screen=dialog.getBoundingClientRect();
+    const right=Math.min(screen.right,view.left+viewport.clientWidth);
+    const bottom=Math.min(screen.bottom,view.top+viewport.clientHeight);
+    // A transient hidden viewport during a tab/size change is not a usable
+    // layout. Keep the last measurements until both surfaces settle.
+    if(right-left<=12||bottom-top<=12||point.width<=0)return;
+    form.style.maxHeight=(bottom-top-12)+'px';
+    form.style.maxWidth=(right-left-12)+'px';
     const {height,width}=form.getBoundingClientRect();
     const above=point.top-top>=height+12;
     const y=above?point.top-height-6:Math.min(bottom-height-6,point.top+6);
@@ -154,8 +159,12 @@ export function pickTableSize({paper,key,position,available,commit}:Options){
     if(e.isComposing)return;
     if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close();}
   },{capture:true,signal});
+  const resize=new ResizeObserver(positionMenu);
+  resize.observe(viewport);resize.observe(dialog);resize.observe(owner);
+  signal.addEventListener('abort',()=>resize.disconnect(),{once:true});
   window.addEventListener('resize',positionMenu,{signal});
-  window.addEventListener('blur',()=>close(),{signal});
+  window.addEventListener('focus',positionMenu,{signal});
+  window.addEventListener('blur',()=>{if(pointer!==undefined)close();},{signal});
   // A visible insertion point must stay stationary, even near the bottom.
   // Only reveal off-screen targets requested from outside the page.
   const view=viewport.getBoundingClientRect(),y=gap().top;

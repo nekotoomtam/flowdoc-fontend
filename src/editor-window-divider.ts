@@ -1,3 +1,4 @@
+import {nodeAt,replaceWindowNode} from './editor-fragment-update';
 import {defaultCellPadding,lengthInPoints,refKey,widthFontRevision,windowCellMinimum,
   type Change,type Definition,type DividerLimits,type DocNode,type Ref} from './editor-structure';
 
@@ -39,7 +40,7 @@ export function windowGrid(def:Definition,at:Ref){
   if(!entry)return;
   const section=def.sections.find(s=>s.id===at.sectionId),fragment=section?.source.fragment;
   const table=entry.table;
-  if(!section||!fragment||fragment.nodes[table.id]!==table)return;
+  if(!section||!fragment||nodeAt(fragment,table.id)!==table)return;
   if(entry.revision!==widthFontRevision()){
     entry.tracks.clear();
     entry.revision=widthFontRevision();
@@ -59,9 +60,9 @@ function transfer(source:Definition,next:Definition){
 export function editedWindowCell(source:Definition,next:Definition,at:Ref,rowIndex:number,cellId:string,paragraphId:string){
   const grid=windowGrid(source,at);
   if(!grid)return;
-  const row=grid.fragment.nodes[grid.table.rowIds![rowIndex]];
+  const row=nodeAt(grid.fragment,grid.table.rowIds![rowIndex]);
   const column=row?.cellIds?.indexOf(cellId)??-1;
-  if(column<0||!grid.fragment.nodes[cellId]?.childIds?.includes(paragraphId))return;
+  if(column<0||!nodeAt(grid.fragment,cellId)?.childIds?.includes(paragraphId))return;
   grid.entry.tracks.get(column)?.dirty.add(rowIndex);
   transfer(source,next);
 }
@@ -92,7 +93,7 @@ export function* measureWindowPair(definition:Definition,at:Ref,left:number):Gen
   if(widths.some(w=>!Number.isFinite(w)||w<=0))return;
   const current=()=>revision===widthFontRevision()&&active.get(definition)?.get(refKey(at))===entry;
   const read=(row:DocNode,i:number,col:number,track:Track)=>{
-    const cell=fragment.nodes[row.cellIds![col]];
+    const cell=nodeAt(fragment,row.cellIds![col]);
     const value=cell&&windowCellMinimum(fragment,cell,ctx);
     if(!value)return false;
     track.put(i,value);return true;
@@ -103,19 +104,19 @@ export function* measureWindowPair(definition:Definition,at:Ref,left:number):Gen
     if(!track){missing.set(col,new Track(rows.length));continue;}
     let count=0;
     for(const i of track.dirty){
-      if(!read(fragment.nodes[rows[i]],i,col,track))return;
+      if(!read(nodeAt(fragment,rows[i]),i,col,track))return;
       if(++count%8===0){yield;if(!current())return;}
     }
     track.dirty.clear();
   }
   if(missing.size){
     for(let i=0;i<rows.length;i++){
-      const row=fragment.nodes[rows[i]];
+      const row=nodeAt(fragment,rows[i]);
       if(row?.type!=='table-row'||row.cellIds?.length!==columns.length)return;
       // Same positive inner-width guard as ensureCellContentWidth. This is
       // structural, so literal edits and valid pair resizes cannot invalidate it.
       if(!entry.checkedPadding)for(const [col,id] of row.cellIds.entries()){
-        const cell=fragment.nodes[id],pad=cell?.props?.padding;
+        const cell=nodeAt(fragment,id),pad=cell?.props?.padding;
         const inset=(pad?.left?lengthInPoints(pad.left):defaultCellPadding)
           +(pad?.right?lengthInPoints(pad.right):defaultCellPadding);
         if(cell?.type!=='table-cell'||!Number.isFinite(inset)||widths[col]<=inset)return;
@@ -144,7 +145,7 @@ export function resizeWindowPair(source:Definition,change:Extract<Change,{kind:'
   columns[left]={...columns[left],width:{unit:'pt',value:total*fraction}};
   columns[left+1]={...columns[left+1],width:{unit:'pt',value:total*(1-fraction)}};
   const node={...table,columns};
-  const updated={...fragment,nodes:{...fragment.nodes,[table.id]:node}};
+  const updated=replaceWindowNode(fragment,node);
   const next={...section,source:{...section.source,fragment:updated}};
   const definition={...source,sections:source.sections.map(s=>s===section?next:s)};
   entry.table=node;

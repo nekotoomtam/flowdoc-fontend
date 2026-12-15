@@ -12,6 +12,7 @@ import {displayParagraphPart,mountWordParagraph} from './editor-word-paragraph';
 import {mountColumnEdges} from './editor-column-edges';
 import {pickTableSize} from './editor-table-picker';
 import {newTableWidth,paperTableMetrics} from './editor-structure';
+import {nodeAt,replaceWindowNode} from './editor-fragment-update';
 import {editedWindowCell,registerWindowTable,resizeWindowPair,windowGrid} from './editor-window-divider';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
 import {mountRowGrips} from './editor-table-rows';
@@ -44,7 +45,7 @@ import {frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,l
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
 type Draft = {sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
-type Outline = {id:string;ref:Ref;label:string;type:string;section:Section;format?:Format;children:Outline[];parent?:Outline;rowIndex?:number;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
+type Outline = {id:string;ref:Ref;label:string;type:string;sectionRef:{current:Section;canEditContent:()=>boolean};format?:Format;children:Outline[];parent?:Outline;rowIndex?:number;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
 type DrawPage = {
   formMarks?:FieldMark[];
@@ -287,7 +288,7 @@ function setSheetBackground(sheet:HTMLElement,id:string|undefined){
 function updateSheetBackgrounds(){
   for(const [outline,section] of sectionSheets){
     for(const sheet of section.querySelectorAll<HTMLElement>(':scope > .definition-sheet')){
-      setSheetBackground(sheet,outline.section.id);
+      setSheetBackground(sheet,outline.sectionRef.current.id);
     }
   }
 }
@@ -329,10 +330,10 @@ async function editSectionBackground(item:Outline){
   const title=document.createElement('h2');title.textContent='พื้นหลัง · '+item.label;
   const label=document.createElement('label');label.textContent='เลือกภาพ PNG หรือ JPEG';
   const file=document.createElement('input');file.type='file';file.accept='image/png,image/jpeg';label.append(file);
-  const detail=document.createElement('p');detail.textContent=sectionBackgrounds[item.section.id]?.name??'ยังไม่มีภาพ';
+  const detail=document.createElement('p');detail.textContent=sectionBackgrounds[item.sectionRef.current.id]?.name??'ยังไม่มีภาพ';
   detail.setAttribute('role','status');
   const saveButton=button('บันทึกภาพ',()=>void submit('PUT'));saveButton.disabled=true;
-  const remove=button('ลบภาพพื้นหลัง',()=>void submit('DELETE'));remove.disabled=!sectionBackgrounds[item.section.id];
+  const remove=button('ลบภาพพื้นหลัง',()=>void submit('DELETE'));remove.disabled=!sectionBackgrounds[item.sectionRef.current.id];
   const close=button('ปิด',()=>dialog.close());
   file.onchange=()=>{saveButton.disabled=!file.files?.length;};
   dialog.append(title,detail,label,saveButton,remove,close);
@@ -342,8 +343,8 @@ async function editSectionBackground(item:Outline){
     const picture=file.files?.[0];
     try{
       if(method==='PUT'&&picture){const url=URL.createObjectURL(picture);try{const image=new Image();image.src=url;await image.decode();}finally{URL.revokeObjectURL(url);}}
-      const response=await fetch(sectionBackgroundUrl(item.section.id),{method,headers:{
-        'If-Match':sectionBackgrounds[item.section.id]?.sha256??'none',
+      const response=await fetch(sectionBackgroundUrl(item.sectionRef.current.id),{method,headers:{
+        'If-Match':sectionBackgrounds[item.sectionRef.current.id]?.sha256??'none',
         'X-Image-Name':encodeURIComponent(picture?.name??'')
       },body:method==='PUT'?picture:undefined});
       if(!response.ok)throw Error(response.status===409?'ภาพถูกแก้จากอีกหน้าต่าง กรุณาเปิดโครงใหม่':response.status===413?'ภาพใหญ่เกิน 8 MiB':'บันทึกภาพไม่สำเร็จ');
@@ -353,7 +354,7 @@ async function editSectionBackground(item:Outline){
       status.textContent=method==='PUT'?'บันทึกพื้นหลังแล้ว':'ลบพื้นหลังแล้ว';
       dialog.close();
     }catch(e){detail.textContent=e instanceof Error?e.message:'บันทึกภาพไม่สำเร็จ';}
-    finally{saveButton.disabled=!file.files?.length;remove.disabled=!sectionBackgrounds[item.section.id];}
+    finally{saveButton.disabled=!file.files?.length;remove.disabled=!sectionBackgrounds[item.sectionRef.current.id];}
   }
 }
 
@@ -378,26 +379,32 @@ function inlineText(inline:Inline){
   return inline.text||kinds[inline.type]||inline.type;
 }
 function outline(section: Section): Outline {
-  const root: Outline = {id:section.id, ref:{sectionId:section.id},label:section.label, type:'section',section,children:[]};
+  // One pointer per rendered section. Rebind it once without touching the
+  // immutable snapshots held by undo, save and preview.
+  // Typing, reordering and resizing cannot add an Area or change repeat
+  // rules. Other structural edits build a new outline with a new check.
+  let editable:boolean|undefined;
+  const sectionRef={current:section,canEditContent:()=>editable??=canEditSectionContent(section)};
+  const root: Outline = {id:section.id, ref:{sectionId:section.id},label:section.label, type:'section',sectionRef,children:[]};
   function nodes(fragment: Fragment, ids: string[], parent: Outline, host: Host, format?: Format): Outline[] {
     return ids.map((id, position) => {
-      const node = fragment.nodes[id];
+      const node = nodeAt(fragment,id);
       const areaField = node.type==='area' ? [section.inputSchema, draft.definition.globalSchema].flatMap(s=>Object.entries(s.fields))
         .find(([,f])=>f.type==='area'&&f.areaId===node.props?.areaId)?.[0] : undefined;
       const inline = node.children?.map(inlineText).join('');
       const gap=node.type==='text-block'&&!node.children?.length&&node.props?.heightMode==='fixed'&&node.props.height;
       const label = areaField ?? ((inline&&!inline.trim()?'เว้นวรรค':inline) || (gap?'เว้นระยะ '+displayLength(gap):['table-row','table-cell'].includes(node.type) ? kinds[node.type]+' '+(position+1) : kinds[node.type]??node.type));
-      const result: Outline = {id,ref:{...parent.ref,nodeId:id,part:undefined},label,type:node.type,section,node,format,parent,band:parent.band,children:[]};
+      const result: Outline = {id,ref:{...parent.ref,nodeId:id,part:undefined},label,type:node.type,sectionRef,node,format,parent,band:parent.band,children:[]};
       if(node.type==='table-row'&&paperWindows)result.rowIndex=position;
       if (node.type==='area') {
         result.children = Object.entries(draft.definition.areaFormats??{}).filter(([,f])=>f.ownerAreaId===node.props?.areaId).map(([formatId,f])=>{
-          const item: Outline = {id:formatId,ref:{sectionId:section.id,formatId},label:f.label??f.key,type:'format',section,parent:result,format:f,children:[]};
+          const item: Outline = {id:formatId,ref:{sectionId:section.id,formatId},label:f.label??f.key,type:'format',sectionRef,parent:result,format:f,children:[]};
           item.children=nodes(f.fragment,f.fragment.rootIds,item,f,f);
           return item;
         });
       } else {
         const part=(id:string,label:string,type:string,detail?:string):Outline=>({
-          id,ref:{...result.ref,part:id},type,label,section,parent:result,format,band:parent.band,children:[],detail
+          id,ref:{...result.ref,part:id},type,label,sectionRef,parent:result,format,band:parent.band,children:[],detail
         });
         if(node.type==='columns'){
           result.children=(node.columns??[]).map((column,i)=>{
@@ -427,7 +434,7 @@ function outline(section: Section): Outline {
   }
   const fragment=section.source.fragment;
   const makeBand = (band:Band, type:string, label:string) => {
-    const part:Outline={id:section.id+'-'+type,ref:{sectionId:section.id,band:type as 'header'|'footer'},label,type,section,parent:root,band,children:[]};
+    const part:Outline={id:section.id+'-'+type,ref:{sectionId:section.id,band:type as 'header'|'footer'},label,type,sectionRef,parent:root,band,children:[]};
     part.children=nodes(band.fragment,band.fragment.rootIds,part,band);
     return part;
   };
@@ -1087,7 +1094,7 @@ function sizePaperTable(block:HTMLElement,table:HTMLTableElement,columns:HTMLTab
 }
 function paperTableControls(block:HTMLElement,table:HTMLTableElement,item:Outline,{widths,total}:ReturnType<typeof tableGeometry>){
   const percent=100*total/newTableWidth(draft.definition,item.ref);
-  const movable=tablePositionEnabled&&item.section.role!=='cover'&&!item.node?.props?.extendVerticalBordersToBodyEnd;
+  const movable=tablePositionEnabled&&item.sectionRef.current.role!=='cover'&&!item.node?.props?.extendVerticalBordersToBodyEnd;
   return tableEdgesOnPaper(table,item.ref,widths,percent,movable,()=>
     canUsePaperCommands()&&!literalEdit?.composing&&!dropCells.size?draft.definition:undefined,change=>{
     if(block.isConnected&&canUsePaperCommands()&&finishPaperLiteral(true))tryStage(change);
@@ -1101,9 +1108,9 @@ function releasePaperSubtree(item:Outline){
 }
 function drawSectionPaper(root: Outline, preferred?: Format) {
   const sheet=element('div');sheet.className='definition-sheet';sheet.dataset.sectionId=root.id;
-  setSheetBackground(sheet,root.section.id);
+  setSheetBackground(sheet,root.sectionRef.current.id);
   const switcher=element('div');switcher.className='definition-section-tools structure-tools';
-  const layout=draft.definition.pageLayouts?.[root.section.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
+  const layout=draft.definition.pageLayouts?.[root.sectionRef.current.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
   const [short,long]=paperSizes[layout?.size??'A4']??paperSizes.A4;
   const [width,height]=layout?.orientation==='landscape'?[long,short]:[short,long];
   const length=(value?:Length)=>value?unit(points(value)):'';
@@ -1505,18 +1512,18 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     return block;
   }
   sheet.dataset.widthPt=String(width);sheet.dataset.heightPt=String(height);
-  sheet.dataset.sectionLabel=root.section.label||root.section.sectionKey;
-  sheet.dataset.documentSection=root.section.id;
+  sheet.dataset.sectionLabel=root.sectionRef.current.label||root.sectionRef.current.sectionKey;
+  sheet.dataset.documentSection=root.sectionRef.current.id;
   sheet.style.width='calc('+width+' * var(--sheet-pt))';
   sheet.style.minHeight=unit(height);
   if(paperCover)sheet.style.height=unit(height);
   sheet.dataset.pageSize=layout?.size??'A4';
   const body=element('div');body.className='definition-body';
   if(!formatWorkspace)body.dataset.addOwner=refKey(root.ref);
-  if(root.section.source.kind==='blank'){
+  if(root.sectionRef.current.source.kind==='blank'){
     const empty=element('div');empty.className='empty-authoring-paper';
-    const layoutButton=button('+ '+(nativeLayout(root.section)?layoutLabel():'ตารางไร้เส้น 50/50'),()=>tryStage(layoutChange(root)));
-    if(nativeLayout(root.section))layoutButton.dataset.addLayout='';
+    const layoutButton=button('+ '+(nativeLayout(root.sectionRef.current)?layoutLabel():'ตารางไร้เส้น 50/50'),()=>tryStage(layoutChange(root)));
+    if(nativeLayout(root.sectionRef.current))layoutButton.dataset.addLayout='';
     empty.append(element('strong','กระดาษเปล่า'),element('p','เริ่มจากข้อความ แบ่งหน้าซ้ายขวา หรือจัดข้อมูลเป็นตาราง'),
       button('+ เพิ่มข้อความ',()=>tryStage({kind:'node',at:root.ref,type:'text-block'})),
       layoutButton,
@@ -1636,10 +1643,10 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   }
   function populate(content:HTMLElement,blocks:HTMLElement[]){
     content.replaceChildren(...blocks);
-    if(paperAuthoring&&!paperOnly&&!draft.readOnly&&!focused&&root.section.source.fragment){
-      const fragment=root.section.source.fragment;
+    if(paperAuthoring&&!paperOnly&&!draft.readOnly&&!focused&&root.sectionRef.current.source.fragment){
+      const fragment=root.sectionRef.current.source.fragment;
       const peers=blocks.filter(block=>block.dataset.buildNode&&block.dataset.kind!=='page-break'&&
-        fragment.nodes[block.dataset.buildNode]?.props?.verticalAlign!=='bottom');
+        nodeAt(fragment,block.dataset.buildNode)?.props?.verticalAlign!=='bottom');
       if(peers.length>1){
         // In the normal page margin, keep a lane free for row grips and +.
         content.style.setProperty('--block-outset','clamp(27px, '+unit(points(margin.left))+' + 5px, 56px)');
@@ -1677,7 +1684,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         });
       }
     }
-    if(root.section.bodySideBorders&&!focused){
+    if(root.sectionRef.current.bodySideBorders&&!focused){
       const frame=element('div');frame.className='definition-body-frame';frame.setAttribute('aria-hidden','true');
       frame.style.insetInlineStart=length(margin.left);frame.style.insetInlineEnd=length(margin.right);
       frame.style.top=length(top)||'0';frame.style.bottom=length(bottom)||'0';content.append(frame);
@@ -1738,11 +1745,11 @@ function scrollWithin(viewport:HTMLElement,target:HTMLElement){
 function variableScopes(item:Outline){
   const scopes: {scope:string;label:string;schema:Schema}[]=[
     {scope:'global',label:'ทั้งเอกสาร',schema:draft.definition.globalSchema},
-    {scope:'section',label:'ส่วนเอกสาร',schema:item.section.inputSchema}
+    {scope:'section',label:'ส่วนเอกสาร',schema:item.sectionRef.current.inputSchema}
   ];
   if(item.band)scopes.push({scope:item.ref.band!,label:item.ref.band==='header'?'หัวกระดาษ':'ท้ายกระดาษ',schema:item.band.inputSchema});
   if(item.format)scopes.push({scope:'local',label:'รูปแบบ · '+item.format.key,schema:item.format.inputSchema});
-  const host=item.format??item.band??item.section.source;
+  const host=item.format??item.band??item.sectionRef.current.source;
   const lineage=new Set<string>();
   for(let p:Outline|undefined=item;p;p=p.parent)if(p.node)lineage.add(p.node.id);
   const scopeField=(source?:{scope:string;key:string})=>source?scopes.find(x=>x.scope===source.scope)?.schema.fields[source.key]:undefined;
@@ -1826,9 +1833,9 @@ function drawDefinitionVariables(){
   for(const [index,root] of roots.entries()){
     const section=element('section');section.className='variable-section';section.dataset.sectionId=root.id;
     section.append(element('h3','Section '+(index+1)+' · '+root.label),
-      variableGroup(root.section.inputSchema,'section','ตัวแปรของ Section',root.ref));
+      variableGroup(root.sectionRef.current.inputSchema,'section','ตัวแปรของ Section',root.ref));
     for(const band of ['header','footer'] as const){
-      const definition=root.section[band];
+      const definition=root.sectionRef.current[band];
       if(definition)section.append(variableGroup(definition.inputSchema,band,band==='header'?'หัวกระดาษ':'ท้ายกระดาษ',{...root.ref,band}));
     }
     function formats(item:Outline){
@@ -2012,7 +2019,7 @@ function measureSelectedStructure(item:Outline){
       column.onclick=()=>{if(owner&&canUsePaperCommands())tryStage(independent
         ?{kind:'paper-table',at:owner.ref,action:'append-column'}:{kind:'table-column',at:owner.ref});};
       const repeat=q<HTMLButtonElement>('set-row-repeat');
-      const host=item.format??item.section.source;
+      const host=item.format??item.sectionRef.current.source;
       const rule=host.repeats?.find(r=>r.rowTemplateId===item.id);
       repeat.hidden=!!item.ref.band||!rowSelected||!!rule||!owner||Number((selected as HTMLTableRowElement).dataset.authoredRow)<=Number(owner.node?.props?.headerRowCount??0)||!!host.rowGroups?.some(g=>g.rowTemplateIds.includes(item.id));
       repeat.onclick=()=>askRowRepeat(item);
@@ -2085,7 +2092,7 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
   paperWindows?.schedule();
   const control=paperNodes.get(item);
   if(preferred&&(!currentSheet?.contains(control??null)||control?.classList.contains('definition-format-choice'))){
-    for(const [candidate] of paperNodes)if(candidate.section===root.section)paperNodes.delete(candidate);
+    for(const [candidate] of paperNodes)if(candidate.sectionRef.current===root.sectionRef.current)paperNodes.delete(candidate);
     const nextSheet=drawSectionPaper(root,preferred);
     currentSheet?.replaceWith(nextSheet);sectionSheets.set(root,nextSheet);measuredPaper.refreshLabels();
     if(!measure){const target=paperNodes.get(item);if(target)scrollWithin(paper.parentElement!,target);}
@@ -2319,7 +2326,7 @@ function showDraft(data: Draft, keep?: Ref) {
   const steps=q('creation-steps');
   steps.hidden=Boolean(templateId)||!creationMode();
   if(!steps.hidden){
-    const blocks=data.definition.sections.flatMap(s=>s.source.fragment?.rootIds.map(id=>s.source.fragment!.nodes[id])??[]);
+    const blocks=data.definition.sections.flatMap(s=>s.source.fragment?.rootIds.map(id=>nodeAt(s.source.fragment!,id))??[]);
     steps.textContent=!blocks.length?'เลือกส่วนแรกบนกระดาษ หรือเปิดเมนู เพิ่ม':
       blocks.some(node=>node.type==='table')?'คลิกช่องในตารางเพื่อแก้ข้อความ':
       'เลือกชิ้นงานเพื่อจัดตำแหน่ง แล้วบันทึกร่างเพื่อแก้ต่อภายหลัง';
@@ -2335,7 +2342,7 @@ function showDraft(data: Draft, keep?: Ref) {
     return;
   }
   editor.inert=compactPreviewOnly();
-  const prior=new Map(roots.filter(root=>!editedOutlineSections.has(root.section.id)).map(root=>[root.section,root]));
+  const prior=new Map(roots.filter(root=>!editedOutlineSections.has(root.sectionRef.current.id)).map(root=>[root.sectionRef.current,root]));
   editedOutlineSections.clear();
   roots=data.definition.sections.map(section=>prior.get(section)??outline(section));
   outlines=new Map();
@@ -2365,9 +2372,9 @@ function showDraft(data: Draft, keep?: Ref) {
   for(const [item] of paperNodes)if(outlines.get(refKey(item.ref))!==item)paperNodes.delete(item);
   {
     if(!editingTransaction)closePaperParagraph();
-    const sheets=roots.filter(root=>!focused||root.section===focused.section).map(root=>{
+    const sheets=roots.filter(root=>!focused||root.sectionRef.current===focused.sectionRef.current).map(root=>{
       let sheet=sectionSheets.get(root);
-      if(!sheet){sheet=drawSectionPaper(root,root.section===selected.section?selected.format:undefined);sectionSheets.set(root,sheet);}
+      if(!sheet){sheet=drawSectionPaper(root,root.sectionRef.current===selected.sectionRef.current?selected.format:undefined);sectionSheets.set(root,sheet);}
       return sheet;
     });
     if(editingTransaction&&liveHost&&liveRef){
@@ -2532,7 +2539,7 @@ function stageTypedRuns(ref:Ref,parts:Inline[]){
   const format=ref.formatId?draft.definition.areaFormats?.[ref.formatId]:undefined;
   const band=ref.band?section?.[ref.band]:undefined;
   const fragment=(format??band??section?.source)?.fragment;
-  const node=fragment&&ref.nodeId&&fragment.nodes[ref.nodeId];
+  const node=fragment&&ref.nodeId&&nodeAt(fragment,ref.nodeId);
   if(!paragraph||!section||!fragment||!node||node.type!=='text-block')return false;
   let emptyTransition:HTMLElement|null=null;
   if(paragraph.children.length!==parts.length){
@@ -2558,18 +2565,25 @@ function stageTypedRuns(ref:Ref,parts:Inline[]){
   // Old definitions are undo and save snapshots. Copy the path to this node only.
   const nextNode={...node,children:parts};
   const previous=draft.definition;
-  const nextFragment={...fragment,nodes:{...fragment.nodes,[node.id]:nextNode}};
+  const cell=paragraph.parent,row=cell?.parent,table=row?.parent;
+  const windowed=cell?.type==='table-cell'&&row?.type==='table-row'&&row.rowIndex!==undefined&&
+    table?.type==='table'&&!!windowGrid(previous,table.ref);
+  const nextFragment=windowed?replaceWindowNode(fragment,nextNode):
+    {...fragment,nodes:{...fragment.nodes,[node.id]:nextNode}};
   if(format&&ref.formatId){
     const areaFormats={...draft.definition.areaFormats,[ref.formatId]:{...format,fragment:nextFragment}};
     draft={...draft,definition:{...draft.definition,areaFormats}};
   }else{
     const nextSection=band&&ref.band?{...section,[ref.band]:{...band,fragment:nextFragment}}:
       {...section,source:{...section.source,fragment:nextFragment}};
+    paragraph.sectionRef.current=nextSection;
     draft={...draft,definition:{...draft.definition,sections:draft.definition.sections.map(s=>s===section?nextSection:s)}};
   }
-  const cell=paragraph.parent,row=cell?.parent,table=row?.parent;
-  if(cell?.type==='table-cell'&&row?.type==='table-row'&&row.rowIndex!==undefined&&table?.type==='table')
-    editedWindowCell(previous,draft.definition,table.ref,row.rowIndex,cell.id,node.id);
+  if(windowed){
+    editedWindowCell(previous,draft.definition,table.ref,row.rowIndex!,cell.id,node.id);
+    if(!emptyTransition||(!node.children?.[0]?.textStyleId&&!parts[0]?.textStyleId))
+      refreshStylePanel.preserveUsage(previous,draft.definition);
+  }
   if(first||preview||trialBase||pendingPreview||authoritativePreview)cancelPreview();
   if(emptyTransition){
     // Literal children are represented by their paragraph in the tree. Its paper copy
@@ -2580,7 +2594,7 @@ function stageTypedRuns(ref:Ref,parts:Inline[]){
     const part=parts[0];
     if(part){
       const id='inline:'+part.id;
-      const item:Outline={id,ref:{...paragraph.ref,part:id},type:part.type,label:inlineText(part),inline:part,section:paragraph.section,parent:paragraph,children:[]};
+      const item:Outline={id,ref:{...paragraph.ref,part:id},type:part.type,label:inlineText(part),inline:part,sectionRef:paragraph.sectionRef,parent:paragraph,children:[]};
       paragraph.children.push(item);
       const control=displayParagraphPart(part);
       control.dataset.paperRef=refKey(item.ref);
@@ -2677,7 +2691,7 @@ function rowProjection(table:HTMLTableElement,item:Outline,row:Outline,node:DocN
 function tableProjection(section:Section,selected:Outline,action:string){
   const item=action==='reorder'?selected.parent:selected;
   if(item?.type!=='table'||item.parent?.type!=='section')return;
-  const node=section.source.fragment?.nodes[item.id];
+  const node=section.source.fragment&&nodeAt(section.source.fragment,item.id);
   const block=paperNodes.get(item)?.closest<HTMLElement>('.definition-table');
   const table=block?.querySelector<HTMLTableElement>(':scope > table');
   const columns=table?.querySelector<HTMLTableColElement>(':scope > colgroup');
@@ -2758,9 +2772,11 @@ function stagePaperChange(definition:Definition,at:Ref,action:string,recordUndo:
   clearParagraphCopies();
   clearTimeout(typedMeasurementTimer);
   clearColumnEdges?.();clearColumnEdges=undefined;
+  if(action==='table-divider'&&windowGrid(definition,at))
+    refreshStylePanel.preserveUsage(draft.definition,definition);
   draft={...draft,definition};
   editedOutlineSections.add(section.id);
-  for(const entry of outlines.values())if(entry.section.id===section.id)entry.section=section;
+  selected.sectionRef.current=section;
   project();
   select(selected,false);
   refreshDraftControls();
@@ -2790,7 +2806,7 @@ function ownerHint(item?:Outline){
 function destinations(item:Outline){
   if(item.parent?.type==='column'&&(item.ref.band||bodyLane(item.parent))&&['text-block','image','line'].includes(item.type))
     return (item.parent.parent?.children??[]).filter(column=>column!==item.parent&&!item.node?.props?.anchorId);
-  if(item.type==='area')return roots.filter(x=>x.section!==item.section);
+  if(item.type==='area')return roots.filter(x=>x.sectionRef.current!==item.sectionRef.current);
   if(item.type==='format')return [...outlines.values()].filter(x=>x.type==='area'&&x!==item.parent);
   if(['text-block','image'].includes(item.type)&&item.parent?.type==='table-cell')
     return (item.parent.parent?.children??[]).filter(x=>x!==item.parent&&canMoveBetweenCells(draft.definition,item.ref,x.ref,ownerHint(item),ownerHint(x)));
@@ -2908,12 +2924,12 @@ type FontOption={releaseId:string;familyName:string;version:number;faces:{weight
 let bodyColumnsEnabled=false,tablePositionEnabled=false;
 const bodyPreset=q<HTMLSelectElement>('body-column-preset');
 const nativeLayout=(section:Section)=>bodyColumnsEnabled&&section.role!=='cover';
-const bodyLane=(item:Outline)=>item.type==='column'&&!item.ref.band&&!item.ref.formatId&&nativeLayout(item.section);
+const bodyLane=(item:Outline)=>item.type==='column'&&!item.ref.band&&!item.ref.formatId&&nativeLayout(item.sectionRef.current);
 function layoutLabel(){
   return bodyColumnsEnabled?bodyPreset.selectedOptions[0].textContent!:'ตารางไร้เส้น 50/50';
 }
 function layoutChange(owner:Outline,position?:{anchor:string;side:'before'|'after'}):Change {
-  return nativeLayout(owner.section)
+  return nativeLayout(owner.sectionRef.current)
     ?{kind:'node',at:owner.ref,type:'columns',layoutWeights:bodyPreset.value.split(',').map(Number),position}
     :{kind:'node',at:owner.ref,type:'table',tablePreset:'two-columns',position};
 }
@@ -2971,7 +2987,7 @@ async function editPart(at:Ref,part:Part,label:string,focusNodeId?:string){
 }
 function paperSettings(item:Outline){
   const at=item.ref;
-  const layout=draft.definition.pageLayouts?.[item.section.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
+  const layout=draft.definition.pageLayouts?.[item.sectionRef.current.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
   const edges=['top','right','bottom','left'] as const;
   const labels=['บน','ขวา','ล่าง','ซ้าย'];
   ask('ขนาดกระดาษและระยะขอบ',[{key:'size',label:'ขนาด',value:layout?.size??'A4',options:[['A4','A4'],['Letter','Letter']]},
@@ -2982,7 +2998,7 @@ function paperSettings(item:Outline){
 function bandSettings(item:Outline){
   const at=item.ref,band=item.band!;
   const get=(length?:Length)=>String(length?length.value*(length.unit==='mm'?72/25.4:1):0);
-  const margin=draft.definition.pageLayouts?.[item.section.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page.margin;
+  const margin=draft.definition.pageLayouts?.[item.sectionRef.current.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page.margin;
   const footer=at.band==='footer',edge=footer?'bottom':'top',sizing=band.sizing;
   ask('ขนาดและระยะ · '+item.label,[{key:'left',label:'จากขอบซ้าย (pt)',numeric:true,value:get(band.placement?.left??margin?.left)},
     {key:'right',label:'จากขอบขวา (pt)',numeric:true,value:get(band.placement?.right??margin?.right)},
@@ -3023,7 +3039,7 @@ function moveToBand(at:Ref){
 function addNodeAt(item:Outline,type:string,position?:{anchor:string;side:'before'|'after'}){
   const at=item.ref;
   if(type==='image'){
-      const scopes:[string,Schema|undefined][]=[['global',draft.definition.globalSchema],['section',item.section.inputSchema],
+      const scopes:[string,Schema|undefined][]=[['global',draft.definition.globalSchema],['section',item.sectionRef.current.inputSchema],
         ['local',item.format?.inputSchema],...(item.ref.band?[[item.ref.band,item.band?.inputSchema] as [string,Schema|undefined]]:[])];
       const images=scopes.flatMap(([scope,schema])=>Object.entries(schema?.fields??{}).filter(([,f])=>f.type==='image')
         .map(([key])=>[scope+':'+key,scope+' › '+key] as [string,string]));
@@ -3107,7 +3123,7 @@ function frameBandLimits(item:Outline,frame:HTMLElement,band:Band){
   const sizing=band.sizing;
   const limit=sizing?.mode==='fixed'?sizing.height:sizing?.maxHeight;
   const sheet=frame.closest<HTMLElement>('.definition-sheet');
-  const layoutId=item.section.pageLayoutId??draft.definition.book.defaultPageLayoutId;
+  const layoutId=item.sectionRef.current.pageLayoutId??draft.definition.book.defaultPageLayoutId;
   const margin=draft.definition.pageLayouts?.[layoutId]?.page.margin;
   // The Core combined-band rule only applies on pages whose bands contain no table.
   const hasTable=sheet?.querySelector('.definition-band-content > .definition-table');
@@ -3161,10 +3177,10 @@ const frameResize=paperAuthoring?mountFrameResize(paper,{
     const source=editableFrameSource(frame);
     if(!source)return;
     const {control,item,legacy}=source;
-    const band=item.ref.band&&item.section[item.ref.band];
+    const band=item.ref.band&&item.sectionRef.current[item.ref.band];
     const props=item.node?.props;
     if(!band||!props||!item.node)return;
-    const maxWidthPt=legacy?.maxWidthPt??frameAvailableWidth(draft.definition,item.section,band,band.fragment,item.node.id);
+    const maxWidthPt=legacy?.maxWidthPt??frameAvailableWidth(draft.definition,item.sectionRef.current,band,band.fragment,item.node.id);
     const insets=frameInsets(legacy?.geometry??props);
     if(!Number.isFinite(maxWidthPt)||maxWidthPt<insets.horizontal+.01)return;
     const usableWidth=legacy?.minWidthPt??(insets.horizontal+Math.max(.01,frameContentWidth(draft.definition,item.ref)));
@@ -3604,7 +3620,7 @@ function bandItemPages(item:Outline){
 function editBandItemPages(item:Outline){
   const current=bandItemPages(item);
   const band=item.ref.band==='header'?'หัวกระดาษ':'ท้ายกระดาษ';
-  const mode=item.ref.band==='header'?item.section.headerMode:item.section.footerMode;
+  const mode=item.ref.band==='header'?item.sectionRef.current.headerMode:item.sectionRef.current.footerMode;
   const note=mode&&mode!=='all'?(mode==='none'?'Section นี้ซ่อน'+band+'อยู่':mode==='first'?'Section นี้แสดง'+band+'เฉพาะหน้าแรก':
     'Section นี้แสดง'+band+'เฉพาะหน้าถัดไป ถ้าเลือกหน้าแรก ชิ้นงานนี้จะไม่แสดง'):undefined;
   ask('แสดงบนหน้า · '+item.label,[{key:'mode',label:'แสดงบนหน้า',value:current,options:[['all','ทุกหน้าที่แสดง'+band],['first','หน้าแรกของ Section']]}],values=>{
@@ -3767,7 +3783,7 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
   }
   if(item.type==='table-of-contents')note('สารบัญอัตโนมัติ','Engine ดึงข้อความและเลขหน้าจากหัวข้อที่กำหนดระดับสารบัญไว้');
   if(item.type==='section'){
-    const margins=draft.definition.pageLayouts?.[item.section.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page.margin;
+    const margins=draft.definition.pageLayouts?.[item.sectionRef.current.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page.margin;
     if(margins){
       const values=(['top','right','bottom','left'] as const).flatMap((side,i)=>margins[side]?[[ 'บน','ขวา','ล่าง','ซ้าย'][i]+' '+displayLength(margins[side])]:[]);
       if(values.length)note('ระยะขอบกระดาษ',values.join(' · '));
@@ -3939,7 +3955,7 @@ function showActions(item:Outline){
   }
   if(creationMode()){
     const part:Part=item.ref.formatId?'format-schema':item.ref.band?'band-schema':'section-schema';
-    const owner=item.format?.label??item.format?.key??(item.ref.band?(item.ref.band==='header'?'หัวกระดาษ':'ท้ายกระดาษ'):item.section.label);
+    const owner=item.format?.label??item.format?.key??(item.ref.band?(item.ref.band==='header'?'หัวกระดาษ':'ท้ายกระดาษ'):item.sectionRef.current.label);
     const control=button('นิยามตัวแปร',()=>{groups.more.open=false;void editPart(item.ref,part,'ตัวแปร · '+owner);});
     control.disabled=isSaving||hasConflict;groups.more.lastElementChild!.append(control);
   }
@@ -3978,9 +3994,9 @@ function showActions(item:Outline){
         quick.append(control);
       }
     }
-    if(item.node&&item.parent?.type==='section'&&item.section.source.fragment?.rootIds.includes(item.id)&&
+    if(item.node&&item.parent?.type==='section'&&item.sectionRef.current.source.fragment?.rootIds.includes(item.id)&&
       item.node.props?.verticalAlign!=='bottom'){
-      const twoColumns=button(nativeLayout(item.section)?'เพิ่มคอลัมน์ด้านล่าง':'เพิ่มตารางไร้เส้น 50/50 ด้านล่าง',
+      const twoColumns=button(nativeLayout(item.sectionRef.current)?'เพิ่มคอลัมน์ด้านล่าง':'เพิ่มตารางไร้เส้น 50/50 ด้านล่าง',
         ()=>tryStage(layoutChange(item.parent!,{anchor:item.id,side:'after'})));
       twoColumns.disabled=isSaving||hasConflict;
       quick.append(twoColumns);
@@ -4033,11 +4049,11 @@ function showActions(item:Outline){
     add('+ เพิ่ม Area',()=>askArea(at),'add');
   }
   if(item.type==='section'){
-    add(item.section.bodySideBorders?'เอากรอบข้างเนื้อหาออก':'ตีกรอบข้างเนื้อหาทุกหน้า',()=>stage({kind:'side-frame',at,enabled:!item.section.bodySideBorders}));
+    add(item.sectionRef.current.bodySideBorders?'เอากรอบข้างเนื้อหาออก':'ตีกรอบข้างเนื้อหาทุกหน้า',()=>stage({kind:'side-frame',at,enabled:!item.sectionRef.current.bodySideBorders}));
     add('ขนาดกระดาษและระยะขอบ',()=>paperSettings(item));
-    for(const band of ['header','footer'] as const)if(!item.section[band])add(band==='header'?'+ เพิ่มหัวกระดาษ':'+ เพิ่มท้ายกระดาษ',()=>stageDefinition(addBand(draft.definition,at,band),{sectionId:at.sectionId,band},'band'),'add');
+    for(const band of ['header','footer'] as const)if(!item.sectionRef.current[band])add(band==='header'?'+ เพิ่มหัวกระดาษ':'+ เพิ่มท้ายกระดาษ',()=>stageDefinition(addBand(draft.definition,at,band),{sectionId:at.sectionId,band},'band'),'add');
   }
-  if(!at.band&&!at.formatId&&item.node&&['area','text-block','line','image'].includes(item.type)&&item.section.source.fragment?.rootIds.includes(item.node.id)){
+  if(!at.band&&!at.formatId&&item.node&&['area','text-block','line','image'].includes(item.type)&&item.sectionRef.current.source.fragment?.rootIds.includes(item.node.id)){
     add('ย้ายไปหัวหรือท้ายกระดาษ',()=>moveToBand(at));
   }
   if(item.parent?.node?.props?.rowSpan===2&&(item.parent.node.props.colSpan??1)===1&&item.parent.node.childIds?.[0]!==item.id)
@@ -4154,7 +4170,7 @@ function showActions(item:Outline){
   if(creationMode()){
     const part=(key:Part,label:string)=>add(label,()=>editPart(at,key,label));
     if(item.type==='section'){part('globalSchema','ตัวแปรทั้งเอกสาร');part('section-schema','ตัวแปรของ Section');part('styles','สไตล์เอกสาร');part('section-settings','กฎของ Section');}
-    if(!at.formatId&&!at.band&&canEditSectionContent(item.section)){
+    if(!at.formatId&&!at.band&&(item.node||item.type==='section')&&item.sectionRef.canEditContent()){
       if(item.type==='section')part('section-content','จัดเนื้อหาและสไตล์ของ Section');
       if(item.node)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId},'section-content','แก้รูปแบบ · '+item.label,item.id),'edit',false);
     }
@@ -4556,7 +4572,7 @@ function fitPaper(){
   if(fitMode==='manual'||!viewport.clientWidth)return;
   const sheet=previewActive?(previewSheets()[pageIndex]??previewSheets()[0]):
     (selection&&paperNodes.get(selection)?.closest<HTMLElement>('.definition-sheet'))??
-    (selection&&sectionSheets.get(roots.find(root=>root.section===selection!.section)!)?.querySelector<HTMLElement>('.definition-sheet'))??
+    (selection&&sectionSheets.get(roots.find(root=>root.sectionRef.current===selection!.sectionRef.current)!)?.querySelector<HTMLElement>('.definition-sheet'))??
     paper.querySelector<HTMLElement>('.definition-sheet');
   if(!sheet)return;
   const tools=paperCover?null:sheet.parentElement?.querySelector<HTMLElement>('.definition-section-tools,.preview-page-label');
@@ -4631,10 +4647,10 @@ function fitView(mode:'width'|'page'){
 }
 q('zoom-fit').addEventListener('click',()=>fitView('page'));
 q('zoom-width').addEventListener('click',()=>fitView('width'));
-function hasLinkedBodyGrid(section:Outline['section']){
+function hasLinkedBodyGrid(section:Section){
   const fragment=section.source.fragment;
   return fragment?.rootIds.some(id=>{
-    const node=fragment.nodes[id];
+    const node=nodeAt(fragment,id);
     if(node.type==='table')return node.props?.extendVerticalBordersToBodyEnd;
     return node.type==='area'&&Object.values(draft.definition.areaFormats??{}).some(format=>
       format.ownerAreaId===node.props?.areaId&&format.fragment.rootIds.some(root=>
@@ -4643,7 +4659,7 @@ function hasLinkedBodyGrid(section:Outline['section']){
 }
 function addAreaOwner(item:Outline|undefined){
   if(!item||item.ref.band||item.ref.formatId)return;
-  if(item.type==='section'&&!hasLinkedBodyGrid(item.section))return item;
+  if(item.type==='section'&&!hasLinkedBodyGrid(item.sectionRef.current))return item;
   if(item.type==='table-cell'&&cellTextChildIds(draft.definition,item.ref,ownerHint(item)))return item;
 }
 function addFormatOwner(item:Outline|undefined){
@@ -4720,7 +4736,7 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
     if(!cell)return {reason:'เลือกเซลล์ในตารางเนื้อหาที่รองรับ'};
     const problem=tableColumnInsertProblem(draft.definition,cell.ref,ownerHint(cell));
     if(!problem)return {at:cell.ref,label:cell.label};
-    const row=cell.parent,table=row?.parent,host=cell.format??cell.band??cell.section.source;
+    const row=cell.parent,table=row?.parent,host=cell.format??cell.band??cell.sectionRef.current.source;
     if(table?.type==='table'&&row&&host.repeats?.some(rule=>rule.tableId===table.id||rule.rowTemplateId===row.id)){
       return {reason:'ตารางนี้มีแถววนซ้ำ · ลองตารางเนื้อหาหนึ่งแถว'};
     }
@@ -4737,14 +4753,14 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
     const owner=outlines.get(key);
     if(!owner)return;
     if(type==='two-columns'){
-      if(owner.type!=='section'||(bodyColumnsEnabled&&!nativeLayout(owner.section)))return;
+      if(owner.type!=='section'||(bodyColumnsEnabled&&!nativeLayout(owner.sectionRef.current)))return;
     }else if(!nodeOptions(owner).some(([kind])=>kind===type))return;
-    if(owner.type==='section'&&hasLinkedBodyGrid(owner.section))return;
+    if(owner.type==='section'&&hasLinkedBodyGrid(owner.sectionRef.current))return;
     if(owner.type==='table-cell'&&!cellTextChildIds(draft.definition,owner.ref,ownerHint(owner)))return;
     if(position){
       const anchor=owner.children.find(child=>child.ref.nodeId===position.anchor&&!child.ref.part);
       if(!anchor||(position.side==='after'&&anchor.node?.props?.verticalAlign==='bottom'))return;
-      const host=owner.band??owner.format??owner.section.source;
+      const host=owner.band??owner.format??owner.sectionRef.current.source;
       if(host.cellRepeats?.some(repeat=>repeat.childTemplateIds.includes(position.anchor)))return;
     }
     return owner.ref;
@@ -4778,7 +4794,7 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
     }else if(tool==='column'){
       label=(cell&&owner&&tableColumnInsertProblem(draft.definition,owner.ref,ownerHint(owner)))||'ชิดขอบซ้ายหรือขวาของเซลล์ที่รองรับ';
     }else if(tool==='two-columns'){
-      label=owner&&hasLinkedBodyGrid(owner.section)?'เลือก Section ที่ไม่ได้ใช้แนวคอลัมน์ร่วม':
+      label=owner&&hasLinkedBodyGrid(owner.sectionRef.current)?'เลือก Section ที่ไม่ได้ใช้แนวคอลัมน์ร่วม':
         'ชี้ตำแหน่งในเนื้อหาเพื่อเพิ่ม'+layoutLabel();
     }else{
       label=tool==='table'?'เลือกจุด + ก่อนหรือหลังชิ้นงานเพื่อวางตาราง':
@@ -4973,8 +4989,8 @@ function paperDrops(item:Outline):PaperDrop[]{
     if(item.type==='area'||item.type==='format'){
       try{applyStructureChange(draft.definition,change);}catch(error){
         const fields=error instanceof FormatBindingRequired?error.fields:undefined;
-        const canRebind=fields?.every(({key})=>Object.values(target.section.inputSchema.fields)
-          .some(f=>f.type===item.section.inputSchema.fields[key]?.type&&['string','date','link'].includes(f.type)));
+        const canRebind=fields?.every(({key})=>Object.values(target.sectionRef.current.inputSchema.fields)
+          .some(f=>f.type===item.sectionRef.current.inputSchema.fields[key]?.type&&['string','date','link'].includes(f.type)));
         drops.push({target,change,label:canRebind?'ผูกตัวแปรเพื่อวาง':'วางไม่ได้',fields,
           blocked:error instanceof Error?error.message:'ปลายทางนี้รับรายการไม่ได้'});
         continue;
@@ -5228,7 +5244,7 @@ function mountTableDivider(selected:Outline,frameOwner=false){
   // Delivery Order headings live in the page header, separately from each cargo line.
   // Verify the labels, bindings and geometry before treating two tables as a pair.
   if(table.format?.key!=='cargo'&&table.ref.band!=='header')return;
-  const tables=[...outlines.values()].filter(h=>h.type==='table'&&h.section===table.section&&
+  const tables=[...outlines.values()].filter(h=>h.type==='table'&&h.sectionRef.current===table.sectionRef.current&&
     h.node?.columns?.length===widths.length&&h.node.columns.every((c,i)=>c.width&&Math.abs(lengthInPoints(c.width)-widths[i])<0.001));
   const visible=tables.flatMap(h=>{
     const el=paperNodes.get(h)?.closest('.definition-table')?.querySelector('table');
@@ -5333,7 +5349,7 @@ function startPaperMove(){
   paper.dataset.movingNode='';
   paperFrame(source).classList.add('node-drag-source');layerTools.classList.add('moving');
   const row=box.parent?.parent;
-  const host=box.format??box.band??box.section.source;
+  const host=box.format??box.band??box.sectionRef.current.source;
   const repeat=row&&host.repeats?.some(rule=>rule.rowTemplateId===row.id);
   grip.textContent='⠿ '+box.label+(repeat?' · ทุกแถวที่วนซ้ำ':'');layerChoice.disabled=parentChoice.disabled=true;positionNodeTools();
   nodeToolFrame?.flush();
@@ -5344,9 +5360,9 @@ function placePaperBox(cell?:HTMLElement){
   if(target?.blocked){
     explainDrop(target);
     if(source&&target.fields&&target.change.kind==='move'){
-      const change=target.change,fields=target.fields,section=target.target.section;
+      const change=target.change,fields=target.fields,section=target.target.sectionRef.current;
       const inputs=fields.map((field,index)=>{
-        const type=source.section.inputSchema.fields[field.key]?.type;
+        const type=source.sectionRef.current.inputSchema.fields[field.key]?.type;
         const options:[string,string][]=Object.entries(section.inputSchema.fields)
           .filter(([,f])=>f.type===type&&['string','date','link'].includes(type)).map(([key])=>[key,key]);
         return {key:String(index),label:(source.type==='area'?field.format+' · ':'')+field.key+' → '+section.label,options};
@@ -8019,7 +8035,7 @@ form.addEventListener('submit',async event=>{
   if(compactPreviewOnly())return;
   const item=selection,label=input.value.trim();
   if(!item||item.type!=='section'||!label||!templateId||isSaving||hasConflict||isDirty()||pendingSave||draft.readOnly)return;
-  if(label===item.section.label){status.textContent='ชื่อส่วนยังเหมือนเดิม';return;}
+  if(label===item.sectionRef.current.label){status.textContent='ชื่อส่วนยังเหมือนเดิม';return;}
   const definition={...draft.definition,sections:draft.definition.sections.map(section=>
     section.id===item.id?{...section,label}:section)};
   stageDefinition(definition,item.ref,'rename-section');

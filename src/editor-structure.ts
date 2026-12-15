@@ -1,3 +1,5 @@
+import {nodeAt} from './editor-fragment-update';
+
 export type Field = {type:string; label?:string; default?:unknown; allowEmpty?:boolean; items?:Schema; areaId?:string; required?:boolean; description?:string; timeZone?:string; computed?:{calculation?:'packageQuantityInWords';inputs:{quantity:string;unit:string}}; formula?:{operation:"sum";source:{areaId:string;formatKey:string;arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}};
 export type Schema = {type?:'object'; fields:Record<string,Field>};
 export type InlineStyle = {familyStyleId?:string;bold?:boolean;italic?:boolean;underline?:boolean;fontSizePt?:number;color?:string};
@@ -102,7 +104,7 @@ function resolve(def:Definition,ref:Ref){
   const format=ref.formatId?(def.areaFormats?.[ref.formatId]??fail('ไม่พบ Format')):undefined;
   const host:Host=format??(ref.band?(section[ref.band]??fail('ไม่พบหัวหรือท้ายกระดาษ')):section.source);
   const fragment=host.fragment;
-  const node=ref.nodeId?(fragment?.nodes[ref.nodeId]??fail('ไม่พบ node')):undefined;
+  const node=ref.nodeId?((fragment&&nodeAt(fragment,ref.nodeId))??fail('ไม่พบ node')):undefined;
   return {section,format,host,fragment,node};
 }
 function children(n:DocNode){
@@ -120,7 +122,7 @@ function placement(f:Fragment,id:string,hint?:NodeHint){
   }
   // A column is an outline part. The columns node owns its child list.
   const parentId=parent.type==='column'?parent.parent?.id:parent.id;
-  const node=parentId&&f.nodes[parentId];
+  const node=parentId&&nodeAt(f,parentId);
   if(!node)return;
   const ids=node.rowIds??node.cellIds??node.childIds;
   if(ids){
@@ -364,7 +366,7 @@ export function cellTextChildIds(definition:Definition,at:Ref,hint?:NodeHint):re
   if(at.band||at.formatId||!at.nodeId)return;
   const source=definition.sections.find(section=>section.id===at.sectionId)?.source;
   const graph=source?.fragment;
-  const cell=graph?.nodes[at.nodeId];
+  const cell=graph&&nodeAt(graph,at.nodeId);
   if(!source||!graph||cell?.type!=='table-cell'||!cell.childIds
     ||(cell.props?.colSpan??1)!==1||(cell.props?.rowSpan??1)!==1)return;
   const row=owner(graph,cell.id,hint),table=row&&owner(graph,row.id,hint?.parent);
@@ -398,7 +400,7 @@ function nodeReorder(host:Host,fragment:Fragment,node:DocNode,list:string[],delt
   const parent=owner(fragment,node.id,hint);
   reorder(list,node.id,delta,parent?.type==='table'?(parent.props?.headerRowCount??0):0);
   if(fragment.rootIds.includes(node.id)&&
-    list.slice(0,-1).some(id=>fragment.nodes[id].props?.verticalAlign==='bottom'))
+    list.slice(0,-1).some(id=>nodeAt(fragment,id).props?.verticalAlign==='bottom'))
     fail('Area ท้ายหน้าต้องอยู่ท้าย Section');
 }
 export function reorderTargets(def:Definition,at:Ref,hint?:NodeHint){
@@ -410,11 +412,11 @@ export function reorderTargets(def:Definition,at:Ref,hint?:NodeHint){
   // Reuse the two direction checks instead of scanning every cell for
   // every possible destination of a large table.
   if(node&&fragment&&state.ids===fragment.rootIds&&!at.band&&!at.formatId&&
-    !state.ids.slice(0,-1).some(id=>fragment.nodes[id].props?.verticalAlign==='bottom')){
+    !state.ids.slice(0,-1).some(id=>nodeAt(fragment,id).props?.verticalAlign==='bottom')){
     for(let i=0;i<state.ids.length;i++){
       const id=state.ids[i];
       if(i<state.index&&!state.up)targets.set(id,-1);
-      if(i>state.index&&!state.down&&fragment.nodes[id].props?.verticalAlign!=='bottom')targets.set(id,1);
+      if(i>state.index&&!state.down&&nodeAt(fragment,id).props?.verticalAlign!=='bottom')targets.set(id,1);
     }
     return targets;
   }
@@ -743,7 +745,7 @@ function linkedGrid(def:Definition,section:Section):LinkedGrid|undefined{
   const fragment=section.source.fragment;
   if(!fragment||fragment.rootIds.length!==2)return;
   const [bodyId,endingId]=fragment.rootIds;
-  const root=fragment.nodes[bodyId],endingRoot=fragment.nodes[endingId];
+  const root=nodeAt(fragment,bodyId),endingRoot=nodeAt(fragment,endingId);
   if(endingRoot?.type!=='area'||endingRoot.props?.verticalAlign!=='bottom')return;
   const tableFor=(node:DocNode|undefined):LinkedTable|undefined=>{
     if(node?.type==='table')return {at:{sectionId:section.id,nodeId:node.id},table:node,fragment};
@@ -920,7 +922,7 @@ export function frameContentWidth(definition:Definition,at:Ref):number{
 function contentMinimum(fragment:Fragment,ids:string[],existingWidth:number,ctx?:WidthContext){
   let width=editableWidthStep,floor=editableWidthStep,reason='พื้นที่สำหรับเนื้อหา';
   for(const id of ids){
-    const child=fragment.nodes[id];
+    const child=nodeAt(fragment,id);
     if(!child)return;
     const props=child.props;
     let required:number,label:string;
@@ -950,7 +952,7 @@ function contentMinimum(fragment:Fragment,ids:string[],existingWidth:number,ctx?
 // For plain text cells the natural minimum can exceed today's track width.
 // Keep it uncapped so growing a track cannot make a later shrink lose text.
 export function windowCellMinimum(fragment:Fragment,cell:DocNode,ctx:WidthContext){
-  if(cell.type!=='table-cell'||!cell.childIds||cell.childIds.some(id=>fragment.nodes[id]?.type!=='text-block'))return;
+  if(cell.type!=='table-cell'||!cell.childIds||cell.childIds.some(id=>nodeAt(fragment,id)?.type!=='text-block'))return;
   const pad=widthPoints(cell.props?.padding?.left,defaultCellPadding)+widthPoints(cell.props?.padding?.right,defaultCellPadding);
   const content=contentMinimum(fragment,cell.childIds,Infinity,ctx);
   if(!content||!Number.isFinite(pad))return;
@@ -1082,7 +1084,7 @@ function tableColumnInsertion(definition:Definition,at:Ref,hint?:NodeHint){
   if(at.band||at.formatId||at.part||!at.nodeId)return unsupported;
   const source=definition.sections.find(section=>section.id===at.sectionId)?.source;
   const fragment=source?.fragment;
-  const cell=fragment?.nodes[at.nodeId];
+  const cell=fragment&&nodeAt(fragment,at.nodeId);
   if(!source||!fragment||cell?.type!=='table-cell'||!cell.childIds)return unsupported;
   const row=owner(fragment,cell.id,hint);
   const table=row&&owner(fragment,row.id,hint?.parent);

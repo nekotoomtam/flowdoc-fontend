@@ -16,6 +16,7 @@ import {nodeAt,replaceWindowNode} from './editor-fragment-update';
 import {editedWindowCell,registerWindowTable,resizeWindowPair,transferRootOrder,windowGrid,windowTextIndex} from './editor-window-divider';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
 import {mountRowGrips} from './editor-table-rows';
+import {attachPaperFind,type PaperTextHit} from './editor-paper-find';
 import {PaperWindows,inUse,rowThreshold,windowRows} from './editor-paper-window';
 import {branchIndex,TreeWindows} from './editor-tree-window';
 import {mountBlockGrips} from './editor-block-grips';
@@ -4568,6 +4569,46 @@ const paperViewport=paper.parentElement!;
 const paperWindows=paperAuthoring&&editorQuery.get('paperWindow')==='1'
   ?new PaperWindows(paperViewport,()=>paperZoom*4/300):undefined;
 const treeWindows=paperWindows?new TreeWindows(q('editor-tree-panel'),tree,releaseTreeBranch):undefined;
+function jumpToPaperText({block,from,to}:PaperTextHit<Outline>){
+  select(block,true);
+  const target=paperNodes.get(block)?.closest<HTMLElement>('.definition-text');
+  if(!target?.isConnected)return false;
+  if(editableParagraph(block)){
+    activateParagraph(block,target);
+    const view=liveLine?.view;
+    if(!view||!target.contains(view.dom)||to>view.state.doc.content.size-1)return false;
+    view.focus();
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,from,to)));
+    // Centre the actual text, not the row marker. Leave room for the floating
+    // formatting controls and keep the requested row as the next paint's anchor.
+    const rect=view.coordsAtPos(from),bounds=paperViewport.getBoundingClientRect();
+    paperViewport.scrollBy({
+      top:(rect.top+rect.bottom)/2-bounds.top-paperViewport.clientHeight/2,
+      left:rect.left<bounds.left||rect.right>bounds.right?rect.left-bounds.left-paperViewport.clientWidth/2:0,
+      behavior:'instant'
+    });
+    return true;
+  }
+  // Some imported styles show literal controls instead of a paragraph editor.
+  let pos=1;
+  for(const child of block.children){
+    const end=pos+(child.inline?.type==='text'?(child.inline.text??'').length:1);
+    if(from<end){
+      const control=paperNodes.get(child);
+      if(!control?.isConnected)return false;
+      control.focus({preventScroll:true});
+      scrollWithin(paperViewport,control);
+      return true;
+    }
+    pos=end;
+  }
+  return false;
+}
+if(paperWindows)attachPaperFind({
+  button:q<HTMLButtonElement>('paper-find-open'),dialog:q<HTMLDialogElement>('paper-find'),paper,
+  enabled:()=>!!draft&&!editor.hidden&&canUsePaperCommands()&&!sampleView&&!liveLine?.view.composing&&!literalEdit?.composing,
+  roots:visibleTreeRoots,revision:()=>draft.definition,jump:jumpToPaperText
+});
 let pendingPaperAnchor:ReturnType<typeof paperAnchor>;
 const buildSheets=()=>Array.from(paper.querySelectorAll<HTMLElement>('.definition-sheet'));
 const previewSheets=()=>Array.from(previewPaper.querySelectorAll<HTMLElement>('.preview-page-sheet'));

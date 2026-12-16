@@ -151,6 +151,9 @@
           <button id="paper-add-dismiss" type="button" aria-label="ปิดข้อความการวาง" hidden>×</button>
         </div>
         <div class="paper-controls">
+          <button id="paper-find-open" type="button" aria-label="ค้นหาในโครงเอกสาร" aria-haspopup="dialog" aria-controls="paper-find" title="ค้นหาในโครงเอกสาร (Ctrl+F)" hidden>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="8" r="5.6"/><path d="m12.2 12.2 5 5"/></svg><span>ค้นหา</span>
+          </button>
           <button id="zoom-fit" type="button" aria-pressed="false">พอดีหน้า</button>
           <button id="zoom-width" type="button" aria-pressed="false" title="ขยายกระดาษให้เต็มความกว้างของพื้นที่แก้โครง">พอดีกว้าง</button>
           <button id="zoom-out" type="button" aria-label="ย่อกระดาษ">−</button>
@@ -396,6 +399,12 @@
       <button type="submit" class="primary">เข้าสู่ระบบและทำงานต่อ</button>
     </div>
   </form>
+</dialog>
+<dialog id="paper-find" aria-labelledby="paper-find-title">
+  <header><label id="paper-find-title" for="paper-find-query">ค้นหาในโครงเอกสาร</label><button type="button" data-close aria-label="ปิดการค้นหา">×</button></header>
+  <input id="paper-find-query" type="search" placeholder="ค้นหาข้อความบนกระดาษ" autocomplete="off" aria-describedby="paper-find-help" autofocus>
+  <div><output for="paper-find-query" aria-live="polite"></output><button type="button" data-previous>ก่อนหน้า</button><button type="button" class="primary" data-next>ถัดไป ↵</button></div>
+  <small id="paper-find-help">Enter ไปยังข้อความ · F3 ถัดไป · Shift+F3 ย้อนกลับ</small>
 </dialog>
 <script type="module" src="/src/phase1-entry.ts"></script>
 </body></html>

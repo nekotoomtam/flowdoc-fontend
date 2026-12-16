@@ -1,6 +1,6 @@
 import {markBlankDates,markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview-bindings.mjs';
 import {previewCommandBindingIdentity,projectTrialPage,trialFocusPage} from '../scripts/trial-preview-projection.mjs';
-import {createPreviewQueue} from './preview-worker-queue.mjs';
+import {createPreviewSession} from './preview-worker-session.mjs';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 
@@ -13,26 +13,23 @@ async function fetchAsset(path){
   if(!response.ok)throw Error('Browser Engine asset unavailable');
   return response;
 }
-let assets,fontBindings;
-function loadAssets(){
-  return assets??=(async()=>{
-    const root=new URL('/worker-engine/',self.location.origin);
-    const coreUrl=new URL('core.mjs',root).href,wasmUrl=new URL('flowdoc_text_engine.js',root).href;
-    const [core,wasm,outlines]=await Promise.all([
-      import(/* @vite-ignore */ coreUrl),import(/* @vite-ignore */ wasmUrl),
-      fetchAsset(new URL('outlines.json',root)).then(r=>r.json()),
-    ]);
-    await wasm.default({module_or_path:new URL('flowdoc_text_engine_bg.wasm',root)});
-    const fonts=await Promise.all(fontBindings.map(async face=>{
-      const binding=browserFont(face);
-      if(!binding||!outlines[binding.key])throw Error('Font outside the browser bundle');
-      const {id,path,sha256,key,selection}=binding;
-      const bytes=await fetchAsset(path).then(r=>r.arrayBuffer());
-      if(await digest(bytes)!==sha256)throw Error('Browser font digest mismatch');
-      return {id,sha256,selection,bytes:new Uint8Array(bytes),outline:outlines[key]};
-    }));
-    return {core,fonts,runtime:textRuntime({core,wasm,fonts})};
-  })();
+async function loadAssets(fontBindings){
+  const root=new URL('/worker-engine/',self.location.origin);
+  const coreUrl=new URL('core.mjs',root).href,wasmUrl=new URL('flowdoc_text_engine.js',root).href;
+  const [core,wasm,outlines]=await Promise.all([
+    import(/* @vite-ignore */ coreUrl),import(/* @vite-ignore */ wasmUrl),
+    fetchAsset(new URL('outlines.json',root)).then(r=>r.json()),
+  ]);
+  await wasm.default({module_or_path:new URL('flowdoc_text_engine_bg.wasm',root)});
+  const fonts=await Promise.all(fontBindings.map(async face=>{
+    const binding=browserFont(face);
+    if(!binding||!outlines[binding.key])throw Error('Font outside the browser bundle');
+    const {id,path,sha256,key,selection}=binding;
+    const bytes=await fetchAsset(path).then(r=>r.arrayBuffer());
+    if(await digest(bytes)!==sha256)throw Error('Browser font digest mismatch');
+    return {id,sha256,selection,bytes:new Uint8Array(bytes),outline:outlines[key]};
+  }));
+  return {core,fonts,runtime:textRuntime({core,wasm,fonts})};
 }
 function textRuntime({core,wasm,fonts}){
   const runtime=new Map(fonts.map(font=>[font.id,new wasm.FontTextRuntime(font.bytes)]));
@@ -59,6 +56,7 @@ function textRuntime({core,wasm,fonts}){
     return JSON.parse(result);
   }
   return {
+    dispose(){for(const font of runtime.values())font.free();},
     fontId:style=>core.selectFont(style,fonts).id,
     async breaks(text){
       return Array.from(runtime.get(fonts[0].id).breaks(text));
@@ -93,14 +91,6 @@ const take=result=>{
   if(!result.ok)throw Error(result.issues.map(issue=>issue.code+' '+issue.path).slice(0,4).join(' / '));
   return result.value;
 };
-let draft,lastComplete,layoutCache;
-const runs=new Map();
-const knownPages=new Map();
-function remember(index){
-  knownPages.delete(index);
-  knownPages.set(index,true);
-  if(knownPages.size>24)knownPages.delete(knownPages.keys().next().value);
-}
 function pageKey(cache,index,layout=JSON.stringify(cache.draw.pages[index])){
   const page=cache.draw.pages[index],bindings=cache.bindings;
   let source=layout+JSON.stringify(bindings.formMarks[index]);
@@ -119,8 +109,7 @@ function projectedLayoutHash(cache,initial,initialIndex){
   const pages=cache.draw.pages.map((_,index)=>JSON.stringify(index===initialIndex?initial:projectTrialPage(cache,index)));
   return hash('['+pages.join(',')+']');
 }
-function watchEditingPage(revision,trial,definition,document,sample,paths){
-  const base=lastComplete;
+function watchEditingPage(base,send,revision,trial,definition,document,sample,paths){
   if(!base)return;
   const changes=trialValueChanges(base.trial,trial,base.bindings.locations);
   if(changes?.length!==1)return;
@@ -178,12 +167,11 @@ function watchEditingPage(revision,trial,definition,document,sample,paths){
         pages.push([pageIndex,projected]);
       }
       published=new Map(pages.map(([pageIndex,page])=>[pageIndex,paperInk(page)]));
-      self.postMessage({kind:'editing-pages',revision,focusPage:caretPage,pages});
+      send({kind:'editing-pages',revision,focusPage:caretPage,pages});
     },
   };
 }
-async function layout({revision,trial}){
-  const started=performance.now(),asset=await loadAssets();
+async function compute({draft,revision,trial,asset,previous,layoutCache,signal,send}){
   const {definition,fingerprint}=draft,{core,fonts,runtime}=asset;
   const sample={docKey:definition.docKey,version:definition.version,data:trial.data,sections:trial.sections};
   const template={definition,fingerprint};
@@ -192,64 +180,43 @@ async function layout({revision,trial}){
   markBlankRuns(document,marks);
   markBlankDates(definition,document,sample,trial.dateBlanks);
   const paths=Object.fromEntries(fonts.map(font=>[font.id,font.outline]));
-  const editing=watchEditingPage(revision,trial,definition,document,sample,paths);
+  const editing=watchEditingPage(previous,send,revision,trial,definition,document,sample,paths);
   const engineStart=performance.now();
-  const signal=new AbortController().signal;
-  layoutCache??=core.createBrowserLayoutCache();
   const draw=await core.layoutBrowserPreview(document,runtime,editing?.closed,signal,layoutCache);
   const engineMs=performance.now()-engineStart;
   if(draw.pages.length>2000)throw Error('Preview page limit exceeded');
   const bindings=trialBindings(definition,document,sample,draw);
   const used=new Set(draw.pages.flatMap(page=>page.commands.map(command=>command.fontId)));
-  const cache={draw,bindings,paths,fonts:Object.keys(paths).filter(id=>used.has(id)),keys:new Map(),trial};
-  const pageIndex=trialFocusPage(trial,draw,bindings);
-  remember(pageIndex);
-  const pageKeys=Array(draw.pages.length).fill(null);
-  await Promise.all([...knownPages.keys()].filter(index=>index<draw.pages.length).map(async index=>{
-    const key=await pageKey(cache,index);
-    cache.keys.set(index,key);pageKeys[index]=key;
-  }));
   const labels=new Map(definition.sections.map(section=>[section.sectionKey,section.label]));
   const sections=new Map(document.sections.map(section=>[section.sectionId,section.sectionKey]));
   const pageSizes=draw.pages.map(({widthPt,heightPt,sectionId})=>[widthPt,heightPt,labels.get(sections.get(sectionId))??'']);
+  const cache={draw,bindings,paths,fonts:Object.keys(paths).filter(id=>used.has(id)),keys:new Map(),trial,
+    pageSizes,needsHash:!fonts[0].selection||draw.pages.length===1};
+  return {cache,editing,engineMs};
+}
+
+async function header({draft,revision,started,cache,editing,engineMs,pageIndex,pageKeys}){
+  const {draw,bindings}=cache;
   const previewId='worker-'+revision;
   const initial=projectTrialPage(cache,pageIndex);
-  if(!fonts[0].selection||draw.pages.length===1)cache.layoutHash=await projectedLayoutHash(cache,initial,pageIndex);
+  if(!cache.layoutHash&&cache.needsHash)cache.layoutHash=await projectedLayoutHash(cache,initial,pageIndex);
   const priorityPages=editing?.published?[...editing.published.keys()].filter(index=>index!==pageIndex&&index<draw.pages.length)
     .map(index=>[index,projectTrialPage(cache,index)]):undefined;
   const confirmedPages=editing?.published?[[pageIndex,initial],...(priorityPages??[])]
     .filter(([index,page])=>editing.published.get(index)===paperInk(page)).map(([index])=>index):undefined;
-  const header={revision:draft.revision,fingerprint,pages:[initial],priorityPages,confirmedPages,pageIndex,paged:true,
-    pageCount:draw.pages.length,pageSizes,pageKeys,previewId,renderPath:'browser-wasm',
+  return {revision:draft.revision,fingerprint:draft.fingerprint,pages:[initial],priorityPages,confirmedPages,pageIndex,paged:true,
+    pageCount:draw.pages.length,pageSizes:cache.pageSizes,pageKeys,previewId,renderPath:'browser-wasm',
     layoutHash:cache.layoutHash,
     fieldPages:bindings.fieldPages,engineVersion:__FLOWDOC_WORKER_CORE_VERSION__+' / WASM',engineMs,renderMs:performance.now()-started};
-  runs.set(previewId,cache);
-  lastComplete=cache;
-  while(runs.size>2)runs.delete(runs.keys().next().value);
-  return header;
 }
-const queue=createPreviewQueue(layout,({revision},preview,error)=>{
-  const layoutOverflow=error?.message==='Page bands leave no body space';
-  self.postMessage({kind:'layout',revision,preview,layoutOverflow,error:error?.message??(error?JSON.stringify(error):undefined)});
-},({revision})=>self.postMessage({kind:'superseded',revision}));
-self.onmessage=async ({data:message})=>{
+
+let session;
+self.onmessage=({data:message})=>{
   if(message.kind==='open'){
-    draft=message.draft;fontBindings=message.fonts;layoutCache=undefined;
-    void loadAssets().catch(()=>{});
-  }else if(message.kind==='layout'){
-    void queue.submit(message);
-  }else if(message.kind==='page'){
-    const {id,run,index}=message,cache=runs.get(run);
-    try{
-      if(!cache?.draw.pages[index])throw Error('Browser Engine page no longer available');
-      remember(index);
-      const key=cache.keys.get(index)??await pageKey(cache,index);
-      cache.keys.set(index,key);
-      self.postMessage({kind:'page',id,key,page:projectTrialPage(cache,index)});
-    }catch(error){self.postMessage({kind:'page',id,error:error.message});}
-  }else if(message.kind==='proof'){
-    const {id,run}=message,cache=runs.get(run);
-    if(!cache)return self.postMessage({kind:'proof',id,error:'Browser Engine revision is no longer retained'});
-    self.postMessage({kind:'proof',id,layoutHash:cache.layoutHash??await projectedLayoutHash(cache)});
-  }
+    session?.close();
+    session=createPreviewSession(message,{
+      loadAssets,compute,header,pageKey,projectTrialPage,trialFocusPage,projectedLayoutHash,
+      post:message=>self.postMessage(message),
+    });
+  }else return session?.receive(message);
 };

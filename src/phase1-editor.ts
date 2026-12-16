@@ -1,5 +1,6 @@
 import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
 import {installMeasuredPaper} from './editor-measured-paper';
+import {windowedCellKeys} from './editor-cell-selection';
 import {mountCellAdd} from './editor-cell-add';
 import {captureDockOrigin,paperToolFrame,resetDockOrigin} from './editor-paper-dock';
 import {canDuplicatePlainRow,plainBodyTable,cellTextChildIds,linkedColumnIssue,linkedGridFor,tableColumnInsertProblem} from './editor-structure';
@@ -793,6 +794,7 @@ function activateParagraph(item:Outline,block:HTMLElement){
     const slant=inline.italic===undefined?(base?.font?.style??'normal'):inline.italic?'italic':'normal';
     return available.some(face=>face.weight===weight&&face.style===slant);
   },baseFamily:familyKey(item.node!.props?.textStyleId),baseColor:style?.color,baseUnderline:style?.underline},syncFieldSelection);
+  if(block.closest('table[data-windowed]'))line.view.setProps({plugins:[windowedCellKeys]});
   liveLine=line;
   let stagedDoc=line.view.state.doc;
   // Keep the native composition range attached until the editor has received the committed word.

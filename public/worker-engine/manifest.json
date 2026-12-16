@@ -1,6 +1,6 @@
 {
   "coreVersion": "0.6.1",
-  "coreCommit": "837a2024ab8274a25ab371b0b78e84039bb3aefd",
+  "coreCommit": "505030df31f81fb70ad7cbf75556b12b13c0dcee",
   "sources": {
     "native/Cargo.lock": "21acfab734129b40a2dd1e3ffa9207fd9129e3bfe01ec2a2badc102ede9e5be8",
     "native/Cargo.toml": "e88bb89b65ddaf76d8efd4c82dc94c272badb185409ab881e5e279c6d5203a2c",
@@ -69,7 +69,7 @@
     "src/runtime/prefixFit.ts": "69bfba472a24f85188e6472b6b4d827be6ca27646640d5c933b0df4a0a4ad542",
     "src/runtime/scriptSpans.ts": "1d505433b1300983d02956d58dd4cc9d3573cd01ef9ec47f9c3cf64bc3438b6d",
     "src/template/areas.ts": "2a3c8e72d529b652ea91423a8886b7100eda593b0373876e1450412e4849d828",
-    "src/template/checks.ts": "0ff36a4a34e267983fac20cd6ee4ce16bd51a89510ffe5ee444dfdc8c5b77504",
+    "src/template/checks.ts": "d6b41e1e7934c30ab56e9516faf3488edfae8cdeebe9ecc2d06986b6b8657935",
     "src/template/formatSizing.ts": "d844ab0525306cdbe329f1efbf50ae2142f76a1f6164494b889a126ce566fd50",
     "src/template/groupLabels.ts": "5c15c5b65d376d5f6233a741b5aa26850b347be0ed87657eea470a31ad14c058",
     "src/template/pageBands.ts": "ab7e3b25e284da598ff8a68734a5510fb5fb1f6ec50e624959d9e10422dbb4f0",
@@ -88,7 +88,7 @@
     "public/worker-engine/SARABUN-OFL.txt": "9f8ab1944680acbce79ca9abffa1be4ef3a89213ce84368971ae48706a88089d"
   },
   "artifacts": {
-    "core.mjs": "10574270271f4623b35fbd17d0302fcc3e99c6101a0b56d8798d5191f3bcd8f4",
+    "core.mjs": "e55b45b4921d7be42c3ee2c7cb0c064b1662d22ceb2560f1a833295cae4c8f6f",
     "flowdoc_text_engine.js": "d7048638cd42a89b1f978f15e9f9007345298ca0b99f6b719b31938f6d07000c",
     "flowdoc_text_engine_bg.wasm": "51f079d375eda6cb4d7049ca8fde527efa64ae0d1255f203c7a99ee82594dd8e",
     "outlines.json": "cb595b09ea6c6fb949f637242eb3eacd74eb29318c1d0a00f4767a325a6d8377",

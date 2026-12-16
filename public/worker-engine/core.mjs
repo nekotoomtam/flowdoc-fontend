@@ -43,18 +43,19 @@ function isJson(input) {
       continue;
     }
     if (typeof v !== "object" || !Array.isArray(v) && !object(v) || ancestors.has(v)) return false;
-    const ds = Object.getOwnPropertyDescriptors(v);
-    if (Array.isArray(v)) {
-      const indices = Object.keys(v);
-      if (indices.length !== v.length || !indices.every((k) => Number.isSafeInteger(Number(k)) && Number(k) >= 0 && Number(k) < v.length && String(Number(k)) === k)) return false;
-    }
+    const array = Array.isArray(v), names = Reflect.ownKeys(v);
+    if (array && names.length !== v.length + 1) return false;
     ancestors.add(v);
     pending.push({ value: v, leave: true });
-    for (const k of Reflect.ownKeys(ds)) {
+    for (const k of names) {
       if (typeof k !== "string") return false;
-      if (Array.isArray(v) && k === "length") continue;
-      const d = ds[k];
-      if (!d.enumerable || !("value" in d)) return false;
+      if (array) {
+        if (k === "length") continue;
+        const index = Number(k);
+        if (!Number.isSafeInteger(index) || index < 0 || index >= v.length || String(index) !== k) return false;
+      }
+      const d = Object.getOwnPropertyDescriptor(v, k);
+      if (!d?.enumerable || !("value" in d)) return false;
       pending.push({ value: d.value });
     }
   }

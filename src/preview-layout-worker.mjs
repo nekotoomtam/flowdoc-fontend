@@ -29,7 +29,7 @@ async function loadAssets(fontBindings){
     if(await digest(bytes)!==sha256)throw Error('Browser font digest mismatch');
     return {id,sha256,selection,bytes:new Uint8Array(bytes),outline:outlines[key]};
   }));
-  return {core,fonts,runtime:textRuntime({core,wasm,fonts})};
+  return {core,fonts,compose:core.createBrowserComposer?.()??core.composeDocument,runtime:textRuntime({core,wasm,fonts})};
 }
 function textRuntime({core,wasm,fonts}){
   const runtime=new Map(fonts.map(font=>[font.id,new wasm.FontTextRuntime(font.bytes)]));
@@ -176,7 +176,10 @@ async function compute({draft,revision,trial,asset,previous,layoutCache,signal,s
   const sample={docKey:definition.docKey,version:definition.version,data:trial.data,sections:trial.sections};
   const template={definition,fingerprint};
   const {input,marks}=previewInput(sample,trial.blanks,definition);
-  const document=take(core.composeDocument(template,take(core.prepareGeneration(template,input))));
+  // Placeholder decorators edit the document in place and need a private graph.
+  const reusable=!marks.size&&[trial.blanks,trial.dateBlanks,trial.numberBlanks,trial.images]
+    .every(value=>value===undefined||(Array.isArray(value)&&!value.length));
+  const document=take(asset.compose(template,take(core.prepareGeneration(template,input)),reusable));
   markBlankRuns(document,marks);
   markBlankDates(definition,document,sample,trial.dateBlanks);
   const paths=Object.fromEntries(fonts.map(font=>[font.id,font.outline]));

@@ -21,6 +21,13 @@ var name = (v) => typeof v === "string" && v.trim().length > 0;
 var text = (v) => typeof v === "string" && v.isWellFormed() && !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(v);
 var own = (v, k) => Object.hasOwn(v, k);
 var issue = (code, path, message = "Invalid or unsupported value") => ({ code, path, message });
+function freeze(v) {
+  if (v && typeof v === "object") {
+    for (const x of Object.values(v)) freeze(x);
+    Object.freeze(v);
+  }
+  return v;
+}
 function isJson(input) {
   const ancestors = /* @__PURE__ */ new Set();
   const pending = [{ value: input }];
@@ -2256,7 +2263,7 @@ async function measurePageBand(b, styles, widthPt2, runtime, images, pageHeightP
         out.numberBlocks.add(n.id);
         const m = await measurePageFieldText(n, styles[n.props.textStyleId], width, runtime);
         for (const run of m.commands) out.commands.push({ ...run, id: `band-run-${serial++}`, bounds: { ...run.bounds, xPt: x + run.bounds.xPt, yPt: at + run.bounds.yPt } });
-        for (const slot of m.slots) out.pageFields.push({ ...slot, xPt: x + slot.xPt, yPt: at + slot.yPt });
+        for (const slot2 of m.slots) out.pageFields.push({ ...slot2, xPt: x + slot2.xPt, yPt: at + slot2.yPt });
         at += m.heightPt;
       } else if (n.type === "text-block") {
         for (const line of await measureText(n, styles[n.props.textStyleId], width, runtime)) {
@@ -2547,8 +2554,8 @@ async function documentFlow(d, runtime, images = {}, bounds) {
           if (!hideNumbers || !m.numberBlocks.has(run.nodeId))
             current.commands.push({ ...run, id: `${kind}-${pages.length}-${run.id}`, bounds: { ...run.bounds, xPt: bandRegion(kind).left + run.bounds.xPt, yPt: at + run.bounds.yPt } });
         if (!hideNumbers)
-          for (const slot of m.pageFields)
-            pageFieldSlots.push({ ...slot, pageIndex: pages.length - 1, sectionId, xPt: bandRegion(kind).left + slot.xPt, yPt: at + slot.yPt });
+          for (const slot2 of m.pageFields)
+            pageFieldSlots.push({ ...slot2, pageIndex: pages.length - 1, sectionId, xPt: bandRegion(kind).left + slot2.xPt, yPt: at + slot2.yPt });
         if (!hideNumbers)
           for (const t of m.pageTexts)
             pageTexts.push({ ...t, pageIndex: pages.length - 1, sectionId, xPt: bandRegion(kind).left + t.xPt, yPt: at + t.yPt });
@@ -2885,7 +2892,7 @@ async function documentFlow(d, runtime, images = {}, bounds) {
           }
           for (const f of current.fills ?? []) if (owns(f.nodeId)) f.yPt += delta;
           for (const i of current.images ?? []) if (owns(i.nodeId)) i.yPt += delta;
-          for (const slot of [...pageTexts, ...pageFieldSlots, ...contentsSlots]) if (slot.pageIndex === lastPage && owns("nodeId" in slot ? slot.nodeId : slot.node.id)) slot.yPt += delta;
+          for (const slot2 of [...pageTexts, ...pageFieldSlots, ...contentsSlots]) if (slot2.pageIndex === lastPage && owns("nodeId" in slot2 ? slot2.nodeId : slot2.node.id)) slot2.yPt += delta;
         }
         if (lastPage >= firstPage) y = bottom;
       };
@@ -2964,18 +2971,18 @@ async function measureNumber(nodeId, text2, style, widthPt2, runtime) {
   return { nodeId, kind: "glyph-run", text: text2, fontId, fontSizePt: style.fontSize.value, lineHeightPt: style.lineHeightPt, baselineOffsetPt: shaped.ascentPt + (style.lineHeightPt - shaped.ascentPt - shaped.descentPt) / 2, color: style.color?.toUpperCase() ?? "000000", ...style.underline ? { underline: true } : {}, bounds: { xPt: widthPt2 - right, yPt: 0, widthPt: advance, heightPt: style.lineHeightPt }, glyphs: shaped.glyphs, ...shaped.glyphInkBoundsPt ? { glyphInkBoundsPt: shaped.glyphInkBoundsPt } : {} };
 }
 async function fillContentsNumbers(draw, anchors, runtime, systemNumbers = false) {
-  for (const [i, slot] of (draw.contentsSlots ?? []).entries()) {
-    const target = anchors[slot.anchorId];
+  for (const [i, slot2] of (draw.contentsSlots ?? []).entries()) {
+    const target = anchors[slot2.anchorId];
     if (!target) {
-      const error = new LayoutError(slot.nodeId, "Missing contents destination");
-      if (draw.omittedAnchorIds?.includes(slot.anchorId)) error.reason = "omitted-destination";
+      const error = new LayoutError(slot2.nodeId, "Missing contents destination");
+      if (draw.omittedAnchorIds?.includes(slot2.anchorId)) error.reason = "omitted-destination";
       throw error;
     }
     const page = draw.pages[target.pageIndex];
-    if (systemNumbers && !page?.pageNumbering) throw new LayoutError(slot.nodeId, "Missing contents target numbering metadata");
+    if (systemNumbers && !page?.pageNumbering) throw new LayoutError(slot2.nodeId, "Missing contents target numbering metadata");
     if (systemNumbers && page.pageNumbering.current === null) continue;
-    const text2 = String(systemNumbers ? page.pageNumbering.current : page.countedPageNumber ?? target.pageIndex + 1), id = `contents-number-${i}`, run = await measureNumber(slot.nodeId, text2, slot.style, slot.widthPt, runtime);
-    draw.pages[slot.pageIndex].commands.push({ ...run, id, bounds: { ...run.bounds, xPt: slot.xPt + run.bounds.xPt, yPt: slot.yPt }, sourceStart: 0, links: [{ id, start: 0, end: text2.length, link: { type: "reference", text: text2, target: slot.anchorId } }] });
+    const text2 = String(systemNumbers ? page.pageNumbering.current : page.countedPageNumber ?? target.pageIndex + 1), id = `contents-number-${i}`, run = await measureNumber(slot2.nodeId, text2, slot2.style, slot2.widthPt, runtime);
+    draw.pages[slot2.pageIndex].commands.push({ ...run, id, bounds: { ...run.bounds, xPt: slot2.xPt + run.bounds.xPt, yPt: slot2.yPt }, sourceStart: 0, links: [{ id, start: 0, end: text2.length, link: { type: "reference", text: text2, target: slot2.anchorId } }] });
   }
   delete draw.contentsSlots;
 }
@@ -2986,17 +2993,17 @@ async function fillPageFields(draw, runtime) {
   for (const { sectionId } of draw.pages) if (sectionId !== void 0)
     sectionTotals.set(sectionId, (sectionTotals.get(sectionId) ?? 0) + 1);
   const valueOf = (field, sectionId, n) => field === "sectionTotal" ? sectionTotals.get(sectionId) ?? null : n[field];
-  for (const [i, slot] of (draw.pageFieldSlots ?? []).entries()) {
-    const page = draw.pages[slot.pageIndex], n = page?.pageNumbering;
-    if (!n) throw new LayoutError(slot.nodeId, "Missing system page metadata", slot.sectionId, "children." + slot.fieldId);
+  for (const [i, slot2] of (draw.pageFieldSlots ?? []).entries()) {
+    const page = draw.pages[slot2.pageIndex], n = page?.pageNumbering;
+    if (!n) throw new LayoutError(slot2.nodeId, "Missing system page metadata", slot2.sectionId, "children." + slot2.fieldId);
     if (n.visibility === "hide") continue;
-    const value = valueOf(slot.field, slot.sectionId, n);
-    if (value === null) throw new LayoutError(slot.nodeId, "Current number is undefined on excluded page", slot.sectionId, "children." + slot.fieldId);
+    const value = valueOf(slot2.field, slot2.sectionId, n);
+    if (value === null) throw new LayoutError(slot2.nodeId, "Current number is undefined on excluded page", slot2.sectionId, "children." + slot2.fieldId);
     try {
-      const run = await measureNumber(slot.nodeId, String(value), slot.style, slot.widthPt, runtime);
-      page.commands.push({ ...run, id: `system-page-${i}`, bounds: { ...run.bounds, xPt: slot.xPt + run.bounds.xPt, yPt: slot.yPt } });
+      const run = await measureNumber(slot2.nodeId, String(value), slot2.style, slot2.widthPt, runtime);
+      page.commands.push({ ...run, id: `system-page-${i}`, bounds: { ...run.bounds, xPt: slot2.xPt + run.bounds.xPt, yPt: slot2.yPt } });
     } catch (e) {
-      if (e instanceof LayoutError) throw new LayoutError(slot.nodeId, e.message, slot.sectionId, "children." + slot.fieldId);
+      if (e instanceof LayoutError) throw new LayoutError(slot2.nodeId, e.message, slot2.sectionId, "children." + slot2.fieldId);
       throw e;
     }
   }
@@ -3842,6 +3849,111 @@ function composeDocument(template, input) {
   return issues.length ? { ok: false, issues: issues.map((i) => ({ ...i, code: "INVALID_DATA" })), warnings: checked.warnings } : { ok: true, value: document, warnings: checked.warnings };
 }
 
+// src/browser/composePreview.ts
+var slot = (section, key) => JSON.stringify([section, key]);
+var simple = (value) => text(value) && value.trim().length > 0 && !/[\r\n]/.test(value);
+function dependencies({ definition: t }, input, d) {
+  if (!d.sections || d.sections.length !== input.sections.length || d.formatInstances?.length) return;
+  const sections = new Map(t.sections.map((s) => [s.id, s]));
+  const owners2 = new Map(d.sections.map((s, i) => [s.sectionId, i]));
+  const slots = /* @__PURE__ */ new Map();
+  let candidate = false;
+  for (const data of [input.data, ...input.sections.map((s) => s.data)]) {
+    for (const value of Object.values(data)) {
+      if (typeof value === "object") return;
+      if (simple(value)) candidate = true;
+    }
+  }
+  if (!candidate) return;
+  for (const use of input.sections) {
+    const s = sections.get(use.id);
+    if (!s || s.header || s.footer || s.source.kind !== "authored" || s.source.repeats.length || s.source.rowGroups?.length || s.source.cellRepeats?.length) return;
+  }
+  for (const id in d.nodes) {
+    const node = d.nodes[id];
+    if (node.type === "table" || node.type === "table-row" || node.type === "table-cell" || node.type === "line" || node.type === "page-break" || node.type === "columns") continue;
+    if (node.type !== "text-block") return;
+    const entry = d.sourceMap[id];
+    if (entry?.origin !== "authored" || entry.areaId !== void 0 || entry.itemIndex !== void 0) return;
+    const i = owners2.get(entry.sectionId);
+    if (i === void 0) return;
+    const use = input.sections[i], section = sections.get(use.id);
+    if (section.source.kind !== "authored") return;
+    const source = section.source.fragment.nodes[entry.sourceId];
+    if (source?.type !== "text-block" || source.props.anchorId !== void 0 || source.props.toc !== void 0) return;
+    for (const field of source.children) {
+      if (field.type === "text" || field.type === "line-break") continue;
+      if (field.type !== "field-ref" || source.children.length !== 1 || field.numberDisplay || field.dateDisplay || field.scope !== "global" && field.scope !== "section") return;
+      const global = field.scope === "global";
+      const schema = (global ? t.globalSchema : section.inputSchema).fields[field.key];
+      const value = (global ? input.data : use.data)[field.key], leaf = node.children[0];
+      if (schema?.type !== "string" || schema.computed || !simple(value) || node.children.length !== 1 || leaf?.type !== "text" || leaf.text !== value || d.sourceMap[leaf.id]?.sourceId !== field.id) return;
+      const key = slot(global ? -1 : i, field.key);
+      let ids = slots.get(key);
+      if (!ids) slots.set(key, ids = []);
+      ids.push(id);
+    }
+  }
+  return slots.size ? slots : void 0;
+}
+function replaceText(base, input) {
+  const old = base.input;
+  if (input.sections.length !== old.sections.length) return;
+  let change;
+  function compare(a, b, index) {
+    if (Object.keys(a).length !== Object.keys(b).length) return false;
+    for (const key of Object.keys(a)) {
+      if (!own(b, key)) return false;
+      const value = b[key];
+      if (Object.is(value, a[key])) continue;
+      const ids = base.slots.get(slot(index, key));
+      if (change || !ids || !simple(value)) return false;
+      change = { ids, value };
+    }
+    return true;
+  }
+  if (!compare(old.data, input.data, -1)) return;
+  for (const [i, use] of input.sections.entries()) {
+    const prior = old.sections[i];
+    if (use.id !== prior.id || use.sectionKey !== prior.sectionKey || use.instanceKey !== prior.instanceKey || use.header || use.footer || !compare(prior.data, use.data, i)) return;
+  }
+  if (!change) return base.document;
+  const nodes = Object.assign(/* @__PURE__ */ Object.create(null), base.document.nodes);
+  for (const id of change.ids) {
+    const block = nodes[id];
+    if (block?.type !== "text-block" || block.children[0]?.type !== "text") return;
+    const leaf = Object.freeze({ ...block.children[0], text: change.value });
+    const children = [leaf];
+    Object.freeze(children);
+    nodes[id] = Object.freeze({ ...block, children });
+  }
+  Object.freeze(nodes);
+  return Object.freeze({ ...base.document, nodes });
+}
+function createBrowserComposer() {
+  let base;
+  return (template, input, reusable = true) => {
+    if (reusable && base && base.template.definition === template.definition && base.template.fingerprint === template.fingerprint) {
+      const checked = validatePreparedInput(template, input);
+      if (!checked.ok) return checked;
+      const document = replaceText(base, checked.value);
+      if (document) {
+        base = { ...base, document, input: checked.value };
+        return { ok: true, value: document, warnings: checked.warnings };
+      }
+    }
+    base = void 0;
+    const result = composeDocument(template, input);
+    if (!reusable || !result.ok) return result;
+    const slots = dependencies(template, input, result.value);
+    if (slots) {
+      freeze(template.definition);
+      base = { template: { ...template }, input: structuredClone(input), document: freeze(result.value), slots };
+    }
+    return result;
+  };
+}
+
 // src/runtime/scriptSpans.ts
 function scriptSpans(text2) {
   const whole = [{ text: text2, start: 0, end: text2.length }];
@@ -4085,6 +4197,7 @@ async function layoutBrowserPreview(document, base, onPageClosed, signal, browse
 }
 export {
   composeDocument,
+  createBrowserComposer,
   createBrowserLayoutCache,
   decodeShape,
   layoutBrowserPreview,

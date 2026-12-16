@@ -1,6 +1,6 @@
 {
   "coreVersion": "0.6.1",
-  "coreCommit": "ca275aafd2eb8b8c367f47a4a0f2fac4c32e9177",
+  "coreCommit": "219ea751def6c497b013b0d3c44e8c777e62439e",
   "sources": {
     "native/Cargo.lock": "21acfab734129b40a2dd1e3ffa9207fd9129e3bfe01ec2a2badc102ede9e5be8",
     "native/Cargo.toml": "e88bb89b65ddaf76d8efd4c82dc94c272badb185409ab881e5e279c6d5203a2c",
@@ -11,7 +11,8 @@
     "src/binding/expansionBudget.ts": "2c927ff184542342795b21dc9f2f89608ba1055ddcd4126d999842ec7a79f4bd",
     "src/binding/expansionSteps.ts": "bc615923d0a9fcba459a500ab00f888486dd3311589ff80afe2eb5b85791a893",
     "src/binding/numberDisplay.ts": "5b21644636eb7ade59af53fc004dad7e700755bb9e0af251a4d6f937baf9a72c",
-    "src/browser/preview.ts": "a2fc8a680da717206fa162ff4e837d1a6711440b932ea49d15fc43a9bf47732a",
+    "src/browser/composePreview.ts": "98cc04832889829711c71db3c2447e6bb3e204ae40a048e05a1a43a23033f38f",
+    "src/browser/preview.ts": "8707e2881e9b0fd2a9ecff2494ca854c82329af23f64bd8f676edf5c29bb002d",
     "src/composition/columnGeometry.ts": "1a1733d74717f14f9464fd03ec67d2dbc2f6e74f798f429e7051fd9a14cb3b72",
     "src/composition/columnRules.ts": "f3fd63072dded92debe2fd9891fb3d21252dbc001da99f43c5cc982caac03fcb",
     "src/composition/composeDocument.ts": "2fa9072924b67f0475ebd575046dfe9428449a7360f1ac1dd74e381f44058251",
@@ -86,7 +87,7 @@
     "public/worker-engine/SARABUN-OFL.txt": "9f8ab1944680acbce79ca9abffa1be4ef3a89213ce84368971ae48706a88089d"
   },
   "artifacts": {
-    "core.mjs": "c62daf411f64019d7991b56bb3214dd6914e96a77e93797d2120e302013afeab",
+    "core.mjs": "f50ec9eae573e791eab735e9769b497bc7e44c6b36bf6bf9075e77bbab749f1f",
     "flowdoc_text_engine.js": "d7048638cd42a89b1f978f15e9f9007345298ca0b99f6b719b31938f6d07000c",
     "flowdoc_text_engine_bg.wasm": "51f079d375eda6cb4d7049ca8fde527efa64ae0d1255f203c7a99ee82594dd8e",
     "outlines.json": "cb595b09ea6c6fb949f637242eb3eacd74eb29318c1d0a00f4767a325a6d8377",

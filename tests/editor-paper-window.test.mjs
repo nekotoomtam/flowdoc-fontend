@@ -101,3 +101,22 @@ test('a jump to a row at the bottom keeps it visible when rows above it grow',()
   assert.equal(rowAnchor(h,y,height,4997),4985);
   assert.equal(rowAnchor(h,y,height,12),4985);
 });
+
+test('moving a row rotates measured and estimated heights without disturbing other gaps',()=>{
+  const h=new RowHeights(5000,20),expected=Array(5000).fill(20);
+  for(const i of [0,3,51,80,230,3071,4998,4999]){
+    expected[i]=i%7+50.25;h.measure(i,expected[i]);
+  }
+  h.rescale(35,1.75);
+  for(const [from,to] of [[51,83],[83,0],[0,4999],[4998,2],[2,1],[1,1]]){
+    expected.splice(to,0,...expected.splice(from,1));
+    h.move(from,to);
+    let sum=0;
+    for(let i=0;i<expected.length;i++){
+      assert.equal(h.top(i),sum);
+      sum+=expected[i]*1.75;
+    }
+    assert.equal(h.top(expected.length),sum);
+    assert.equal(h.at(h.top(to)+.1),to);
+  }
+});

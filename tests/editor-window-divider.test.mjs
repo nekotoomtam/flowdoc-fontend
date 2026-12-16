@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
 const result=await build({stdin:{contents:"export * from './src/editor-window-divider.ts';export * from './src/editor-structure.ts';export * from './src/editor-fragment-update.ts';",
   resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm'});
-const {transferRootOrder,replaceWindowNode,nodeAt,applyStructureChange,tableDividerLimits,invalidateTextWidths,registerWindowTable,windowGrid,windowTextIndex,warmWindowFonts,
+const {reorderWindowRow,windowRowOrder,copyableRowContent,transferRootOrder,replaceWindowNode,nodeAt,applyStructureChange,tableDividerLimits,invalidateTextWidths,registerWindowTable,windowGrid,windowTextIndex,warmWindowFonts,
   measureWindowPair,readyWindowLimits,editedWindowCell,resizeWindowPair,windowCellMinimum,windowWidthContext}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
 
 const at={sectionId:'s',nodeId:'t'},pt=value=>({unit:'pt',value});
@@ -578,4 +578,83 @@ test('partial scans, bad owner hints, invalid padding or an unregistered documen
   const scan=measureWindowPair(def,at,0);
   let r=scan.next();while(!r.done)r=scan.next();
   assert.equal(r.value,undefined);
+});
+
+test('windowed row moves share immutable cells, preserve pending edits and match the full reorder',()=>{
+  const fixture=sample(),{def,nodes,table}=fixture;
+  const f=def.sections[0].source.fragment;
+  const row={sectionId:'s',nodeId:'r15'};
+  const change={kind:'reorder',at:row,targetId:'r24',delta:1};
+  const literal={...nodes.pa15,children:[{type:'text',text:'แก้ก่อนย้าย'}]};
+  const source=def.sections[0].source.fragment=replaceWindowNode(f,literal);
+  Object.freeze(table.rowIds);
+  Object.defineProperty(nodes,'sentinel',{enumerable:true,configurable:true,get(){throw Error('read unrelated node');}});
+  assert.equal(reorderWindowRow(def,at,row,15,'r24',1),undefined);
+  registerWindowTable(def,at,table);
+  const result=reorderWindowRow(def,at,row,15,'r24',1);
+  const next=result.definition.sections[0].source.fragment;
+  assert.equal(nodeAt(next,'pa15'),literal);
+  assert.equal(nodeAt(next,'r15'),nodes.r15);
+  assert.ok(copyableRowContent(next,nodes.r15));
+  assert.equal(nodeAt(source,'t').rowIds[15],'r15');
+  assert.equal(nodeAt(next,'t').rowIds[24],'r15');
+  assert.ok(windowGrid(def,at));
+  result.transfer();
+  assert.equal(windowGrid(def,at),undefined);
+  assert.equal(windowRowOrder(result.definition,at,'r15',15),undefined);
+  assert.equal(windowRowOrder(result.definition,at,'r15',24).index,24);
+  delete nodes.sentinel;
+  assert.deepEqual(structuredClone(result.definition),applyStructureChange(def,change).definition);
+  assert.equal(nodeAt(source,'t'),table);
+});
+
+test('windowed row eligibility checks identities, bounds, headers, anchors and template restrictions',()=>{
+  const {def,table,nodes}=sample();
+  const row={sectionId:'s',nodeId:'r1'};
+  registerWindowTable(def,at,table);
+  for(const args of [[row,0,'r3',1],[row,1,'r3',-1],[row,1,'r1',1],[row,1,'missing',1],
+    [{...row,sectionId:'other'},1,'r3',1],[{...row,band:'header'},1,'r3',1]]){
+    assert.equal(reorderWindowRow(def,at,...args),undefined);
+  }
+  assert.ok(windowRowOrder(def,at,'r0',0).up);
+  assert.ok(windowRowOrder(def,at,'r64',64).down);
+  table.props={headerRowCount:1};
+  assert.equal(reorderWindowRow(def,at,row,1,'r2',1),undefined);
+  delete table.props;
+  nodes.r1.props={anchorId:'a'};
+  assert.equal(reorderWindowRow(def,at,row,1,'r2',1),undefined);
+  delete nodes.r1.props;
+  def.sections[0].source.cellRepeats=[{childTemplateIds:['r1']}];
+  assert.equal(reorderWindowRow(def,at,row,1,'r2',1),undefined);
+});
+
+test('width slots follow row identity across moves, resizes, edits and font changes',()=>{
+  for(const indexed of [true,false]){
+    const fixture=sample(513),{def,table,nodes}=fixture;
+    nodes.pa5.children[0].text='wide'.repeat(4);
+    registerWindowTable(def,at,table,indexed?windowTextIndex(table,outlines(fixture)):undefined);
+    let current=edit(def,17,'a','W'.repeat(17));
+    const reorder=(from,to)=>{
+      const ids=windowGrid(current,at).table.rowIds;
+      const result=reorderWindowRow(current,at,{sectionId:'s',nodeId:ids[from]},from,ids[to],to>from?1:-1);
+      result.transfer();current=result.definition;
+    };
+    const rewrite=(i,text)=>{
+      const s=current.sections[0],f=s.source.fragment;
+      const row=nodeAt(f,nodeAt(f,'t').rowIds[i]);
+      const cell=row.cellIds[0],p=nodeAt(f,cell).childIds[0];
+      const next=replaceWindowNode(f,{...nodeAt(f,p),children:[{type:'text',text}]});
+      const changed={...current,sections:[{...s,source:{...s.source,fragment:next}}]};
+      editedWindowCell(current,changed,at,i,cell,p);
+      current=changed;
+    };
+    reorder(17,510);compare(current);
+    current=resizeWindowPair(current,move(.55)).definition;
+    rewrite(510,'x');compare(current);
+    reorder(5,9);reorder(510,3);rewrite(10,'y');compare(current);
+    rewrite(3,'Z'.repeat(21));reorder(3,510);reorder(510,3);
+    compare(current);invalidateTextWidths();compare(current);
+    rewrite(3,'z');compare(current);
+    assert.equal(table.rowIds[17],'r17');
+  }
 });

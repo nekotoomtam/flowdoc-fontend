@@ -306,16 +306,22 @@ function rowCopyPlan(def:Definition,at:Ref){
   if(!table||!plainBodyTable(def,{...at,nodeId:table.id}))return;
   const index=table.rowIds!.indexOf(row.id);
   if(index<(table.props?.headerRowCount??0))return;
+  if(copyableRowContent(fragment,row))return {fragment,table,row,index};
+}
+// A registered window has already checked the owning grid. The copy command
+// still validates its full plan independently of the UI shortcut.
+export function copyableRowContent(fragment:Fragment,row:DocNode){
+  if(row.type!=='table-row'||!row.cellIds?.length||row.props?.anchorId)return false;
   for(const id of row.cellIds){
-    const cell=fragment.nodes[id];
-    if(cell.type!=='table-cell'||cell.props?.anchorId||!cell.childIds)return;
+    const cell=nodeAt(fragment,id);
+    if(cell?.type!=='table-cell'||cell.props?.anchorId||!cell.childIds)return false;
     for(const child of cell.childIds){
-      const block=fragment.nodes[child];
+      const block=nodeAt(fragment,child);
       if(block?.type!=='text-block'||block.props?.anchorId||!block.children?.every(
-        part=>part.type==='text'||part.type==='line-break'))return;
+        part=>part.type==='text'||part.type==='line-break'))return false;
     }
   }
-  return {fragment,table,row,index};
+  return true;
 }
 export function canDuplicatePlainRow(def:Definition,at:Ref){
   return !!rowCopyPlan(def,at);
@@ -387,8 +393,12 @@ function canDetach(host:Host,f:Fragment,node:DocNode,hint?:NodeHint){
     if(!plainTable(host,f,parent))fail('แถวในตารางที่วนซ้ำหรือผสานต้องแก้พร้อมกฎตาราง');
     if(parent.rowIds!.indexOf(node.id)<(parent.props?.headerRowCount??0))fail('แถวหัวตารางต้องอยู่ด้านบน');
   }
-  if(host.cellRepeats?.some(r=>r.childTemplateIds.includes(node.id)))fail('node นี้เป็นต้นแบบของรายการในเซลล์');
-  if(node.props?.anchorId)fail('node นี้มีจุดอ้างอิงในเอกสาร');
+  const issue=detachIssue(host,node);
+  if(issue)fail(issue);
+}
+export function detachIssue(host:Host,node:DocNode){
+  if(host.cellRepeats?.some(r=>r.childTemplateIds.includes(node.id)))return 'node นี้เป็นต้นแบบของรายการในเซลล์';
+  if(node.props?.anchorId)return 'node นี้มีจุดอ้างอิงในเอกสาร';
 }
 function reorder<T>(list:T[],item:T,delta:number,min=0){
   const i=list.indexOf(item),next=i+delta;

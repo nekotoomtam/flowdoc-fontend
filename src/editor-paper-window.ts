@@ -23,6 +23,14 @@ export class RowHeights {
     for(let i=index+1;i<=this.count;i+=i&-i)this.deltas[i]+=delta/this.scale;
     return true;
   }
+  // Shift only the affected interval. Read each neighbour before overwriting
+  // it so estimated and measured heights travel with the same row IDs.
+  move(from:number,to:number){
+    const height=(i:number)=>this.top(i+1)-this.top(i);
+    const moved=height(from),step=from<to?1:-1;
+    for(let i=from;i!==to;i+=step)this.measure(i,height(i+step));
+    this.measure(to,moved);
+  }
   at(y:number){
     let lo=0,hi=this.count;
     while(lo<hi){
@@ -242,10 +250,39 @@ export function windowRows<T extends object>(windows:PaperWindows,body:HTMLTable
     ensure(next);
     windows.schedule();
   });
-  rows.forEach((row,index)=>windows.onReveal(row,table,anchor=>{
-    ensure(index);
-    if(anchor)requested=index;
-  }));
+  function bind(row:T,index:number){
+    windows.onReveal(row,table,anchor=>{
+      ensure(index);
+      if(anchor)requested=index;
+    });
+  }
+  rows.forEach(bind);
+  function move(from:number,to:number,update:(row:T,index:number,tr?:HTMLTableRowElement)=>void){
+    const lo=Math.min(from,to),hi=Math.max(from,to);
+    const indexAfter=(i:number)=>i===from?to:i<lo||i>hi?i:i+(from<to?-1:1);
+    const source=mounted.get(from);
+    const shifted=[...mounted].filter(([i])=>i>=lo&&i<=hi);
+    for(const [i] of shifted)mounted.delete(i);
+    for(const [i,tr] of shifted)mounted.set(indexAfter(i),tr);
+    heights.move(from,to);
+    rows.splice(to,0,...rows.splice(from,1));
+    if(requested!==undefined)requested=indexAfter(requested);
+    for(let i=lo;i<=hi;i++){
+      const tr=mounted.get(i);
+      if(tr){
+        tr.dataset.authoredRow=String(i+1);
+        tr.setAttribute('aria-rowindex',String(i+1));
+      }
+      update(rows[i],i,tr);
+      bind(rows[i],i);
+    }
+    if(source){
+      let next=rows.length;
+      for(const i of mounted.keys())if(i>to&&i<next)next=i;
+      body.insertBefore(source,mounted.get(next)??null);
+    }
+    reconcile();
+  }
   reconcile();
   function setScale(pt:number){
     if(scale===pt)return;
@@ -279,5 +316,5 @@ export function windowRows<T extends object>(windows:PaperWindows,body:HTMLTable
     }
     return start!==end||mounted.size>0||Math.abs(y+view.height)<180;
   },setScale);
-  return {ensure,geometry:()=>heights};
+  return {ensure,move,geometry:()=>heights};
 }

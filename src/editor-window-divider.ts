@@ -1,5 +1,5 @@
 import {nodeAt,replaceWindowNode,sameNodeStore} from './editor-fragment-update';
-import {defaultCellPadding,digitRunThreshold,lengthInPoints,plainWindowFloor,refKey,widthFontRevision,windowCellFloor,windowCellMinimum,windowDigitPrefix,windowLiteralMinimum,windowWidthContext,
+import {detachIssue,defaultCellPadding,digitRunThreshold,lengthInPoints,plainWindowFloor,refKey,widthFontRevision,windowCellFloor,windowCellMinimum,windowDigitPrefix,windowLiteralMinimum,windowWidthContext,
   type Change,type Definition,type DividerLimits,type DocNode,type Ref} from './editor-structure';
 
 // One max tree per measured track. A smaller replacement must also remove
@@ -111,7 +111,9 @@ export function windowTextIndex(table:DocNode,rows:OutlineRow[]):TextIndex|undef
 
 // Keep a structural floor per track, even for an unmeasured growing side.
 // Only a change in legacy outline geometry can alter it during typing.
-type Entry=TextIndex&{table:DocNode;tracks:Map<number,Track|GroupedTrack>;floors:Map<number,number>;revision:number;checkedPadding:boolean};
+// Column maxima are independent of display order. Runs, tracks and edits
+// all use the same immutable slot order, including after a font change.
+type Entry=TextIndex&{widthRows?:string[];slots?:Map<string,number>;table:DocNode;tracks:Map<number,Track|GroupedTrack>;floors:Map<number,number>;revision:number;checkedPadding:boolean};
 // Never attach mutable measurement state to a definition, its undo snapshots,
 // or a serialized document. Only explicitly known immutable changes inherit it.
 const active=new WeakMap<Definition,Map<string,Entry>>();
@@ -158,6 +160,46 @@ export function transferRootOrder(source:Definition,next:Definition,at:Ref){
   return true;
 }
 
+// Registration proves a plain, independent body table. Only order, literal
+// and divider edits transfer this proof, and each checks its source identity.
+export function windowRowOrder(def:Definition,at:Ref,id:string,index:number){
+  const grid=windowGrid(def,at);
+  if(!grid||at.band||at.formatId||at.part||grid.table.props?.headerRowCount||grid.table.props?.repeatHeaderRows)return;
+  const ids=grid.table.rowIds;
+  if(!ids||!Number.isInteger(index)||ids[index]!==id)return;
+  const row=nodeAt(grid.fragment,id);
+  if(row?.type!=='table-row')return;
+  const issue=detachIssue(grid.section.source,row);
+  const end='ถึงขอบเขตที่ย้ายได้แล้ว';
+  return {grid,row,ids,index,up:issue??(index===0?end:''),down:issue??(index===ids.length-1?end:'')};
+}
+
+export function reorderWindowRow(source:Definition,at:Ref,selection:Ref,from:number,targetId:string,delta:-1|1){
+  if(!selection.nodeId||selection.sectionId!==at.sectionId||selection.band||selection.formatId||selection.part)return;
+  const state=windowRowOrder(source,at,selection.nodeId,from);
+  if(!state||(delta<0?state.up:state.down))return;
+  const {ids,grid:{entry,section,fragment,table}}=state;
+  const to=ids.indexOf(targetId);
+  if(to<0||(to-from)*delta<=0||nodeAt(fragment,targetId)?.type!=='table-row')return;
+  const rowIds=ids.slice();
+  rowIds.splice(to,0,...rowIds.splice(from,1));
+  const node={...table,rowIds};
+  const next={...section,source:{...section.source,fragment:replaceWindowNode(fragment,node)}};
+  const definition={...source,sections:source.sections.map(s=>s===section?next:s)};
+  // The slow renderer registers its own fresh entry. Only transfer caches
+  // once the mounted view has accepted the in-place projection.
+  return {definition,selection,from,to,transfer(){
+    entry.widthRows??=ids;
+    const slots=entry.slots??=new Map();
+    for(let i=Math.min(from,to);i<=Math.max(from,to);i++){
+      if(rowIds[i]===entry.widthRows[i])slots.delete(rowIds[i]);
+      else if(!slots.has(rowIds[i]))slots.set(rowIds[i],rowIds[i]===ids[from]?from:i+(from<to?1:-1));
+    }
+    entry.table=node;
+    transfer(source,definition);
+  }};
+}
+
 // stageTypedRuns replaces one literal paragraph, preserving the row and cell IDs.
 // A stale owner hint discards the measurements rather than trusting its coordinates.
 export function editedWindowCell(source:Definition,next:Definition,at:Ref,rowIndex:number,cellId:string,paragraphId:string){
@@ -177,8 +219,9 @@ export function editedWindowCell(source:Definition,next:Definition,at:Ref,rowInd
   // Keep the immutable index and overlay current cells, even if a later
   // font change discards the measured track. Never write into undo snapshots.
   const indexed=grid.entry.columns?.[column];
-  if(indexed)(indexed.edits??=new Set()).add(rowIndex);
-  grid.entry.tracks.get(column)?.dirty.add(rowIndex);
+  const slot=grid.entry.slots?.get(row.id)??rowIndex;
+  if(indexed)(indexed.edits??=new Set()).add(slot);
+  grid.entry.tracks.get(column)?.dirty.add(slot);
   transfer(source,next);
 }
 
@@ -206,7 +249,7 @@ export function readyWindowLimits(def:Definition,at:Ref,left:number,shrink?:numb
 export function* measureWindowPair(definition:Definition,at:Ref,left:number,shrink?:number):Generator<void,DividerLimits|undefined>{
   const grid=windowGrid(definition,at);
   if(!grid)return;
-  const {table,fragment,entry}=grid,rows=table.rowIds!,columns=table.columns!;
+  const {table,fragment,entry}=grid,rows=entry.widthRows??table.rowIds!,columns=table.columns!;
   if(!Number.isInteger(left)||left<0||left+1>=columns.length||!rows.length)return;
   if(shrink!==undefined&&shrink!==left&&shrink!==left+1)return;
   const ctx=windowWidthContext(definition,at),revision=entry.revision;

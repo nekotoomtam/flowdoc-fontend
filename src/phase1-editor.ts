@@ -3,7 +3,7 @@ import {installMeasuredPaper} from './editor-measured-paper';
 import {windowedCellKeys} from './editor-cell-selection';
 import {mountCellAdd} from './editor-cell-add';
 import {captureDockOrigin,paperToolFrame,resetDockOrigin} from './editor-paper-dock';
-import {canDuplicatePlainRow,plainBodyTable,cellTextChildIds,linkedColumnIssue,linkedGridFor,tableColumnInsertProblem} from './editor-structure';
+import {copyableRowContent,canDuplicatePlainRow,plainBodyTable,cellTextChildIds,linkedColumnIssue,linkedGridFor,tableColumnInsertProblem} from './editor-structure';
 import {closeEditorEmbedSession,editorEmbedSession,fetchEditorEmbed} from './editor-embed-session';
 import {reviewSubmissionStatus,type ReviewSubmission} from './editor-review-submissions';
 import {installInkPicker} from './ink-picker';
@@ -14,7 +14,7 @@ import {mountColumnEdges} from './editor-column-edges';
 import {pickTableSize} from './editor-table-picker';
 import {newTableWidth,paperTableMetrics,warmWindowFonts} from './editor-structure';
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
-import {editedWindowCell,registerWindowTable,resizeWindowPair,transferRootOrder,windowGrid,windowTextIndex} from './editor-window-divider';
+import {windowRowOrder,reorderWindowRow,editedWindowCell,registerWindowTable,resizeWindowPair,transferRootOrder,windowGrid,windowTextIndex} from './editor-window-divider';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
 import {droppedTop} from './editor-drag-edge';
 import {mountRowGrips} from './editor-table-rows';
@@ -1106,6 +1106,11 @@ function paperTableControls(block:HTMLElement,table:HTMLTableElement,item:Outlin
     if(block.isConnected&&canUsePaperCommands()&&finishPaperLiteral(true))tryStage(change);
   });
 }
+const rowWindows=new WeakMap<HTMLTableElement,ReturnType<typeof windowRows<Outline>>>();
+function currentRowOrder(row:Outline){
+  if(row.type==='table-row'&&row.parent?.type==='table'&&row.rowIndex!==undefined)
+    return windowRowOrder(draft.definition,row.parent.ref,row.id,row.rowIndex);
+}
 function releasePaperSubtree(item:Outline){
   const control=paperNodes.get(item);
   if(control){typedAriaLabels.delete(control);typedTitles.delete(control);}
@@ -1212,7 +1217,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const hasBorder=(edge:TableEdge)=>!authoredBorders||(edgeStyle(edge)!=='none'&&edgeWidth(edge).value>0);
       const guideOutline=paperAuthoring&&!sides.some(hasBorder);
       if(guideOutline)table.dataset.guideOutline='';
-      const rows=item.children.filter(child=>child.type==='table-row');
+      const rows=metadata.length?item.children.filter(child=>child.type==='table-row'):item.children;
       const editable=paperAuthoring&&!paperOnly&&!draft.readOnly&&plainBodyTable(draft.definition,item.ref);
       const headers=props?.headerRowCount??0;
       const movable=editable&&rows.length-headers>=2;
@@ -1290,6 +1295,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         release:releasePaperSubtree
       }):undefined;
       if(range){
+        rowWindows.set(table,range);
         registerWindowTable(draft.definition,item.ref,item.node!,windowed);
         if(windowed?.columns){
           const warm=()=>{
@@ -2002,8 +2008,8 @@ function measureSelectedStructure(item:Outline){
     };
     tableActions.after(restore);
   }
-  const order=item.type==='table-row'&&paperAuthoring&&canUsePaperCommands()&&item.parent&&
-    plainBodyTable(draft.definition,item.parent.ref)?structureOrder(draft.definition,item.ref,ownerHint(item)):undefined;
+  const order=item.type==='table-row'&&paperAuthoring&&canUsePaperCommands()&&item.parent&&independent
+    ?currentRowOrder(item)??structureOrder(draft.definition,item.ref,ownerHint(item)):undefined;
   for(const [id,delta,reason] of [['paper-row-up',-1,order?.up],['paper-row-down',1,order?.down]] as const){
     const move=q<HTMLButtonElement>(id);
     move.hidden=!order||order.ids.length<2;
@@ -2521,11 +2527,15 @@ function stage(change:Change,recordUndo=true){
   }
   if(change.kind==='table-divider'&&liveLine?.view.composing)return;
   const resized=change.kind==='table-divider'?resizeWindowPair(draft.definition,change):undefined;
-  const result=resized??applyStructureChange(draft.definition,change);
+  const row=change.kind==='reorder'&&change.targetId?outlines.get(refKey(change.at)):undefined;
+  const moved=row?.type==='table-row'&&row.rowIndex!==undefined&&row.parent?.type==='table'&&
+    change.kind==='reorder'&&change.targetId
+    ?reorderWindowRow(draft.definition,row.parent.ref,change.at,row.rowIndex,change.targetId,change.delta):undefined;
+  const result=moved??resized??applyStructureChange(draft.definition,change);
   const directResize=change.kind==='table-divider'&&change.frameOwner&&!change.header&&refKey(change.cell)===refKey(change.at)
     ||change.kind==='paper-table'&&change.action==='resize';
   const targetId=change.kind==='reorder'?change.targetId:undefined;
-  if((directResize||targetId)&&stagePaperChange(result.definition,result.selection,change.kind,recordUndo,targetId))return;
+  if((directResize||targetId)&&stagePaperChange(result.definition,result.selection,change.kind,recordUndo,targetId,moved))return;
   if(change.kind==='format'&&formatWorkspace){
     formatWorkspace=result.selection;
     sectionSheets.clear();paperNodes.clear();
@@ -2726,7 +2736,8 @@ function rowProjection(table:HTMLTableElement,item:Outline,row:Outline,node:DocN
     }
   };
 }
-function tableProjection(section:Section,selected:Outline,action:string){
+type RowMove=ReturnType<typeof reorderWindowRow>;
+function tableProjection(section:Section,selected:Outline,action:string,moved?:RowMove){
   const item=action==='reorder'?selected.parent:selected;
   if(item?.type!=='table'||item.parent?.type!=='section')return;
   const node=section.source.fragment&&nodeAt(section.source.fragment,item.id);
@@ -2739,6 +2750,25 @@ function tableProjection(section:Section,selected:Outline,action:string){
   if(node?.type!=='table'||!block||!table?.isConnected||!columns||!edges||
     columns.children.length!==node.columns?.length)return;
   if(table.hasAttribute('data-windowed')){
+    if(moved){
+      const {from,to}=moved,range=rowWindows.get(table);
+      if(!range||treeActive()||item.children[from]!==selected||node.rowIds?.[to]!==selected.id||
+        item.children.length!==node.rowIds.length)return;
+      // Custom outer edges require repainting when a different row touches one.
+      if(node.props?.borders&&(Math.min(from,to)===0||Math.max(from,to)===node.rowIds.length-1))return;
+      return ()=>{
+        item.node=node;
+        range.move(from,to,(row,index,tr)=>{
+          row.rowIndex=index;
+          row.label='แถว '+(index+1);
+          const handle=tr&&paperNodes.get(row);
+          if(handle){
+            handle.setAttribute('aria-label','เลือก'+row.label);
+            updatePlainText(handle,row.label);
+          }
+        });
+      };
+    }
     if(action!=='table-divider'||node.rowIds!==item.node?.rowIds)return;
   }else if(table.rows.length!==node.rowIds?.length)return;
   const project=action==='reorder'?rowProjection(table,item,selected,node):undefined;
@@ -2793,7 +2823,7 @@ function blockProjection(section:Section,selected:Outline,targetId:string){
   };
 }
 
-function stagePaperChange(definition:Definition,at:Ref,action:string,recordUndo:boolean,targetId?:string){
+function stagePaperChange(definition:Definition,at:Ref,action:string,recordUndo:boolean,targetId?:string,moved?:RowMove){
   if(!paperAuthoring||!canUsePaperCommands()||readLost||formatWorkspace||frameParentLayer||
     editingTransaction||literalEdit||liveHost&&!(action==='table-divider'&&windowGrid(definition,at))||
     dropCells.size||!at.nodeId||at.band||at.formatId||at.part)return false;
@@ -2801,7 +2831,7 @@ function stagePaperChange(definition:Definition,at:Ref,action:string,recordUndo:
   const section=definition.sections.find(s=>s.id===at.sectionId);
   if(!selected||!section)return false;
   const project=targetId&&selected.parent?.type==='section'
-    ?blockProjection(section,selected,targetId):tableProjection(section,selected,action);
+    ?blockProjection(section,selected,targetId):tableProjection(section,selected,action,moved);
   if(!project)return false;
 
   const started=performance.now();
@@ -2817,7 +2847,8 @@ function stagePaperChange(definition:Definition,at:Ref,action:string,recordUndo:
   clearColumnEdges?.();clearColumnEdges=undefined;
   const reordered=action==='reorder'&&targetId&&selected.parent?.type==='section'&&
     transferRootOrder(draft.definition,definition,at);
-  if(windowDivider||reordered)
+  moved?.transfer();
+  if(windowDivider||reordered||moved)
     refreshStylePanel.preserveUsage(draft.definition,definition);
   draft={...draft,definition};
   editedOutlineSections.add(section.id);
@@ -3900,7 +3931,7 @@ function showPaperLocation(item:Outline){
     return;
   }
   const ordered=item;
-  const state=structureOrder(draft.definition,ordered.ref,ownerHint(ordered));
+  const state=currentRowOrder(ordered)??structureOrder(draft.definition,ordered.ref,ownerHint(ordered));
   if(state?.ids.length===1&&state.up==='ถึงขอบเขตที่ย้ายได้แล้ว')return;
   if(item.type==='table-cell'&&item.parent){
     const row=item.parent;
@@ -4962,7 +4993,8 @@ function updateTableScope(item:Outline){
   rowScope.show(item===row?undefined:row);
   tableScope.show(row?.parent);
   parentChoice.hidden=!item.parent||!!row&&(item.parent===row||item.parent===row.parent);
-  copyRow.hidden=item!==row||!canDuplicatePlainRow(draft.definition,item.ref);
+  const plain=item===row?currentRowOrder(item):undefined;
+  copyRow.hidden=item!==row||!(plain?copyableRowContent(plain.grid.fragment,plain.row):canDuplicatePlainRow(draft.definition,item.ref));
   if(!copyRow.hidden)copyRow.textContent='ทำสำเนาทั้งแถว · '+item.node!.cellIds!.length+' ช่อง';
 }
 const movementRole=element('small');movementRole.className='node-movement-role';
@@ -5376,9 +5408,13 @@ function updatePaperTools(item:Outline){
   }
   if(!clearColumnEdges&&!draft.readOnly&&!isSaving&&!hasConflict)clearColumnEdges=mountTableDivider(item,!!frameParentLayer);
   dragBox=item.inline?item.parent:item;
-  const options=dragBox&&!draft.readOnly&&!isSaving&&!hasConflict?paperDrops(dragBox):[];
-  if(!options.length)dragBox=undefined;
-  const canOrder=options.some(drop=>drop.edge),canPlace=options.some(drop=>!drop.edge&&!drop.blocked);
+  // Only the actual grip gesture needs destination objects for every peer.
+  const enabled=dragBox&&!draft.readOnly&&!isSaving&&!hasConflict;
+  const rowOrder=enabled&&currentRowOrder(dragBox!);
+  const options=enabled&&!rowOrder?paperDrops(dragBox!):[];
+  const canOrder=rowOrder?!rowOrder.up||!rowOrder.down:options.some(drop=>drop.edge);
+  const canPlace=options.some(drop=>!drop.edge&&!drop.blocked);
+  if(!options.length&&!canOrder)dragBox=undefined;
   movementRole.textContent=draft.readOnly?'อ่านอย่างเดียว':dragBox
     ?(item.inline?'ย้ายทั้งกล่อง':canOrder&&canPlace?'สลับ / ย้ายเข้า':canOrder?'สลับลำดับ':canPlace?'ย้ายเข้า':'ดูข้อจำกัด')
     :item.ref.part||['header','footer','table-cell'].includes(item.type)?'อยู่กับ '+(item.parent?itemType(item.parent):'โครง'):'คงตำแหน่ง';

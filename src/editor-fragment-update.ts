@@ -33,6 +33,24 @@ const nodesProperty:PropertyDescriptor={
   }
 };
 
+// Reordering roots changes no node. Keep pending cell edits lazy, including
+// across undo. A later replaceWindowNode always forks the writes map.
+export function copyRootOrder(fragment:Fragment):Fragment{
+  const state=pending.get(fragment);
+  const rootIds=fragment.rootIds.slice();
+  if(!state)return {...fragment,rootIds};
+  const descriptors=Object.getOwnPropertyDescriptors(fragment);
+  const next:Fragment=Object.create(Object.getPrototypeOf(fragment),{...descriptors,
+    rootIds:{...descriptors.rootIds,value:rootIds}});
+  pending.set(next,state);
+  return next;
+}
+
+export function sameNodeStore(a:Fragment,b:Fragment){
+  const left=pending.get(a),right=pending.get(b);
+  return left||right?left===right:a.nodes===b.nodes;
+}
+
 export function replaceWindowNode(fragment:Fragment,node:DocNode):Fragment{
   const previous=pending.get(fragment);
   // Repeated typing in one paragraph occupies a single slot. Bound the cost

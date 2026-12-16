@@ -1,4 +1,4 @@
-import {nodeAt,replaceWindowNode} from './editor-fragment-update';
+import {nodeAt,replaceWindowNode,sameNodeStore} from './editor-fragment-update';
 import {defaultCellPadding,digitRunThreshold,lengthInPoints,plainWindowFloor,refKey,widthFontRevision,windowCellFloor,windowCellMinimum,windowDigitPrefix,windowLiteralMinimum,windowWidthContext,
   type Change,type Definition,type DividerLimits,type DocNode,type Ref} from './editor-structure';
 
@@ -146,6 +146,16 @@ function transfer(source:Definition,next:Definition){
   if(!tables)return;
   active.delete(source);
   active.set(next,tables);
+}
+
+// Only after blockProjection has validated the new sibling order. The
+// measurement index follows the active draft and is never held by undo.
+export function transferRootOrder(source:Definition,next:Definition,at:Ref){
+  const before=source.sections.find(s=>s.id===at.sectionId)?.source.fragment;
+  const after=next.sections.find(s=>s.id===at.sectionId)?.source.fragment;
+  if(!before||!after||!sameNodeStore(before,after))return false;
+  transfer(source,next);
+  return true;
 }
 
 // stageTypedRuns replaces one literal paragraph, preserving the row and cell IDs.

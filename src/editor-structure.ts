@@ -1,4 +1,4 @@
-import {nodeAt} from './editor-fragment-update';
+import {copyRootOrder,nodeAt} from './editor-fragment-update';
 
 export type Field = {type:string; label?:string; default?:unknown; allowEmpty?:boolean; items?:Schema; areaId?:string; required?:boolean; description?:string; timeZone?:string; computed?:{calculation?:'packageQuantityInWords';inputs:{quantity:string;unit:string}}; formula?:{operation:"sum";source:{areaId:string;formatKey:string;arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}};
 export type Schema = {type?:'object'; fields:Record<string,Field>};
@@ -1441,6 +1441,17 @@ function moveToPageBand(def:Definition,change:Extract<Change,{kind:'to-band'}>):
   body.rootIds.splice(body.rootIds.indexOf(node.id),1);delete body.nodes[node.id];
   return {sectionId:section.id,band:change.band};
 }
+function copyChangedSection(section:Section,change:Change):Section{
+  // Only the root reorder branch below writes exclusively to rootIds.
+  // Row lists, bands, formats and child containers need independent nodes.
+  if(change.kind==='reorder'&&change.targetId&&change.at.nodeId&&
+    !change.at.band&&!change.at.formatId&&!change.at.part){
+    const fragment=section.source.fragment;
+    if(fragment?.rootIds.includes(change.at.nodeId)&&fragment.rootIds.includes(change.targetId))
+      return {...section,source:{...section.source,fragment:copyRootOrder(fragment)}};
+  }
+  return structuredClone(section);
+}
 export function applyStructureChange(source:Definition,change:Change):{definition:Definition;selection:Ref}{
   const affected=new Set<string>(), formats=new Set<string>();
   if('at' in change&&!(change.kind==='reorder'&&!change.at.nodeId)){
@@ -1463,7 +1474,7 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
   const def:Definition={...source,
     ...(change.kind==='to-band'?{styles:{...source.styles}}:{}),
     globalSchema:{...source.globalSchema,fields:{...source.globalSchema.fields}},
-    sections:source.sections.map(section=>affected.has(section.id)?structuredClone(section):section),
+    sections:source.sections.map(section=>affected.has(section.id)?copyChangedSection(section,change):section),
     ...(source.areaFormats?{areaFormats:Object.fromEntries(Object.entries(source.areaFormats).map(([id,format])=>
       [id,formats.has(id)?structuredClone(format):format]))}:{})};
 
@@ -1900,12 +1911,12 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     if(change.targetId!==undefined&&(!ids.includes(change.targetId)||distance<=0))fail('ปลายทางต้องอยู่ในกลุ่มเดียวกัน');
     const table=node?.type==='table-row'&&f?owner(f,node.id):undefined;
     if(node&&f&&ids===f.rootIds&&change.targetId!==undefined&&!change.at.band&&!change.at.formatId&&
-      !ids.slice(0,-1).some(id=>f.nodes[id].props?.verticalAlign==='bottom')){
+      !ids.slice(0,-1).some(id=>nodeAt(f,id).props?.verticalAlign==='bottom')){
       canDetach(host,f,node);
       const index=ids.indexOf(change.targetId);
       ids.splice(ids.indexOf(node.id),1);
       ids.splice(index,0,node.id);
-      if(ids.slice(0,-1).some(id=>f.nodes[id].props?.verticalAlign==='bottom'))
+      if(ids.slice(0,-1).some(id=>nodeAt(f,id).props?.verticalAlign==='bottom'))
         fail('Area ท้ายหน้าต้องอยู่ท้าย Section');
     }else if(node&&f&&table?.type==='table'&&table.rowIds===ids&&change.targetId!==undefined){
       // Same row protection as a single step. An insertion inside the body

@@ -3,9 +3,9 @@ import test from 'node:test';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
-const result=await build({stdin:{contents:"export * from './src/editor-window-divider.ts';export * from './src/editor-structure.ts';",
+const result=await build({stdin:{contents:"export * from './src/editor-window-divider.ts';export * from './src/editor-structure.ts';export * from './src/editor-fragment-update.ts';",
   resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm'});
-const {applyStructureChange,tableDividerLimits,invalidateTextWidths,registerWindowTable,windowGrid,windowTextIndex,warmWindowFonts,
+const {transferRootOrder,replaceWindowNode,nodeAt,applyStructureChange,tableDividerLimits,invalidateTextWidths,registerWindowTable,windowGrid,windowTextIndex,warmWindowFonts,
   measureWindowPair,readyWindowLimits,editedWindowCell,resizeWindowPair,windowCellMinimum,windowWidthContext}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
 
 const at={sectionId:'s',nodeId:'t'},pt=value=>({unit:'pt',value});
@@ -44,6 +44,66 @@ function compare(def,left=0){
   return count;
 }
 const move=fraction=>({kind:'table-divider',at,cell:at,left:0,fraction,frameOwner:true});
+
+const reorderBlock=(def,targetId,delta=-1)=>applyStructureChange(def,{kind:'reorder',at,targetId,delta}).definition;
+function blocks(){
+  const {def,nodes,table}=sample(),f=def.sections[0].source.fragment;
+  for(const id of ['title','line'])nodes[id]={id,type:'line'};
+  f.rootIds=['title','line','t'];
+  return {def,nodes,table,f};
+}
+
+test('root drag transfers active measurements but leaves frozen undo order and descendants intact',()=>{
+  const {def,nodes,table,f}=blocks();
+  Object.freeze(f.rootIds);Object.freeze(f);Object.freeze(nodes);
+  registerWindowTable(def,at,table);
+  compare(def);
+  const measured=windowGrid(def,at).entry;
+  const next=reorderBlock(def,'title'),moved=next.sections[0].source.fragment;
+  assert.deepEqual(moved.rootIds,['t','title','line']);
+  assert.equal(moved.nodes,nodes);
+  assert.deepEqual(f.rootIds,['title','line','t']);
+  assert.equal(transferRootOrder(def,next,at),true);
+  assert.equal(windowGrid(def,at),undefined);
+  assert.equal(windowGrid(next,at).entry,measured);
+  assert.deepEqual(reorderBlock(next,'line',1),def);
+  const resized=resizeWindowPair(next,move(.45));
+  assert.ok(resized);
+  assert.notEqual(resized.definition.sections[0].source.fragment.nodes.t,table);
+  assert.equal(table.columns[0].width.value,180);
+  registerWindowTable(def,at,table);
+  compare(def);
+  assert.deepEqual(reorderBlock(def,'line').sections[0].source.fragment.rootIds,['title','t','line']);
+});
+
+test('pending text stays lazy while moving roots and independent on the next edit',()=>{
+  const {def,nodes,f}=blocks();
+  Object.defineProperty(nodes,'offscreen',{enumerable:true,configurable:true,get(){throw Error('full scan');}});
+  const written=text=>({...nodes.pa0,children:[{type:'text',text}]});
+  const prior=def.sections[0].source.fragment=replaceWindowNode(f,written('ก่อน'));
+  const moved=reorderBlock(def,'title').sections[0].source.fragment;
+  const after=replaceWindowNode(moved,written('หลัง'));
+  assert.equal(nodeAt(moved,'pa0').children[0].text,'ก่อน');
+  delete nodes.offscreen;
+  assert.equal(structuredClone(after).nodes.pa0.children[0].text,'หลัง');
+  assert.equal(structuredClone(prior).nodes.pa0.children[0].text,'ก่อน');
+  assert.equal(moved.nodes,prior.nodes);
+  assert.equal(f.nodes.pa0.children[0].text,'one');
+});
+
+test('invalid roots keep the same constraints and row reorders isolate their lists',()=>{
+  const {def,nodes,table,f}=blocks();
+  for(const id of ['t','a1','missing'])assert.throws(()=>reorderBlock(def,id));
+  nodes.t.props={anchorId:'fixed'};
+  assert.throws(()=>reorderBlock(def,'title'));
+  nodes.t.props={verticalAlign:'bottom'};
+  assert.throws(()=>reorderBlock(def,'title'));
+  assert.deepEqual(f.rootIds,['title','line','t']);
+  const rows=applyStructureChange(def,{kind:'reorder',at:{...at,nodeId:'r1'},targetId:'r0',delta:-1}).definition;
+  assert.equal(transferRootOrder(def,rows,at),false);
+  assert.equal(rows.sections[0].source.fragment.nodes.t.rowIds[0],'r1');
+  assert.equal(table.rowIds[0],'r0');
+});
 
 test('label reuse matches an independent full scan including mixed styles, bindings and ambiguous numbers',()=>{
   const values=['สินค้า 1','สินค้า 009','สินค้า 00007','สินค้า 98','AB cd 23','สินค้า  23',

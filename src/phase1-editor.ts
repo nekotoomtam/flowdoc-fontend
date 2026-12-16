@@ -13,7 +13,7 @@ import {mountColumnEdges} from './editor-column-edges';
 import {pickTableSize} from './editor-table-picker';
 import {newTableWidth,paperTableMetrics,warmWindowFonts} from './editor-structure';
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
-import {editedWindowCell,registerWindowTable,resizeWindowPair,windowGrid,windowTextIndex} from './editor-window-divider';
+import {editedWindowCell,registerWindowTable,resizeWindowPair,transferRootOrder,windowGrid,windowTextIndex} from './editor-window-divider';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
 import {mountRowGrips} from './editor-table-rows';
 import {PaperWindows,inUse,rowThreshold,windowRows} from './editor-paper-window';
@@ -2791,7 +2791,9 @@ function stagePaperChange(definition:Definition,at:Ref,action:string,recordUndo:
   clearParagraphCopies();
   clearTimeout(typedMeasurementTimer);
   clearColumnEdges?.();clearColumnEdges=undefined;
-  if(windowDivider)
+  const reordered=action==='reorder'&&targetId&&selected.parent?.type==='section'&&
+    transferRootOrder(draft.definition,definition,at);
+  if(windowDivider||reordered)
     refreshStylePanel.preserveUsage(draft.definition,definition);
   draft={...draft,definition};
   editedOutlineSections.add(section.id);

@@ -37,6 +37,7 @@ import {mountCanvasDrawers} from './editor-canvas-drawers';
 import {draftSaveRequest,draftChangedAfterRequest,draftSaveNeedsRetry} from './editor-draft-save';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 import {authoredTrialField,previewInput} from '../scripts/trial-preview-bindings.mjs';
+import {probeTimeoutMs,tableProbeMode} from './preview-probe-policy.mjs';
 import {visibleDraft} from './preview-first-page.mjs';
 import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 import type {Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
@@ -7017,14 +7018,67 @@ function finishWorkerProbe(){
     previewStatus.textContent='ตัวอย่างฉบับร่าง · '+preview.pageCount+' หน้า';
   probing=undefined;
 }
-function probeWorker(result:Preview,trial:Trial,takeOpening?:()=>Worker|undefined){
+// Keep a verified-font prefix warm for a short time, without posting the
+// complete draft. A later focus can always start a cold proof instead.
+type DeferredProbe={worker?:Worker;expiry?:number;scheduled?:boolean};
+let deferredProbe:DeferredProbe|undefined;
+function clearDeferredProbe(){
+  const pending=deferredProbe;
+  deferredProbe=undefined;
+  if(!pending)return;
+  window.clearTimeout(pending.expiry);
+  pending.worker?.terminate();
+}
+function focusedTrialText(){
+  const field=document.activeElement;
+  return field===trialPaperValue||field instanceof HTMLTextAreaElement&&q('trial-form').contains(field);
+}
+function requestFocusedProbe(){
+  const pending=deferredProbe;
+  if(!pending||pending.scheduled||!focusedTrialText())return;
+  pending.scheduled=true;
+  // Give the caret a frame before cloning any draft for the Worker.
+  requestAnimationFrame(()=>window.setTimeout(()=>{
+    pending.scheduled=false;
+    if(deferredProbe!==pending||pendingPreview||!showingPreview||!focusedTrialText())return;
+    const result=authoritativePreview,trial=authoritativeTrial;
+    if(!result||!trial||preview!==result||renderedTrial!==trial||issuePreviewId!==result.previewId||
+      result.revision!==draft.revision||result.fingerprint!==draft.fingerprint)return;
+    try{
+      probeWorker(result,trial,()=>{
+        const warm=pending.worker;
+        pending.worker=undefined;
+        return warm;
+      },true);
+    }finally{clearDeferredProbe();}
+  },0));
+}
+trialPaperValue.addEventListener('focus',requestFocusedProbe);
+q('trial-form').addEventListener('focusin',requestFocusedProbe);
+function probeWorker(result:Preview,trial:Trial,takeOpening?:()=>Worker|undefined,focused=false){
   if(result.blankMarkersOmitted||result.engineVersion!==__FLOWDOC_WORKER_CORE_VERSION__||previewWorker||rejectedWorker===trialVersion||!eligibleWorkerTrial(trial)||!result.workerFonts?.length||!result.layoutHash)return;
   if(result.workerFonts.some(f=>!browserFont(f)))return;
   const legacy=result.workerFonts.every(f=>'id' in f);
   if(legacy&&result.pageCount!==1)return;
+  const mode=tableProbeMode(draft.definition,trial);
+  if(mode==='service')return;
+  if(mode==='focus'&&!focused){
+    const pending:DeferredProbe={worker:takeOpening?.()};
+    deferredProbe=pending;
+    if(pending.worker){
+      pending.worker.onmessage=null;
+      pending.worker.onerror=()=>{pending.worker?.terminate();pending.worker=undefined;};
+      pending.expiry=window.setTimeout(()=>{
+        pending.worker?.terminate();
+        pending.worker=undefined;
+      },probeTimeoutMs);
+    }
+    requestFocusedProbe();
+    return;
+  }
   verifiedFonts=result.workerFonts;
   const revision=++workerSequence;
-  probing={revision,id:++workerSequence,hash:result.layoutHash,timeout:window.setTimeout(disableWorker,4500)};
+  probing={revision,id:++workerSequence,hash:result.layoutHash,timeout:window.setTimeout(disableWorker,probeTimeoutMs)};
   previewPanel.dataset.layoutEngine='preparing';
   preparingPreviewEngine();
   try{getPreviewWorker(takeOpening?.()).postMessage({kind:'layout',revision,trial});}catch{disableWorker();}
@@ -7320,6 +7374,7 @@ function canPaintPendingPaperInput(task:WorkerLayout){
 type WorkerPage={page:DrawPage;key:string};
 const workerPages=new Map<number,{resolve:(result:WorkerPage)=>void;reject:(error:Error)=>void}>();
 function disposePreviewWorker(){
+  clearDeferredProbe();
   workerActive=false;finishWorkerProbe();previousEdit=undefined;
   previewPanel.dataset.layoutEngine='service';
   warmLayoutRunning=undefined;warmLayoutPending=undefined;overflowTrial=undefined;
@@ -7506,6 +7561,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
   const stale=()=>!current()&&(workerActive||waitingPaperField!==undefined||
     !samePaperEdit());
   clearPreviewIssue();issuePreviewId=undefined;
+  clearDeferredProbe();
   const request=new AbortController();pendingPreview=request;
   let opening:Worker|undefined,canResume=false;
   const takeOpening=()=>{
@@ -7553,7 +7609,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       const fonts=data.workerFonts;
       if(opening&&data.engineVersion===__FLOWDOC_WORKER_CORE_VERSION__&&fonts?.length&&fonts.every(f=>browserFont(f))){
         try{
-          const worker=opening,hold=eligibleWorkerTrial(trial);
+          const worker=opening,hold=eligibleWorkerTrial(trial)&&tableProbeMode(draft.definition,trial)!=='service';
           worker.onmessage=({data:message})=>{
             if(opening!==worker)return;
             if(message.kind!=='visible-page'||message.index!==0||message.revision!==revision||
@@ -8026,6 +8082,7 @@ function changeMode(mode:'define'|'preview') {
     const sheets=toPreview?previewSheets():buildSheets();
     if(restorePaperAnchor(target,sheets,pendingPaperAnchor))pendingPaperAnchor=undefined;
   }
+  if(!toPreview)clearDeferredProbe();
   if(!toPreview&&(pendingPreview||previewWorker)){
     cancelPreview();refreshPreview.disabled=false;
     if(!benchmark)previewStatus.textContent='กำลังรอเปิดกระดาษทดลอง';

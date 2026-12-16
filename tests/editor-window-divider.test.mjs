@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
 const result=await build({stdin:{contents:"export * from './src/editor-window-divider.ts';export * from './src/editor-structure.ts';",
   resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm'});
@@ -128,6 +130,77 @@ function outlines({nodes,table}){
     node:nodes[key],children:nodes[key].childIds.map(k=>({node:nodes[k],type:nodes[k].type}))
   }))}));
 }
+
+test('digit advances are specific to the inspected upright FlowDocLab assets',()=>{
+  const css=readFileSync('src/phase1-editor.css','utf8');
+  for(const [weight,hash] of [
+    [300,'d6b2e60fb81aa933aaf61564e41732a5ab2cdcaafffac5242ea72cbc1f9e2722'],
+    [400,'b8150084e25734e6f31696c57ff009f5564efa09d295848b717d9e2328c0311d']
+  ]){
+    const file='/font-'+weight+'.ttf';
+    assert.ok(css.includes("@font-face{font-family:FlowDocLab;src:url('"+file+"') format('truetype');font-weight:"+weight+"}"));
+    assert.equal(createHash('sha256').update(readFileSync('public'+file)).digest('hex'),hash);
+  }
+});
+
+test('large literal tracks reuse only certified digit widths, retaining exact bounds and per-cell maxima',async()=>{
+  const lib=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64')+'#digits');
+  const before=globalThis.document,css=globalThis.CSS;
+  let family='"Sarabun"',fallback=true,advance=55;
+  const calls=[],face={family:'FlowDocLab',weight:'400',style:'normal',status:'loaded'};
+  const fonts=[face];fonts.status='loaded';fonts.addEventListener=()=>{};
+  const assignments=[];
+  const canvas={set font(v){this.family=v;assignments.push(v);},get font(){return this.family;},measureText(t){
+    calls.push(t);
+    const width=t.length*(fallback&&this.font.endsWith('monospace')?60:advance);
+    return {width,actualBoundingBoxLeft:0,actualBoundingBoxRight:!fallback&&t==='8888'?1200:width};
+  }};
+  try{
+    globalThis.CSS={escape:s=>s};
+    globalThis.document={fonts,createElement:()=>({getContext:()=>canvas}),documentElement:{style:{getPropertyValue:()=>family}}};
+    for(const weight of [300,400]){
+      face.weight=String(weight);advance=weight===400?55:54.5;
+      const fixture=sample(5000),{def,nodes,table}=fixture;
+      def.styles.body.font={releaseId:'release',weight};
+      for(let i=0;i<5000;i++){
+        nodes['pa'+i].children[0].text='สินค้า '+i;
+        nodes['pb'+i].children[0].text=String(2*i);
+      }
+      nodes.pa4999.children[0].text='สินค้า 000009';
+      nodes.pb4999.children[0].text='000007';
+      calls.length=assignments.length=0;
+      lib.registerWindowTable(def,at,table,lib.windowTextIndex(table,outlines(fixture)));
+      const scan=lib.measureWindowPair(def,at,0);
+      let step=scan.next();while(!step.done)step=scan.next();
+      assert.ok(calls.length<35,calls.length);
+      assert.ok(assignments.length<=3,assignments.length);
+      const copy=structuredClone(def),frag=copy.sections[0].source.fragment;
+      const expected=lib.tableDividerLimits(frag.nodes.t,frag,0,{definition:copy,at});
+      assert.deepEqual(step.value,{min:expected.min,max:expected.max});
+      fallback=false;lib.invalidateTextWidths();
+      const rescan=lib.measureWindowPair(def,at,0,1);
+      let result=rescan.next();while(!result.done)result=rescan.next();
+      assert.equal(result.value.max,1-104/360);
+      fallback=true;lib.invalidateTextWidths();
+    }
+    // A local face can match the bundled width on a single digit yet shape
+    // longer sequences differently. Unknown and loading faces also fail closed.
+    for(const mode of ['local','other','loading','duplicate','italic','different','short']){
+      fallback=false;family=mode==='other'?'"Other"':'"Sarabun"';
+      face.status=mode==='loading'?'loading':'loaded';
+      if(mode==='duplicate')fonts.push(face);
+      const {def}=sample();def.styles.body.font={weight:400,releaseId:'release',style:mode==='italic'?'italic':'normal'};
+      if(mode==='different'){family='';advance=52;}
+      else advance=55;
+      const width=lib.windowLiteralMinimum(def,'body',mode==='short'?64:500);
+      width('1111');assert.equal(width('8888'),104,mode);
+      if(mode==='duplicate')fonts.pop();
+    }
+  }finally{
+    if(before===undefined)delete globalThis.document;else globalThis.document=before;
+    if(css===undefined)delete globalThis.CSS;else globalThis.CSS=css;
+  }
+});
 
 test('both cold directions use the eligibility index without fetching rows, including a wider offscreen number',async()=>{
   const lib=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64')+'#indexed');

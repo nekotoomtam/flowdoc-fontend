@@ -822,7 +822,7 @@ type WidthStyle={fontSize?:Length;fontFamilyKey?:string;fontWeight?:string;fontS
   font?:{releaseId?:string;weight?:number;style?:string}};
 // Exists only while measuring windowed body cells. The generator is discarded
 // on a font revision, edit, cancellation or change of drag direction.
-type LiteralScan={style?:WidthStyle;size?:number;font?:string;labels:Map<string,number>};
+type LiteralScan={style?:WidthStyle;size?:number;font?:string;labels:Map<string,number>;digits?:(text:string)=>number};
 export function windowWidthContext(definition:Definition,at:Ref):WidthContext{
   return {definition,at,scan:{labels:new Map()}};
 }
@@ -874,8 +874,54 @@ function measurementFont(def:Definition,style?:WidthStyle,override?:InlineStyle)
   return slant+' '+weight+' 100px '+(family?family+', ':'')+'FlowDocLab, sans-serif';
 }
 
+// The two bundled, upright FlowDocLab faces have constant ASCII digit
+// advances, no overhang and no default pair adjustments for decimal runs.
+// The asset test pins their bytes. A local Sarabun can precede FlowDocLab:
+// changing only the fallback must change EVERY digit or we cannot use it.
+function bundledDigitAdvance(def:Definition,font:string){
+  if(typeof document==='undefined'||document.fonts?.status!=='loaded'||!document.fonts.forEach)return;
+  const face=/^normal (300|400|normal) 100px ("Sarabun", )?FlowDocLab, sans-serif$/.exec(font);
+  if(!face)return;
+  const weight=face[1]==='normal'?'400':face[1];
+  let matches=0,loaded=false;
+  document.fonts.forEach(f=>{
+    if(f.family==='FlowDocLab'&&f.weight===weight&&f.style==='normal'){
+      matches++;
+      loaded=f.status==='loaded';
+    }
+  });
+  if(matches!==1||!loaded)return;
+  const advance=weight==='400'?55:54.5;
+  // Batch by face so probing ten digits costs at most two font switches.
+  if(face[2]){
+    const alternate=font.replace('FlowDocLab, sans-serif','monospace');
+    for(const digit of '0123456789')if(measureWord(def,digit,alternate,1)===advance/100)return;
+  }
+  for(const digit of '0123456789')if(measureWord(def,digit,font,1)!==advance/100)return;
+  return advance;
+}
+
+function indexedDigits(def:Definition,font:string,size:number){
+  let advance:number|undefined,checked=false;
+  const widths:number[]=[];
+  return (text:string)=>{
+    if(text.length>6)return measureWord(def,text,font,size);
+    if(!checked){
+      advance=bundledDigitAdvance(def,font);
+      checked=true;
+    }
+    if(!advance)return measureWord(def,text,font,size);
+    const n=text.length;
+    if(widths[n]!==undefined)return widths[n];
+    // Keep the actual canvas result (including ink and rounding) per length.
+    const units=measureWord(def,text,font,1);
+    if(units!==advance*n/100)advance=undefined;
+    return widths[n]=units*size;
+  };
+}
+
 function scannedLiteralWidth(def:Definition,scan:LiteralScan,font:string,size:number,value:string){
-  if(/^[0-9]+$/.test(value))return measureWord(def,value,font,size);
+  if(/^[0-9]+$/.test(value))return scan.digits?scan.digits(value):measureWord(def,value,font,size);
   // A plain space separates the word label from a final decimal token.
   // Keep joined IDs, signs, decimal points, NBSP and punctuation intact.
   const serial=/^([a-zA-Z\u0e01-\u0e3a\u0e40-\u0e4e ]+) ([0-9]+)$/.exec(value);
@@ -888,18 +934,20 @@ function scannedLiteralWidth(def:Definition,scan:LiteralScan,font:string,size:nu
     }
     if(scan.labels.size<256&&label.length<=160)scan.labels.set(label,width);
   }
-  // Measure the entire number: even equal-length strings can shape differently.
-  return serial?Math.max(width,measureWord(def,serial[2],font,size)):width;
+  if(!serial)return width;
+  return Math.max(width,scan.digits?scan.digits(serial[2]):measureWord(def,serial[2],font,size));
 }
 
 // The index accepts one unstyled literal per cell, with the same resolved
 // style and default insets throughout the track. Resolve the face only on drag.
 export const plainWindowFloor=2*defaultCellPadding+editableWidthStep;
-export function windowLiteralMinimum(def:Definition,styleId:string){
+export function windowLiteralMinimum(def:Definition,styleId:string,runs:number){
   const style=def.styles[styleId] as WidthStyle|undefined;
   const size=widthPoints(style?.fontSize,0);
   if(size<=0)return ()=>plainWindowFloor;
   const font=measurementFont(def,style),scan:LiteralScan={labels:new Map()};
+  // Avoid probing up to twenty glyphs on small or already folded columns.
+  if(runs>=128)scan.digits=indexedDigits(def,font,size);
   return (text:string)=>{
     const width=scannedLiteralWidth(def,scan,font,size,text);
     return 2*defaultCellPadding+Math.max(editableWidthStep,Math.ceil(width*100)/100);

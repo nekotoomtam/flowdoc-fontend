@@ -174,7 +174,7 @@ export function* measureWindowPair(definition:Definition,at:Ref,left:number,shri
   for(const [col,track] of missing){
     const column=entry.columns?.[col];
     if(!column)continue;
-    const minimum=windowLiteralMinimum(definition,column.style);
+    const minimum=windowLiteralMinimum(definition,column.style,column.runs.length);
     let i=0,count=0;
     for(const run of column.runs){
       const value=minimum(typeof run==='string'?run:run.text);

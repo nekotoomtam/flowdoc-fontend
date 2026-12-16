@@ -1,6 +1,6 @@
 {
   "coreVersion": "0.6.1",
-  "coreCommit": "219ea751def6c497b013b0d3c44e8c777e62439e",
+  "coreCommit": "837a2024ab8274a25ab371b0b78e84039bb3aefd",
   "sources": {
     "native/Cargo.lock": "21acfab734129b40a2dd1e3ffa9207fd9129e3bfe01ec2a2badc102ede9e5be8",
     "native/Cargo.toml": "e88bb89b65ddaf76d8efd4c82dc94c272badb185409ab881e5e279c6d5203a2c",
@@ -11,8 +11,9 @@
     "src/binding/expansionBudget.ts": "2c927ff184542342795b21dc9f2f89608ba1055ddcd4126d999842ec7a79f4bd",
     "src/binding/expansionSteps.ts": "bc615923d0a9fcba459a500ab00f888486dd3311589ff80afe2eb5b85791a893",
     "src/binding/numberDisplay.ts": "5b21644636eb7ade59af53fc004dad7e700755bb9e0af251a4d6f937baf9a72c",
-    "src/browser/composePreview.ts": "98cc04832889829711c71db3c2447e6bb3e204ae40a048e05a1a43a23033f38f",
-    "src/browser/preview.ts": "8707e2881e9b0fd2a9ecff2494ca854c82329af23f64bd8f676edf5c29bb002d",
+    "src/browser/composePreview.ts": "b4bf188cba4070422f69ff5db7d5c7886b19105fd631c0835f903279d0903bbf",
+    "src/browser/preview.ts": "c6afacb36e7b70497c2990b15204e4e8f7e684d06deedbe09f5f27b23f344ce8",
+    "src/browser/tablePreview.ts": "167c91a41571e5176f8b31bc3cdc78f97cd067bac77fffbe242d2725971a8913",
     "src/composition/columnGeometry.ts": "1a1733d74717f14f9464fd03ec67d2dbc2f6e74f798f429e7051fd9a14cb3b72",
     "src/composition/columnRules.ts": "f3fd63072dded92debe2fd9891fb3d21252dbc001da99f43c5cc982caac03fcb",
     "src/composition/composeDocument.ts": "2fa9072924b67f0475ebd575046dfe9428449a7360f1ac1dd74e381f44058251",
@@ -42,9 +43,9 @@
     "src/fonts/types.ts": "cb985d55fa24fe567fa1db7896fb13a4d636cc3cfd31ae90ffdf7e668e2554d2",
     "src/fonts/validateSelection.ts": "0c1dc7024f02a26ab2a092584eb78f76b637c5f6e891afa1000af157ebc24bf3",
     "src/layout/bodyColumns.ts": "a9df93de346d4e27f3f5eb407509aea29df62b8fe25ff49033d2d35df114b34e",
-    "src/layout/browserLayoutCache.ts": "85c1766564c420384c6a202e32b146ca8e30ddc37d9ac57e57a8241abacebe81",
-    "src/layout/cellTableFlow.ts": "1390777e6af7b32c9da1c9a4574eee7ea9935ce9fcc53cc60fe0039f1aabb5c8",
-    "src/layout/documentFlow.ts": "53dfb70358a9fce73cd9bc313de333784ccf1223daaee3dc4c3a53e3cc65a5ac",
+    "src/layout/browserLayoutCache.ts": "791da055cc3fe381c489f24086d523bb8928de0de5d92be5ef067b7112bb9d70",
+    "src/layout/cellTableFlow.ts": "43f9b04fbdf408cd525267f1adf4f001983a84b03fe5721574658d1e6124826a",
+    "src/layout/documentFlow.ts": "8fb45483326743ea46f4ccea25d960622639d6a05389acabea4ef105a5010f61",
     "src/layout/fillContentsNumbers.ts": "ba8e5fe50d4885daf8f4d458cb343877e4ad98cc9e14f059377accb62b496367",
     "src/layout/fillPageFields.ts": "6c16b1cd408885e624db063686897d79c47206aae2e2453f1496ad2ad494779d",
     "src/layout/fixedTextBlock.ts": "ebbce0facd4d01d1b415791321684927d7b02b7d15efae56eeaf9c79544d2ec6",
@@ -87,7 +88,7 @@
     "public/worker-engine/SARABUN-OFL.txt": "9f8ab1944680acbce79ca9abffa1be4ef3a89213ce84368971ae48706a88089d"
   },
   "artifacts": {
-    "core.mjs": "f50ec9eae573e791eab735e9769b497bc7e44c6b36bf6bf9075e77bbab749f1f",
+    "core.mjs": "10574270271f4623b35fbd17d0302fcc3e99c6101a0b56d8798d5191f3bcd8f4",
     "flowdoc_text_engine.js": "d7048638cd42a89b1f978f15e9f9007345298ca0b99f6b719b31938f6d07000c",
     "flowdoc_text_engine_bg.wasm": "51f079d375eda6cb4d7049ca8fde527efa64ae0d1255f203c7a99ee82594dd8e",
     "outlines.json": "cb595b09ea6c6fb949f637242eb3eacd74eb29318c1d0a00f4767a325a6d8377",

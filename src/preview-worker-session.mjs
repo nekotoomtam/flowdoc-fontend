@@ -45,7 +45,8 @@ export function createPreviewSession({draft,fonts},ops){
   async function layout({revision,trial}){
     const started=performance.now(),asset=await assets;
     signal.throwIfAborted();
-    layoutCache??=asset.core.createBrowserLayoutCache();
+    // The font runtime and read-only drawings belong to this open draft.
+    layoutCache??=asset.core.createBrowserLayoutCache({reusePages:true});
     const {cache,engineMs,editing}=samePreviewInput(lastComplete?.trial,trial)
       ?{cache:lastComplete,engineMs:0}
       :await ops.compute({draft,revision,trial,asset,previous:lastComplete,layoutCache,signal,send});

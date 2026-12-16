@@ -1,4 +1,4 @@
-import {sealedPage,visibleDraft} from './preview-first-page.mjs';
+import {matchesOpening,sealedPage,visibleDraft} from './preview-first-page.mjs';
 import {markBlankDates,markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview-bindings.mjs';
 import {previewCommandBindingIdentity,projectTrialPage,trialFocusPage} from '../scripts/trial-preview-projection.mjs';
 import {createPreviewSession} from './preview-worker-session.mjs';
@@ -17,19 +17,26 @@ async function fetchAsset(path){
 async function loadAssets(fontBindings){
   const root=new URL('/worker-engine/',self.location.origin);
   const coreUrl=new URL('core.mjs',root).href,wasmUrl=new URL('flowdoc_text_engine.js',root).href;
-  const [core,wasm,outlines]=await Promise.all([
-    import(/* @vite-ignore */ coreUrl),import(/* @vite-ignore */ wasmUrl),
+  // Fetch only verified bundle paths, in parallel with Core and WASM.
+  const [core,wasm,outlines,files]=await Promise.all([
+    import(/* @vite-ignore */ coreUrl),
+    import(/* @vite-ignore */ wasmUrl).then(async module=>{
+      await module.default({module_or_path:new URL('flowdoc_text_engine_bg.wasm',root)});
+      return module;
+    }),
     fetchAsset(new URL('outlines.json',root)).then(r=>r.json()),
+    Promise.all(fontBindings.map(async face=>{
+      const binding=browserFont(face);
+      if(!binding)throw Error('Font outside the browser bundle');
+      const bytes=await fetchAsset(binding.path).then(r=>r.arrayBuffer());
+      if(await digest(bytes)!==binding.sha256)throw Error('Browser font digest mismatch');
+      return {binding,bytes};
+    })),
   ]);
-  await wasm.default({module_or_path:new URL('flowdoc_text_engine_bg.wasm',root)});
-  const fonts=await Promise.all(fontBindings.map(async face=>{
-    const binding=browserFont(face);
-    if(!binding||!outlines[binding.key])throw Error('Font outside the browser bundle');
-    const {id,path,sha256,key,selection}=binding;
-    const bytes=await fetchAsset(path).then(r=>r.arrayBuffer());
-    if(await digest(bytes)!==sha256)throw Error('Browser font digest mismatch');
+  const fonts=files.map(({binding:{id,sha256,key,selection},bytes})=>{
+    if(!outlines[key])throw Error('Missing browser outlines');
     return {id,sha256,selection,bytes:new Uint8Array(bytes),outline:outlines[key]};
-  }));
+  });
   return {core,fonts,compose:core.createBrowserComposer?.()??core.composeDocument,runtime:textRuntime({core,wasm,fonts})};
 }
 function textRuntime({core,wasm,fonts}){
@@ -172,18 +179,18 @@ function watchEditingPage(base,send,revision,trial,definition,document,sample,pa
     },
   };
 }
-async function sendVisible({clip,trial,asset,signal,revision,send}){
+async function visiblePage({clip,trial,asset,signal,revision,cache}){
   if(!clip)return;
   const {core,runtime,fonts}=asset,{definition,index,rows}=clip;
   const sample={docKey:definition.docKey,version:definition.version,data:trial.data,sections:trial.sections};
   const {input,marks}=previewInput(sample,trial.blanks,definition);
-  // Never put a partial template into the full composer, page cache or proof.
+  // Keep the sample outside the full composer and proof. Only exact
+  // measurements and guarded table breaks can cross the two layouts.
   const template={definition,fingerprint:''};
   const document=take(core.composeDocument(template,take(core.prepareGeneration(template,input))));
   markBlankRuns(document,marks);
   const table=document.rootIds.map(id=>document.nodes[id]).find(n=>n.type==='table');
   if(!table)return;
-  const cache=core.createBrowserLayoutCache();
   const draw=await core.layoutBrowserPreview(document,runtime,undefined,signal,cache);
   if(!sealedPage(draw,cache,table.id,clip))return;
   const bindings=trialBindings(definition,document,sample,draw);
@@ -196,19 +203,27 @@ async function sendVisible({clip,trial,asset,signal,revision,send}){
     if(!local.has(edit.next))delete edit.next;
     if(!local.has(edit.previous))delete edit.previous;
   }
-  send({kind:'visible-page',revision,index,rows,page});
+  return {kind:'visible-page',revision,index,rows,page};
 }
-async function visibleOnly({clip,fonts,trial,revision}){
+
+let opening;
+async function visibleOnly({clip,fonts,trial,revision,fingerprint,hold}){
   const asset=await loadAssets(fonts);
   try{
-    await sendVisible({clip,asset,trial,revision,signal:new AbortController().signal,send:m=>self.postMessage(m)});
-  }finally{asset.runtime.dispose();}
+    const cache=asset.core.createBrowserLayoutCache({reusePages:true});
+    const page=await visiblePage({clip,asset,trial,revision,cache,signal:new AbortController().signal});
+    if(page&&hold)opening={asset,cache,fonts,revision,fingerprint};
+    self.postMessage(page??{kind:'unavailable'});
+  }finally{
+    if(opening?.asset!==asset)asset.runtime.dispose();
+  }
 }
 
 async function compute({draft,revision,trial,asset,previous,layoutCache,signal,send,visible}){
   if(!previous&&visible){
     try{
-      await sendVisible({clip:visibleDraft(draft.definition,trial),trial,asset,signal,revision,send});
+      const page=await visiblePage({clip:visibleDraft(draft.definition,trial),trial,asset,signal,revision,cache:layoutCache});
+      if(page)send(page);
     }catch{/* A prefix miss must not invalidate a complete layout. */}
     signal.throwIfAborted();
   }
@@ -258,8 +273,19 @@ self.onmessage=({data:message})=>{
   if(message.kind==='visible-only')return visibleOnly(message).catch(()=>self.postMessage({kind:'unavailable'}));
   if(message.kind==='open'){
     session?.close();
+    const warm=matchesOpening(opening,message)?opening:undefined;
+    if(opening&&!warm)opening.asset.runtime.dispose();
+    opening=undefined;
+    // A retry must not certify a sample using cuts left by a failed run.
+    let first=!warm&&message.visible!==false;
     session=createPreviewSession(message,{
-      loadAssets,compute:args=>compute({...args,visible:message.visible!==false}),header,pageKey,projectTrialPage,trialFocusPage,projectedLayoutHash,
+      initialCache:warm?.cache,loadAssets:warm?async()=>warm.asset:loadAssets,
+      compute(args){
+        const visible=first;
+        first=false;
+        return compute({...args,visible});
+      },
+      header,pageKey,projectTrialPage,trialFocusPage,projectedLayoutHash,
       post:message=>self.postMessage(message),
     });
   }else return session?.receive(message);

@@ -8,7 +8,7 @@ export function visibleDraft(definition,trial){
   const section=definition.sections[0],source=section.source;
   const layout=definition.pageLayouts?.[section.pageLayoutId];
   if(source?.kind!=='authored'||source.repeats?.length||source.cellRepeats?.length||
-    source.groups?.length||!layout||Object.keys(layout).some(k=>k!=='page'))return;
+    source.rowGroups?.length||source.groups?.length||section.header||section.footer||!layout||Object.keys(layout).some(k=>k!=='page'))return;
   const fragment=source.fragment,roots=fragment?.rootIds;
   if(!roots?.length||roots.length>24)return;
   const nodes=Object.create(null);
@@ -53,4 +53,11 @@ export function sealedPage(draw,cache,tableId,{index,rows}){
   const cut=cache.previous(tableId)?.cuts[index];
   return Boolean(cut&&cut.requiredRows<=rows&&draw.pages[index+1]&&
     !draw.pages[index].commands.some(c=>c.id.startsWith('system-page-')));
+}
+
+// This handoff is local to a single dedicated Worker. Even an exact match
+// only transfers native assets and keyed measurements, never a page or proof.
+export function matchesOpening(opening,{draft,fonts,resume}){
+  return Boolean(resume&&opening&&draft.fingerprint&&opening.fingerprint===draft.fingerprint&&
+    opening.revision===draft.revision&&JSON.stringify(opening.fonts)===JSON.stringify(fonts));
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {visibleDraft,sealedPage} from '../src/preview-first-page.mjs';
+import {matchesOpening,visibleDraft,sealedPage} from '../src/preview-first-page.mjs';
 
 function example(){
   const table={type:'table',props:{},columns:[{}],rowIds:[]};
@@ -30,6 +30,7 @@ test('opening reads bounded rows without mutating the original or cloning its ta
 test('complex layout, inputs and small documents stay on the complete path',()=>{
   for(const change of [x=>x.table.rowIds.length=80,x=>x.table.props.headerRowCount=1,
     x=>x.table.rowGroups=[{}],x=>x.nodes.c0.props.rowSpan=2,x=>x.source.repeats=[{}],
+    x=>x.source.rowGroups=[{}],x=>x.definition.sections[0].header={},x=>x.definition.sections[0].footer={},
     x=>x.definition.pageLayouts.p.footer={},x=>x.trial.images=[{}],x=>x.trial.focus={},
     x=>x.nodes.b1.children=[{type:'page-field'}]]){
     const x=example();change(x);
@@ -46,4 +47,17 @@ test('never publish a sample end, an unproven cut or a system page total',()=>{
   cut.requiredRows=49;assert.equal(sealed(),false);
   cut.requiredRows=48;draw.pages[0].commands=[{id:'system-page-0'}];
   assert.equal(sealed(),false);
+});
+
+test('only the same saved revision with the same ordered faces can resume an opening',()=>{
+  const fonts=[{faceId:'A',sha256:'1'},{faceId:'B',sha256:'2'}];
+  const draft={revision:3,fingerprint:'current'};
+  const opening={...draft,fonts};
+  const request={draft,fonts:structuredClone(fonts),resume:true};
+  assert.equal(matchesOpening(opening,request),true);
+  for(const patch of [{draft:{...draft,revision:4}},{draft:{...draft,fingerprint:'stale'}},
+    {fonts:[...fonts].reverse()},{fonts:[fonts[0],{...fonts[1],sha256:'3'}]},{resume:false}]){
+    assert.equal(matchesOpening(opening,{...request,...patch}),false);
+  }
+  assert.equal(matchesOpening(undefined,request),false);
 });

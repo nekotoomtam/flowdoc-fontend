@@ -30,7 +30,7 @@ export function createPreviewSession({draft,fonts},ops){
   const send=message=>{if(!signal.aborted)ops.post(message);};
   const assets=ops.loadAssets(fonts);
   void assets.catch(()=>{}); // Layout reports a load failure to the existing Service fallback.
-  let lastComplete,layoutCache,running;
+  let lastComplete,layoutCache=ops.initialCache,running;
   const runs=new Map(),knownPages=new Set();
   function remember(index){
     knownPages.delete(index);

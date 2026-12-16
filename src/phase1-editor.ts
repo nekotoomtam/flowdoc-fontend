@@ -16,6 +16,7 @@ import {newTableWidth,paperTableMetrics,warmWindowFonts} from './editor-structur
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
 import {editedWindowCell,registerWindowTable,resizeWindowPair,transferRootOrder,windowGrid,windowTextIndex} from './editor-window-divider';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
+import {droppedTop} from './editor-drag-edge';
 import {mountRowGrips} from './editor-table-rows';
 import {attachPaperFind,type PaperTextHit} from './editor-paper-find';
 import {PaperWindows,inUse,rowThreshold,windowRows} from './editor-paper-window';
@@ -1312,10 +1313,17 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
               !paper.matches('[data-placing-cell],[data-moving-node]')&&!block.lastElementChild?.matches('[data-sizing],[data-dividing]')
               ?draft.definition:undefined,
             begin:()=>{clearPaperHover();closePaperContext();},
-            move:(from,to)=>{
+            move:(from,to,line)=>{
               const rows=item.node!.rowIds!;
               if(!canUsePaperCommands()||!finishPaperLiteral(true))return;
+              const before=draft.definition;
               tryStage({kind:'reorder',at:{...item.ref,nodeId:rows[from]},delta:to>from?1:-1,targetId:rows[to]});
+              if(!range||before===draft.definition||selection?.ref.nodeId!==rows[from])return;
+              const moved=paperNodes.get(selection)?.closest('tr');
+              if(!moved)return;
+              paperWindows?.ensure(selection,true);
+              alignPaperDrop(moved,line,to>from);
+              paperWindows?.paint();
             },
           });
         }
@@ -1690,10 +1698,14 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           },
           begin:()=>{clearPaperHover();closePaperContext();layerTools.classList.add('block-moving');paper.dataset.movingNode='';},
           end:()=>{layerTools.classList.remove('block-moving');delete paper.dataset.movingNode;},
-          commit:(id,{delta,target})=>{
+          commit:(id,{delta,target},line)=>{
             if(!canUsePaperCommands()||!finishPaperLiteral(true))return;
             if(liveHost)closePaperParagraph();
+            const before=draft.definition;
             tryStage({kind:'reorder',at:siblings.get(id)!.ref,delta,targetId:target});
+            if(before===draft.definition||selection?.ref.nodeId!==id)return;
+            const moved=paperNodes.get(selection)?.closest('.definition-body > [data-build-node]');
+            if(moved)alignPaperDrop(moved,line,delta>0);
           }
         });
       }
@@ -1749,6 +1761,11 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
 }
 
 
+function alignPaperDrop(moved:Element,line:number,down:boolean){
+  const rect=moved.getBoundingClientRect(),view=paperViewport.getBoundingClientRect();
+  const correction=rect.top-droppedTop(line,rect.height,down,view);
+  if(Math.abs(correction)>=.5)paperViewport.scrollTop+=correction;
+}
 function scrollWithin(viewport:HTMLElement,target:HTMLElement){
   const box=viewport.getBoundingClientRect(), selected=target.getBoundingClientRect();
   if(selected.left<box.left)viewport.scrollLeft+=selected.left-box.left-8;

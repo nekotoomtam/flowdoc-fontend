@@ -1999,48 +1999,53 @@ function measureSelectedStructure(item:Outline){
   if(!paperAuthoring)ruler.append(label);
   wrapper.append(ruler);
   selected.classList.add('ruler-target');
+  const rowSelected=item.type==='table-row';
+  function configure(){
+    const owner=rowSelected?item.parent:item;
+    const append=q<HTMLButtonElement>('row-append');
+    append.hidden=!owner||(!windowed&&!canAddPlainRows(draft.definition,owner.ref));
+    append.onclick=()=>{if(owner&&canUsePaperCommands())tryStage(independent
+      ?{kind:'paper-table',at:owner.ref,action:'append-row'}:{kind:'node',at:owner.ref,type:'table-row'});};
+    const adjust=q<HTMLButtonElement>('row-measure-edit');
+    adjust.hidden=!rowSelected||!item.node?.cellIds?.length;
+    append.disabled=adjust.disabled=isSaving||hasConflict;
+    tools.hidden=false;
+    tableActions.hidden=!paperAuthoring;
+    tableActions.textContent=rowSelected?'จัดแถว ▾':'จัดตาราง ▾';
+    const column=q<HTMLButtonElement>('table-append-column');
+    column.hidden=!owner||(!windowed&&!canAppendColumn(draft.definition,owner.ref))||
+      (paperAuthoring&&!owner.ref.band&&!owner.ref.formatId&&!independent);
+    column.disabled=isSaving||hasConflict;
+    column.onclick=()=>{if(owner&&canUsePaperCommands())tryStage(independent
+      ?{kind:'paper-table',at:owner.ref,action:'append-column'}:{kind:'table-column',at:owner.ref});};
+    const repeat=q<HTMLButtonElement>('set-row-repeat');
+    const host=item.format??item.sectionRef.current.source;
+    const rule=host.repeats?.find(r=>r.rowTemplateId===item.id);
+    repeat.hidden=!!item.ref.band||!rowSelected||!!rule||!owner||Number((selected as HTMLTableRowElement).dataset.authoredRow)<=Number(owner.node?.props?.headerRowCount??0)||!!host.rowGroups?.some(g=>g.rowTemplateIds.includes(item.id));
+    repeat.onclick=()=>askRowRepeat(item);
+    return rule;
+  }
+  // Bind commands synchronously. For a windowed table the initial observer
+  // notification already measures the new columns before the first paint.
+  const windowRule=windowed?configure():undefined;
   function update(){
     const bounds=selected!.getBoundingClientRect(),base=wrapper!.getBoundingClientRect(),page=sheet!.getBoundingClientRect();
     if(!page.width)return;
+    const mm=structureMillimeters(selected!,sheet!);
     ruler.style.top=(bounds.top-base.top-wrapper!.clientTop)+'px';
     ruler.style.left=(bounds.left-base.left-wrapper!.clientLeft-5)+'px';
     ruler.style.height=bounds.height+'px';
-    const mm=structureMillimeters(selected!,sheet!);
+    const rule=windowed?windowRule:configure();
     label.textContent=(item.type==='table'?'ตาราง':'แถว '+(selected as HTMLTableRowElement).dataset.authoredRow)+' · '+mm.toFixed(1)+' มม.';
-    {
-      const rowSelected=item.type==='table-row';
-      const owner=rowSelected?item.parent:item;
-      const append=q<HTMLButtonElement>('row-append');
-      append.hidden=!owner||(!windowed&&!canAddPlainRows(draft.definition,owner.ref));
-      append.onclick=()=>{if(owner&&canUsePaperCommands())tryStage(independent
-        ?{kind:'paper-table',at:owner.ref,action:'append-row'}:{kind:'node',at:owner.ref,type:'table-row'});};
-      const adjust=q<HTMLButtonElement>('row-measure-edit');
-      adjust.hidden=!rowSelected||!item.node?.cellIds?.length;
-      append.disabled=adjust.disabled=isSaving||hasConflict;
-      tools.hidden=false;
-      tableActions.hidden=!paperAuthoring;
-      tableActions.textContent=rowSelected?'จัดแถว ▾':'จัดตาราง ▾';
-      tableActions.title=label.textContent;
-      const column=q<HTMLButtonElement>('table-append-column');
-      column.hidden=!owner||(!windowed&&!canAppendColumn(draft.definition,owner.ref))||
-        (paperAuthoring&&!owner.ref.band&&!owner.ref.formatId&&!independent);
-      column.disabled=isSaving||hasConflict;
-      column.onclick=()=>{if(owner&&canUsePaperCommands())tryStage(independent
-        ?{kind:'paper-table',at:owner.ref,action:'append-column'}:{kind:'table-column',at:owner.ref});};
-      const repeat=q<HTMLButtonElement>('set-row-repeat');
-      const host=item.format??item.sectionRef.current.source;
-      const rule=host.repeats?.find(r=>r.rowTemplateId===item.id);
-      repeat.hidden=!!item.ref.band||!rowSelected||!!rule||!owner||Number((selected as HTMLTableRowElement).dataset.authoredRow)<=Number(owner.node?.props?.headerRowCount??0)||!!host.rowGroups?.some(g=>g.rowTemplateIds.includes(item.id));
-      repeat.onclick=()=>askRowRepeat(item);
-      const prior=lastRowAdjustment;
-      const comparison=prior?.definition===draft.definition&&prior.key===refKey(item.ref);
-      q('row-measure-result').textContent=(rowSelected?'แถว '+(selected as HTMLTableRowElement).dataset.authoredRow:'ตาราง')+
-        (comparison?' · ก่อนปรับ '+prior.before.toFixed(1)+' มม. → หลังปรับ ':' · สูง ')+mm.toFixed(1)+' มม.'+(rule?' · วนตาม '+rule.source?.key+'[]':'');
-    }
+    tableActions.title=label.textContent;
+    const prior=lastRowAdjustment;
+    const comparison=prior?.definition===draft.definition&&prior.key===refKey(item.ref);
+    q('row-measure-result').textContent=(rowSelected?'แถว '+(selected as HTMLTableRowElement).dataset.authoredRow:'ตาราง')+
+      (comparison?' · ก่อนปรับ '+prior.before.toFixed(1)+' มม. → หลังปรับ ':' · สูง ')+mm.toFixed(1)+' มม.'+(rule?' · วนตาม '+rule.source?.key+'[]':'');
   }
   const observer=new ResizeObserver(update);
   for(const node of [sheet,wrapper,table,...(table.hasAttribute('data-windowed')?[selected]:table.rows)])observer.observe(node);
-  update();
+  if(!windowed)update();
   stopStructureRuler=()=>{
     tools.removeEventListener('beforetoggle',openWidths);
     observer.disconnect();selected.classList.remove('ruler-target');ruler.remove();
@@ -2776,12 +2781,16 @@ function stagePaperChange(definition:Definition,at:Ref,action:string,recordUndo:
 
   const started=performance.now();
   if(recordUndo)rememberStructureEdit();
+  // Destroying a focused paragraph can read its layout. Do that before
+  // projecting new columns so selection does not flush a half-updated table.
+  const windowDivider=action==='table-divider'&&windowGrid(definition,at);
+  if(windowDivider&&liveRef)closePaperParagraph();
   cancelPreview();
   clearPaperHover();
   clearParagraphCopies();
   clearTimeout(typedMeasurementTimer);
   clearColumnEdges?.();clearColumnEdges=undefined;
-  if(action==='table-divider'&&windowGrid(definition,at))
+  if(windowDivider)
     refreshStylePanel.preserveUsage(draft.definition,definition);
   draft={...draft,definition};
   editedOutlineSections.add(section.id);

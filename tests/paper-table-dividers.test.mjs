@@ -8,10 +8,19 @@ test('plain tables expose one pointer target per shared boundary without scannin
   const previous=globalThis.document;
   try{
     const strips=[],events=[];
-    globalThis.document={createElement:()=>({dataset:{},style:{},setAttribute(){}})};
+    globalThis.document={
+      createElement:tag=>({tag,dataset:{},style:{},setAttribute(){},append(child){this.child=child;}}),
+      createTextNode:data=>({data})
+    };
     const layer={append:s=>strips.push(s),addEventListener:name=>events.push(name)};
     addDividerTargets(layer,{},[40,60,100],()=>assert.fail('no eager lookup'),()=>assert.fail('no eager commit'));
     assert.deepEqual(strips.map(s=>[s.dataset.divider,s.style.left]),[['0','20%'],['1','50%']]);
+    for(const edge of strips){
+      assert.equal(edge.child.tag,'output');
+      assert.equal(edge.child.style.display,'none');
+      assert.equal(edge.child.child.data,'');
+    }
+    assert.notEqual(strips[0].child,strips[1].child);
     assert.ok(!events.includes('pointermove'));
   }finally{
     if(previous===undefined)delete globalThis.document;

@@ -109,11 +109,15 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     }
     deferred=false;close();localRows.clear();
     const focus=layer.contains(document.activeElement)?(document.activeElement as HTMLElement).dataset.slot:undefined;
-    layer.replaceChildren(menu);
-    if(!hooks.enabled()||!paper.getClientRects().length||paper.hasAttribute('data-moving-node'))return;
+    if(!hooks.enabled()||!paper.getClientRects().length||paper.hasAttribute('data-moving-node')){
+      layer.replaceChildren(menu);
+      return;
+    }
+    // Leave the old, out-of-flow slots mounted until the new geometry is
+    // ready. Removing them before reading cell boxes forces a style flush.
     const view=viewport.getBoundingClientRect();
-    Object.assign(layer.style,{left:view.left+'px',top:view.top+'px',width:viewport.clientWidth+'px',height:viewport.clientHeight+'px'});
-    layer.dataset.mode=mode?.method??'idle';
+    const width=viewport.clientWidth,height=viewport.clientHeight;
+    const insets:[HTMLElement,boolean][]=[];
     const fragment=document.createDocumentFragment();
     let first:HTMLButtonElement|undefined,restore:HTMLButtonElement|undefined;
     const active=mode;
@@ -127,7 +131,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
       const ids=children.map(node=>node.dataset.buildNode!);
       const styles=getComputedStyle(owner),inset=(n:string)=>parseFloat(n)||0;
       const left=Math.max(2,box.left-view.left+owner.clientLeft+inset(styles.paddingLeft));
-      const right=Math.min(viewport.clientWidth-2,box.right-view.left-inset(styles.paddingRight));
+      const right=Math.min(width-2,box.right-view.left-inset(styles.paddingRight));
       const nested=owner.matches('td,[data-body-column]');
       const vertical=active?.tool==='column';
       const scope=owner.hasAttribute('data-body-column')?'คอลัมน์ '+(Array.from(owner.parentElement!.children).filter(n=>n.hasAttribute('data-body-column')).indexOf(owner)+1):
@@ -143,7 +147,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
         const spot:Spot={owner,key,position,edge};
         const anchor=children[i]??children.at(-1),bounds=anchor?.getBoundingClientRect();
         const y=target?.y??((vertical?box.top:bounds?(children[i]?bounds.top:bounds.bottom):box.top+owner.clientTop+inset(styles.paddingTop))-view.top);
-        if(!vertical&&(y<0||y>viewport.clientHeight))continue;
+        if(!vertical&&(y<0||y>height))continue;
         if(active?!hooks.allowed(spot,active.tool):!localTools(scope).some(k=>hooks.allowed(spot,k)))continue;
         const name=kinds[anchor?.dataset.kind??'']??'ชิ้นงาน';
         const where=local?'ใน'+scope:edge?(i?'ทางขวาของเซลล์':'ทางซ้ายของเซลล์'):position?(position.side==='before'?'ก่อน':'หลัง')+name:'ที่นี่';
@@ -182,7 +186,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
         if(!vertical&&!nested&&left<31)row.classList.add('inset');
         if(!nested&&children[i]?.classList.contains('definition-table')){
           const inset=left<57;
-          children[i].toggleAttribute('data-inset-trigger',inset);
+          insets.push([children[i],inset]);
           row.classList.add('before-table');
           if(inset)row.classList.add('inset');
         }
@@ -197,7 +201,10 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
         row.append(button);fragment.append(row);
       }
     }
-    layer.append(fragment);
+    for(const [table,inset] of insets)table.toggleAttribute('data-inset-trigger',inset);
+    Object.assign(layer.style,{left:view.left+'px',top:view.top+'px',width:width+'px',height:height+'px'});
+    layer.dataset.mode=mode?.method??'idle';
+    layer.replaceChildren(menu,fragment);
     restore?.focus({preventScroll:true});
     return first;
   }

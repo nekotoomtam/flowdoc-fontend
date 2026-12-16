@@ -16,6 +16,13 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
     edge.dataset.divider=String(left);
     edge.setAttribute('aria-hidden','true');
     edge.style.left=offset/total*100+'%';
+    // A child insertion on pointerdown invalidates paper :has() selectors
+    // and schedules a rebuild of every insertion point. Keep this subtree
+    // stable, including the text node. The paper observer also watches hidden.
+    const tip=document.createElement('output');
+    tip.style.display='none';
+    tip.append(document.createTextNode(''));
+    edge.append(tip);
     layer.append(edge);
   }
   layer.addEventListener('pointerdown',event=>{
@@ -40,11 +47,8 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
     if(!box.width||!box.height||!pair)return;
     const origin=event.clientX,id=event.pointerId,initial=widths[left]/pair;
     const start=parseFloat(edge.style.left);
-    const tip=document.createElement('output');
-    // Keep the label node stable. Replacing its children on every move
-    // would schedule a rebuild of the paper's insertion points.
-    const label=document.createTextNode('');
-    tip.append(label);
+    const tip=edge.firstElementChild as HTMLOutputElement;
+    const label=tip.firstChild as Text;
     const listeners=new AbortController(),{signal}=listeners;
     const view=layer.ownerDocument.defaultView!;
     let value=initial,x=origin,released=false,queued=false;
@@ -56,7 +60,7 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
     layer.dataset.dividing='';
     edge.classList.add('dragging');
     tip.style.top=Math.max(0,Math.min(100,(event.clientY-box.top)/box.height*100))+'%';
-    edge.append(tip);
+    tip.style.display='';
     // Preview just the divider. Laying out a 500-row table on every move
     // both moves the pointer target vertically and blocks the next frame.
     function show(next:number){
@@ -77,7 +81,8 @@ export function addDividerTargets(layer:HTMLElement,at:Ref,widths:number[],
       edge.style.left=start+'%';
       edge.classList.remove('dragging');
       delete edge.dataset.atLimit;delete edge.dataset.pending;delete layer.dataset.dividing;
-      tip.remove();
+      tip.style.display='none';
+      label.data='';
     }
     function finish(){
       const fraction=position(x);

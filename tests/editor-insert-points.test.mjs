@@ -3,7 +3,29 @@ import test from 'node:test';
 import {build} from 'esbuild';
 
 const result=await build({entryPoints:['src/editor-insert-points.ts'],bundle:true,platform:'node',format:'esm',loader:{'.css':'empty'},write:false});
-const {gapPosition,popupPosition,localTarget,insideLocal,localTools}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
+const {gapPosition,popupPosition,localTarget,insideLocal,localTools,reconcileSlots}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
+
+test('a divider preserves existing triggers and tab order when a cell returns or scrolls out',()=>{
+  const nodes=[],writes=[];
+  const make=id=>({id,get nextElementSibling(){return nodes[nodes.indexOf(this)+1]??null;},
+    remove(){nodes.splice(nodes.indexOf(this),1);writes.push('-'+id);}});
+  const [menu,a,b,c,d]=['menu','a','b','c','d'].map(make);
+  const layer={insertBefore(node,next){
+    assert.ok(!nodes.includes(node),'surviving triggers must stay mounted');
+    nodes.splice(next===null?nodes.length:nodes.indexOf(next),0,node);
+    writes.push('+'+node.id);
+  }};
+  nodes.push(menu,a,c);
+  reconcileSlots(layer,menu,[a,c]);
+  assert.deepEqual(writes,[]);
+  reconcileSlots(layer,menu,[a,b,c]);
+  assert.deepEqual(nodes,[menu,a,b,c]);
+  reconcileSlots(layer,menu,[b,c,d]);
+  assert.deepEqual(nodes,[menu,b,c,d]);
+  assert.deepEqual(writes,['+b','-a','+d']);
+  reconcileSlots(layer,menu,[]);
+  assert.deepEqual(nodes,[menu]);
+});
 
 test('empty, before, between and after slots use one stable anchor per boundary',()=>{
   assert.equal(gapPosition([],0),undefined);

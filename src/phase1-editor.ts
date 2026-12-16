@@ -2725,6 +2725,7 @@ function tableProjection(section:Section,selected:Outline,action:string){
     else{
       const geometry=sizePaperTable(block,table,columns,node);
       edges.replaceWith(paperTableControls(block,table,item,geometry));
+      if(action==='table-divider')cellAdd?.refreshColumns(table);
     }
   };
 }
@@ -5524,7 +5525,7 @@ replayTable.hidden=true;
 q('structure-pending').after(replayTable);
 function clearTableReplay(){
   undoneTable=undefined;
-  replayTable.hidden=true;
+  if(!replayTable.hidden)replayTable.hidden=true;
 }
 q('undo-structure').addEventListener('click',()=>{
   if(isSaving||hasConflict)return;

@@ -376,5 +376,5 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
   const visibility = new MutationObserver(() => { if (mode && !hooks.enabled()) setMode(); else points.schedule(); });
   visibility.observe(paper, { attributeFilter: ['hidden'] });
   visibility.observe(panel, { attributeFilter: ['inert', 'hidden'] });
-  return { cancel: () => setMode(), refreshGuide, refreshPoints:points.schedule };
+  return { cancel: () => setMode(), refreshGuide, refreshPoints:points.schedule, refreshColumns:points.refreshColumns };
 }

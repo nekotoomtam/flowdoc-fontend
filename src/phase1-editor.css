@@ -689,7 +689,9 @@ body:not(.paper-authoring) #paper.show-guides .node-selected-frame:not(.node-dro
   outline:2px var(--paper-selection-outline,solid) var(--selection-edge);
   outline-offset:var(--paper-selection-offset,-1px)
 }
-#paper .definition-table.node-selected-frame{--paper-selection-offset:2px}
+/* A table's focus ring must not change inherited values in every cell. */
+body:not(.paper-authoring) #paper.show-guides .definition-table.node-selected-frame:not(.node-drop,.node-drag-source),
+body.paper-authoring #paper:not([data-placing-cell]) .definition-table.node-selected-frame:not(.node-drop,.node-drag-source){outline-offset:2px}
 body:not(.paper-authoring) #paper tr.node-selected-frame{--paper-selection-outline:dashed}
 body:not(.paper-authoring) #paper td.node-selected-frame{--paper-selection-outline:none}
 #paper .definition-token.node-selected-frame{--paper-selection-offset:1px}
@@ -1216,7 +1218,7 @@ body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) .editor-revisio
 body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) .editor-revision-row #revision{
   block-size:auto;max-block-size:2.2em;font-size:11px;
 }
-body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) #structure-pending button{
+body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) #structure-pending :is(#undo-structure,#discard-structure){
   min-height:26px;padding:2px 6px;font-size:11px;
 }
 body.unified-paper-view:has(:is(#editor,#preview):not([hidden])) .editor-notices{

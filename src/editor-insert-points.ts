@@ -40,6 +40,36 @@ export function localTools(scope:string){
   return scope?content:choices;
 }
 
+// Remove stale siblings first so a missing target never moves the other
+// buttons. Keep the menu mounted and preserve the paper's tab order.
+export function reconcileSlots(layer:HTMLElement,menu:HTMLElement,rows:HTMLElement[]){
+  const keep=new Set<Element>(rows);
+  for(let row=menu.nextElementSibling;row;){
+    const next:Element|null=row.nextElementSibling;
+    if(!keep.has(row))row.remove();
+    row=next;
+  }
+  let cursor=menu.nextElementSibling;
+  for(const row of rows){
+    if(row===cursor)cursor=row.nextElementSibling;
+    else layer.insertBefore(row,cursor);
+  }
+}
+
+type SlotBox={left:number;top:number;width:number;size?:number;ownerTop?:number;ownerHeight?:number};
+type Slot={row:HTMLElement;button:HTMLButtonElement;spot:Spot;box:SlotBox};
+function placeSlot(slot:Slot,box:SlotBox){
+  const old=slot.box,style=slot.row.style;
+  slot.row.removeAttribute('data-near');
+  if(old.left!==box.left)style.left=box.left+'px';
+  if(old.top!==box.top)style.top=box.top+'px';
+  if(old.width!==box.width)style.width=box.width+'px';
+  if(old.size!==box.size)style.setProperty('--target-size',box.size+'px');
+  if(old.ownerTop!==box.ownerTop)style.setProperty('--owner-top',box.ownerTop+'px');
+  if(old.ownerHeight!==box.ownerHeight)style.setProperty('--owner-height',box.ownerHeight+'px');
+  slot.box=box;
+}
+
 export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
   const viewport=paper.parentElement!;
   const layer=document.createElement('div');
@@ -51,6 +81,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
   layer.append(menu);
   let mode:Mode|undefined,trigger:HTMLButtonElement|undefined,frame=0;
   const localRows=new Map<HTMLElement,DOMRect>();
+  let slots=new Map<string,Slot>(),resized:HTMLTableElement|undefined;
   let menuOwner:HTMLElement|undefined,deferred=false;
   const inside=(node:EventTarget|null)=>node instanceof Node&&layer.contains(node);
   function close(restore=false){
@@ -58,7 +89,8 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     menuOwner=undefined;
     if(deferred){deferred=false;schedule();}
     prior?.setAttribute('aria-expanded','false');
-    menu.hidden=true;menu.replaceChildren();
+    if(!menu.hidden)menu.hidden=true;
+    if(menu.firstChild)menu.replaceChildren();
     if(restore&&prior?.isConnected)prior.focus({preventScroll:true});
   }
   function open(button:HTMLButtonElement,spot:Spot,where:string,scope:string){
@@ -100,6 +132,8 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
   document.addEventListener('focusin',event=>{if(trigger&&!inside(event.target))close();});
   function rebuild(){
     frame=0;
+    const table=resized;
+    resized=undefined;
     // Moving focus from a paragraph to the menu can repaint its text. Keep
     // the open chooser until dismissal, unless its actual owner was removed.
     if(trigger&&!mode&&menuOwner&&paper.contains(menuOwner)&&hooks.enabled()&&
@@ -110,6 +144,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     deferred=false;close();localRows.clear();
     const focus=layer.contains(document.activeElement)?(document.activeElement as HTMLElement).dataset.slot:undefined;
     if(!hooks.enabled()||!paper.getClientRects().length||paper.hasAttribute('data-moving-node')){
+      slots.clear();
       layer.replaceChildren(menu);
       return;
     }
@@ -119,6 +154,12 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     const width=viewport.clientWidth,height=viewport.clientHeight;
     const insets:[HTMLElement,boolean][]=[];
     const fragment=document.createDocumentFragment();
+    const nextSlots=new Map<string,Slot>();
+    const rows:HTMLElement[]=[],updates:[Slot,SlotBox][]=[];
+    // Wrapping can schedule a second pass via ResizeObserver. Reconcile
+    // idle slots on that pass too, but recheck eligibility outside the
+    // width-only commit. Placement modes have their own event handlers.
+    const reuse=!mode&&slots.size>0&&layer.dataset.mode==='idle';
     let first:HTMLButtonElement|undefined,restore:HTMLButtonElement|undefined;
     const active=mode;
     const filter=active?.tool==='column'?'td[data-build-cell]':'[data-add-owner],td[data-build-cell]';
@@ -145,12 +186,36 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
         const edge=vertical?(i===0?'before':'after'):undefined;
         const position=vertical?undefined:gapPosition(ids,i);
         const spot:Spot={owner,key,position,edge};
-        const anchor=children[i]??children.at(-1),bounds=anchor?.getBoundingClientRect();
+        const anchor=children[i]??children.at(-1),bounds=target?undefined:anchor?.getBoundingClientRect();
         const y=target?.y??((vertical?box.top:bounds?(children[i]?bounds.top:bounds.bottom):box.top+owner.clientTop+inset(styles.paddingTop))-view.top);
         if(!vertical&&(y<0||y>height))continue;
-        if(active?!hooks.allowed(spot,active.tool):!localTools(scope).some(k=>hooks.allowed(spot,k)))continue;
+        const geometry={left,top:y,width:right-left,size:target?.size,
+          ownerTop:target?box.top-view.top-y:undefined,ownerHeight:target?box.height:undefined};
+        const id=key+'-'+(position?.anchor??'')+'-'+(position?.side??edge??'empty');
         const name=kinds[anchor?.dataset.kind??'']??'ชิ้นงาน';
         const where=local?'ใน'+scope:edge?(i?'ทางขวาของเซลล์':'ทางซ้ายของเซลล์'):position?(position.side==='before'?'ก่อน':'หลัง')+name:'ที่นี่';
+        const label=active?'วาง'+hooks.label(active.tool)+where+(scope?' · '+scope:''):'เพิ่ม'+where;
+        const beforeTable=!nested&&!!children[i]?.classList.contains('definition-table');
+        const insetSlot=!vertical&&!nested&&left<(beforeTable?57:31);
+        // A divider commit keeps the cell content and insertion rules.
+        // Never transfer a captured spot to a recycled owner or new anchor.
+        const old=reuse?slots.get(id):undefined;
+        const same=old&&old.spot.owner===owner&&old.spot.key===key&&old.button.title===label&&
+          old.spot.position?.anchor===position?.anchor&&old.spot.position?.side===position?.side&&
+          old.row.classList.contains('local')===local&&old.row.classList.contains('before-table')===beforeTable&&
+          old.row.classList.contains('inset')===insetSlot&&old.button.classList.contains('with-caption')===!!target?.caption;
+        const unchangedCell=same&&local&&table?.contains(owner);
+        if(!unchangedCell){
+          const allowed=active?hooks.allowed(spot,active.tool):localTools(scope).some(k=>hooks.allowed(spot,k));
+          if(!allowed)continue;
+        }
+        if(beforeTable)insets.push([children[i],insetSlot]);
+        if(same){
+          nextSlots.set(id,old);rows.push(old.row);updates.push([old,geometry]);
+          if(local)localRows.set(old.row,box);
+          first??=old.button;
+          continue;
+        }
         const row=document.createElement('div');row.className='paper-insert-slot';
         row.dataset.nested=String(nested);row.dataset.last=String(i===ids.length);
         if(vertical){
@@ -158,11 +223,11 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
           Object.assign(row.style,{left:(i?box.right:box.left)-view.left+'px',top:y+'px',height:box.height+'px'});
         }else Object.assign(row.style,{left:left+'px',top:y+'px',width:right-left+'px'});
         const button=document.createElement('button');button.type='button';
-        button.dataset.slot=key+'-'+(position?.anchor??'')+'-'+(position?.side??edge??'empty');
+        button.dataset.slot=id;
         button.textContent='+';button.className='paper-insert-trigger';
-        const label=active?'วาง'+hooks.label(active.tool)+where+(scope?' · '+scope:''):'เพิ่ม'+where;
         button.setAttribute('aria-label',label);button.title=label;
         if(!active){
+          nextSlots.set(id,{row,button,spot,box:geometry});
           button.setAttribute('aria-expanded','false');
           button.onmousedown=event=>event.preventDefault();
           button.onclick=()=>open(button,spot,where,scope);
@@ -183,13 +248,8 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
           button.onclick=()=>{if(mode===active)hooks.commit(spot,active.tool,false);};
           row.onclick=event=>{if(event.target===row)button.click();};
         }
-        if(!vertical&&!nested&&left<31)row.classList.add('inset');
-        if(!nested&&children[i]?.classList.contains('definition-table')){
-          const inset=left<57;
-          insets.push([children[i],inset]);
-          row.classList.add('before-table');
-          if(inset)row.classList.add('inset');
-        }
+        if(insetSlot)row.classList.add('inset');
+        if(beforeTable)row.classList.add('before-table');
         if(active?.tool==='table'){
           const ghost=document.createElement('span');ghost.className='paper-insert-table';
           ghost.setAttribute('aria-hidden','true');
@@ -198,18 +258,30 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
         }
         if(button.dataset.slot===focus)restore=button;
         first??=button;
-        row.append(button);fragment.append(row);
+        row.append(button);
+        if(reuse)rows.push(row);
+        else fragment.append(row);
       }
     }
     for(const [table,inset] of insets)table.toggleAttribute('data-inset-trigger',inset);
     Object.assign(layer.style,{left:view.left+'px',top:view.top+'px',width:width+'px',height:height+'px'});
-    layer.dataset.mode=mode?.method??'idle';
-    layer.replaceChildren(menu,fragment);
+    slots=nextSlots;
+    if(reuse){
+      for(const [slot,box] of updates)placeSlot(slot,box);
+      reconcileSlots(layer,menu,rows);
+    }else{
+      layer.dataset.mode=mode?.method??'idle';
+      layer.replaceChildren(menu,fragment);
+    }
     restore?.focus({preventScroll:true});
     return first;
   }
   function schedule(){
     if(!frame)frame=requestAnimationFrame(rebuild);
+  }
+  function refreshColumns(table:HTMLTableElement){
+    if(!mode&&!trigger)resized=table;
+    schedule();
   }
   function sync(next?:Mode,keyboard=false){
     mode=next;
@@ -230,6 +302,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     });
   }
   function clear(){
+    slots.clear();resized=undefined;
     mode=undefined;close();localRows.clear();layer.replaceChildren(menu);schedule();
   }
   function highlight(top?:number){
@@ -248,5 +321,5 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     }
   },{passive:true});
   viewport.addEventListener('pointerleave',()=>highlight());
-  return {inside,sync,schedule,clear,highlight};
+  return {inside,sync,schedule,clear,highlight,refreshColumns};
 }

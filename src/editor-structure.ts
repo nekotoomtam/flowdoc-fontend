@@ -892,6 +892,20 @@ function scannedLiteralWidth(def:Definition,scan:LiteralScan,font:string,size:nu
   return serial?Math.max(width,measureWord(def,serial[2],font,size)):width;
 }
 
+// The index accepts one unstyled literal per cell, with the same resolved
+// style and default insets throughout the track. Resolve the face only on drag.
+export const plainWindowFloor=2*defaultCellPadding+editableWidthStep;
+export function windowLiteralMinimum(def:Definition,styleId:string){
+  const style=def.styles[styleId] as WidthStyle|undefined;
+  const size=widthPoints(style?.fontSize,0);
+  if(size<=0)return ()=>plainWindowFloor;
+  const font=measurementFont(def,style),scan:LiteralScan={labels:new Map()};
+  return (text:string)=>{
+    const width=scannedLiteralWidth(def,scan,font,size,text);
+    return 2*defaultCellPadding+Math.max(editableWidthStep,Math.ceil(width*100)/100);
+  };
+}
+
 function paragraphContentWidth(ctx:WidthContext,node:DocNode,wholeLine=false){
   const {definition:def,at}=ctx;
   const {section,format}=resolve(def,at),band=at.band?section[at.band]:undefined;

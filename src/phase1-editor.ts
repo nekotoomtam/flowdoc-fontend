@@ -13,7 +13,7 @@ import {mountColumnEdges} from './editor-column-edges';
 import {pickTableSize} from './editor-table-picker';
 import {newTableWidth,paperTableMetrics} from './editor-structure';
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
-import {editedWindowCell,registerWindowTable,resizeWindowPair,windowGrid} from './editor-window-divider';
+import {editedWindowCell,registerWindowTable,resizeWindowPair,windowGrid,windowTextIndex} from './editor-window-divider';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
 import {mountRowGrips} from './editor-table-rows';
 import {PaperWindows,inUse,rowThreshold,windowRows} from './editor-paper-window';
@@ -1270,8 +1270,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         return tr;
       };
       const windowed=paperWindows&&editable&&!focused&&!headers&&!props?.repeatHeaderRows&&!metadata.length&&
-        rows.length>=rowThreshold&&rows.every(row=>row.children.every(cell=>
-          cell.children.every(child=>child.type==='text-block')));
+        rows.length>=rowThreshold?windowTextIndex(item.node!,rows):undefined;
       const style=rows[0]?.children[0]?.children[0]?.node?.props?.textStyleId;
       const line=(draft.definition.styles[style??''] as {lineHeightPt?:number}|undefined)?.lineHeightPt??18;
       const range=windowed?windowRows(paperWindows!,body,{
@@ -1285,7 +1284,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         release:releasePaperSubtree
       }):undefined;
       if(range){
-        registerWindowTable(draft.definition,item.ref,item.node!);
+        registerWindowTable(draft.definition,item.ref,item.node!,windowed);
         // The selected table attaches its keyboard divider controls to the first row.
         paperWindows!.onReveal(item,table,()=>range.ensure(0));
       }else for(let i=0;i<rows.length;i++)body.append(drawRow(i));

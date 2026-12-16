@@ -3,7 +3,7 @@ import test from 'node:test';
 import {build} from 'esbuild';
 const result=await build({stdin:{contents:"export * from './src/editor-window-divider.ts';export * from './src/editor-structure.ts';",
   resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm'});
-const {applyStructureChange,tableDividerLimits,invalidateTextWidths,registerWindowTable,windowGrid,
+const {applyStructureChange,tableDividerLimits,invalidateTextWidths,registerWindowTable,windowGrid,windowTextIndex,
   measureWindowPair,readyWindowLimits,editedWindowCell,resizeWindowPair,windowCellMinimum,windowWidthContext}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
 
 const at={sectionId:'s',nodeId:'t'},pt=value=>({unit:'pt',value});
@@ -122,6 +122,93 @@ function direction(def,shrink,left=0){
   while(!step.done)step=scan.next();
   return step.value;
 }
+
+function outlines({nodes,table}){
+  return table.rowIds.map(id=>({children:nodes[id].cellIds.map(key=>({
+    node:nodes[key],children:nodes[key].childIds.map(k=>({node:nodes[k],type:nodes[k].type}))
+  }))}));
+}
+
+test('both cold directions use the eligibility index without fetching rows, including a wider offscreen number',async()=>{
+  const lib=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64')+'#indexed');
+  const original=globalThis.document;
+  const calls=[];
+  let ink=900;
+  const canvas={measureText(text){
+    calls.push(text);
+    return {width:100,actualBoundingBoxLeft:0,actualBoundingBoxRight:text==='8888'?ink:100};
+  }};
+  try{
+    globalThis.document={createElement:()=>({getContext:()=>canvas}),fonts:{addEventListener:()=>{}}};
+    for(const shrink of [0,1]){
+      const fixture=sample(5000),{def,table,nodes}=fixture;
+      for(let i=0;i<5000;i++){
+        nodes['pa'+i].children[0].text='สินค้า '+(i===4517?'8888':'1111');
+        nodes['pb'+i].children[0].text=i===4517?'8888':'0001';
+      }
+      calls.length=0;ink=900;
+      const index=lib.windowTextIndex(table,outlines(fixture));
+      assert.equal(index.columns[shrink].runs.length,3);
+      lib.registerWindowTable(def,at,table,index);
+      assert.deepEqual(calls,[]);
+      const fragment=def.sections[0].source.fragment;
+      fragment.nodes=new Proxy(nodes,{get(target,key){assert.equal(key,'t');return target[key];}});
+      function measure(){
+        const scan=lib.measureWindowPair(def,at,0,shrink);
+        let step=scan.next();
+        assert.equal(step.done,false);
+        assert.equal(lib.readyWindowLimits(def,at,0,shrink),undefined);
+        while(!step.done)step=scan.next();
+        return step.value;
+      }
+      assert.deepEqual(measure(),shrink?{min:.5,max:1-80/360}:{min:80/360,max:.5});
+      assert.deepEqual(calls,shrink?['0001','8888']:['สินค้า','1111','8888']);
+      ink=1100;lib.invalidateTextWidths();
+      assert.deepEqual(measure(),shrink?{min:.5,max:1-96/360}:{min:96/360,max:.5});
+      assert.equal(lib.resizeWindowPair(def,move(shrink?.49:.51)),undefined);
+    }
+  }finally{
+    if(original===undefined)delete globalThis.document;else globalThis.document=original;
+  }
+});
+
+test('indexed widths agree with a full scan after early edits, tied maxima, shrinking and font changes',()=>{
+  const fixture=sample(513),{def,table,nodes}=fixture;
+  for(let i=0;i<513;i++)nodes['pa'+i].children[0].text='สินค้า '+i;
+  nodes.pb510.children[0].text=nodes.pb511.children[0].text='W'.repeat(15);
+  registerWindowTable(def,at,table,windowTextIndex(table,outlines(fixture)));
+  const early=edit(def,512,'a','W'.repeat(16));
+  compare(early);
+  const first=edit(early,510,'b','n');
+  assert.equal(compare(first),0);
+  const second=edit(first,511,'b','n');
+  assert.equal(compare(second),0);
+  const moved=resizeWindowPair(second,move(.55));
+  assert.deepEqual(moved,applyStructureChange(second,move(.55)));
+  invalidateTextWidths();compare(moved.definition);
+});
+
+test('mixed styles, bindings, outlines and padding retain exact bounds and non-text rows stay unwindowed',()=>{
+  const fixture=sample(),{def,table,nodes}=fixture;
+  def.styles.large={fontSize:pt(18)};
+  nodes.pa63.children[0].textStyleId='large';
+  nodes.pa64.children=[{type:'field-ref',key:'ref',scope:'global'}];
+  nodes.pc5.children[0].styleOverride={bold:true};
+  const index=windowTextIndex(table,outlines(fixture));
+  assert.equal(index.columns[0],undefined);
+  assert.equal(index.columns[1].runs.length,1);
+  assert.equal(index.columns[2],undefined);
+  registerWindowTable(def,at,table,index);
+  compare(def);compare(def,1);
+  nodes.pb52.props.outline=true;
+  assert.equal(windowTextIndex(table,outlines(fixture)).columns,undefined);
+  delete nodes.pb52.props.outline;
+  nodes.c62.props={padding:{left:pt(130)}};
+  registerWindowTable(def,at,table,windowTextIndex(table,outlines(fixture)));
+  assert.equal(direction(def,0),undefined);
+  nodes.pc64.type='image';
+  assert.equal(windowTextIndex(table,outlines(fixture)),undefined);
+});
 
 test('cold drags read text only on the shrinking side and cannot commit in reverse',()=>{
   for(const shrink of [0,1]){

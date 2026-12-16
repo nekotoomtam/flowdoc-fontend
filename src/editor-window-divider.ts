@@ -1,5 +1,5 @@
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
-import {defaultCellPadding,lengthInPoints,refKey,widthFontRevision,windowCellFloor,windowCellMinimum,windowWidthContext,
+import {defaultCellPadding,lengthInPoints,plainWindowFloor,refKey,widthFontRevision,windowCellFloor,windowCellMinimum,windowLiteralMinimum,windowWidthContext,
   type Change,type Definition,type DividerLimits,type DocNode,type Ref} from './editor-structure';
 
 // One max tree per measured track. A smaller replacement must also remove
@@ -20,17 +20,63 @@ class Track {
   }
 }
 
+type LiteralColumn={style:string;runs:(string|{text:string;end:number})[]};
+type TextIndex={columns?:(LiteralColumn|undefined)[]};
+type OutlineRow={children:{node?:DocNode;children:{type:string;node?:DocNode}[]}[]};
+
+// Piggyback on the existing text-only window eligibility walk. Store string
+// references, folding consecutive repeats. No font or layout work at open.
+// undefined means not windowable, {} means use the general divider scan.
+export function windowTextIndex(table:DocNode,rows:OutlineRow[]):TextIndex|undefined{
+  let columns=table.columns?.map(():LiteralColumn|undefined=>({style:'',runs:[]}));
+  if(rows.length!==table.rowIds?.length)columns=undefined;
+  for(let i=0;i<rows.length;i++){
+    const cells=rows[i].children;
+    if(cells.length!==columns?.length)columns=undefined;
+    for(let col=0;col<cells.length;col++){
+      const cell=cells[col],parts=cell.children;
+      if(!parts.every(child=>child.type==='text-block'))return;
+      if(!columns)continue;
+      const p=parts[0]?.node;
+      if(cell.node?.type!=='table-cell'||cell.node.props?.padding||parts.length!==1||
+         p?.type!=='text-block'||p.props?.outline){
+        columns=undefined;
+        continue;
+      }
+      const column=columns[col];
+      if(!column)continue;
+      const literal=p.children?.[0];
+      const style=literal?.textStyleId??p.props?.textStyleId??'';
+      if(p.children?.length!==1||literal?.type!=='text'||literal.styleOverride||i&&column.style!==style){
+        columns[col]=undefined;
+        continue;
+      }
+      column.style=style;
+      const text=literal.text??'',runs=column.runs,last=runs[runs.length-1];
+      if(last===text)runs[runs.length-1]={text,end:i+1};
+      else if(typeof last==='object'&&last.text===text)last.end=i+1;
+      else runs.push(text);
+    }
+  }
+  return {columns};
+}
+
 // Keep a structural floor per track, even for an unmeasured growing side.
 // Only a change in legacy outline geometry can alter it during typing.
-type Entry={table:DocNode;tracks:Map<number,Track>;floors:Map<number,number>;revision:number;checkedPadding:boolean};
+type Entry=TextIndex&{table:DocNode;tracks:Map<number,Track>;floors:Map<number,number>;revision:number;checkedPadding:boolean};
 // Never attach mutable measurement state to a definition, its undo snapshots,
 // or a serialized document. Only explicitly known immutable changes inherit it.
 const active=new WeakMap<Definition,Map<string,Entry>>();
 
 // Called only after plainBodyTable and windowRows have accepted the shape.
-export function registerWindowTable(def:Definition,at:Ref,table:DocNode){
+export function registerWindowTable(def:Definition,at:Ref,table:DocNode,index?:TextIndex){
   const tables=active.get(def)??new Map<string,Entry>();
-  tables.set(refKey(at),{table,tracks:new Map(),floors:new Map(),revision:widthFontRevision(),checkedPadding:false});
+  const floors=new Map<number,number>();
+  const columns=index?.columns;
+  if(columns&&table.columns!.every(c=>c.width&&lengthInPoints(c.width)>2*defaultCellPadding)){
+    for(let i=0;i<columns.length;i++)floors.set(i,plainWindowFloor);
+  }
+  tables.set(refKey(at),{table,columns:floors.size?columns:undefined,tracks:new Map(),floors,revision:widthFontRevision(),checkedPadding:floors.size>0});
   active.set(def,tables);
 }
 
@@ -70,6 +116,9 @@ export function editedWindowCell(source:Definition,next:Definition,at:Ref,rowInd
     if(!fragment||!updated)return;
     if(windowCellFloor(grid.fragment,cell)!==windowCellFloor(fragment,updated))grid.entry.floors.delete(column);
   }
+  // An edit before the first drag (or a later font reload) must not reuse
+  // the original literal. An already measured track still repairs one leaf.
+  if(grid.entry.columns)grid.entry.columns[column]=undefined;
   grid.entry.tracks.get(column)?.dirty.add(rowIndex);
   transfer(source,next);
 }
@@ -122,7 +171,27 @@ export function* measureWindowPair(definition:Definition,at:Ref,left:number,shri
     }
     track.dirty.clear();
   }
-  if(missing.size||floors.size){
+  for(const [col,track] of missing){
+    const column=entry.columns?.[col];
+    if(!column)continue;
+    const minimum=windowLiteralMinimum(definition,column.style);
+    let i=0,count=0;
+    for(const run of column.runs){
+      const value=minimum(typeof run==='string'?run:run.text);
+      if(!Number.isFinite(value))return;
+      if(typeof run==='string')track.natural[rows.length+i++]=value;
+      else{
+        track.natural.fill(value,rows.length+i,rows.length+run.end);
+        i=run.end;
+      }
+      if(++count%8===0){yield;if(!current())return;}
+    }
+    // Give the divider a chance to wait for a newly requested face even
+    // when the whole column reduced to just one run.
+    if(count%8){yield;if(!current())return;}
+  }
+  const unindexed=Array.from(missing).filter(([col])=>!entry.columns?.[col]);
+  if(unindexed.length||floors.size){
     const structural=Array.from(floors.keys()).filter(col=>!missing.has(col));
     for(let i=0;i<rows.length;i++){
       const row=nodeAt(fragment,rows[i]);
@@ -141,7 +210,7 @@ export function* measureWindowPair(definition:Definition,at:Ref,left:number,shri
         if(floor===undefined||!Number.isFinite(floor)||floor>widths[col]+1e-7)return;
         floors.set(col,Math.max(floors.get(col)!,floor));
       }
-      for(const [col,track] of missing){
+      for(const [col,track] of unindexed){
         const cell=nodeAt(fragment,row.cellIds[col]);
         const value=cell&&windowCellMinimum(fragment,cell,ctx);
         if(!value)return;
@@ -150,6 +219,8 @@ export function* measureWindowPair(definition:Definition,at:Ref,left:number,shri
       }
       if((i+1)%8===0){yield;if(!current())return;}
     }
+  }
+  if(missing.size||floors.size){
     // Build each new tree bottom-up once, reserving ancestor updates for edits.
     for(const {natural} of missing.values())for(let i=rows.length-1;i>0;i--){
       natural[i]=Math.max(natural[2*i],natural[2*i+1]);

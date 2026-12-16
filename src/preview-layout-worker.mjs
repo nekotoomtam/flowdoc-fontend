@@ -1,3 +1,4 @@
+import {sealedPage,visibleDraft} from './preview-first-page.mjs';
 import {markBlankDates,markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview-bindings.mjs';
 import {previewCommandBindingIdentity,projectTrialPage,trialFocusPage} from '../scripts/trial-preview-projection.mjs';
 import {createPreviewSession} from './preview-worker-session.mjs';
@@ -171,7 +172,46 @@ function watchEditingPage(base,send,revision,trial,definition,document,sample,pa
     },
   };
 }
-async function compute({draft,revision,trial,asset,previous,layoutCache,signal,send}){
+async function sendVisible({clip,trial,asset,signal,revision,send}){
+  if(!clip)return;
+  const {core,runtime,fonts}=asset,{definition,index,rows}=clip;
+  const sample={docKey:definition.docKey,version:definition.version,data:trial.data,sections:trial.sections};
+  const {input,marks}=previewInput(sample,trial.blanks,definition);
+  // Never put a partial template into the full composer, page cache or proof.
+  const template={definition,fingerprint:''};
+  const document=take(core.composeDocument(template,take(core.prepareGeneration(template,input))));
+  markBlankRuns(document,marks);
+  const table=document.rootIds.map(id=>document.nodes[id]).find(n=>n.type==='table');
+  if(!table)return;
+  const cache=core.createBrowserLayoutCache();
+  const draw=await core.layoutBrowserPreview(document,runtime,undefined,signal,cache);
+  if(!sealedPage(draw,cache,table.id,clip))return;
+  const bindings=trialBindings(definition,document,sample,draw);
+  const paths=Object.fromEntries(fonts.map(font=>[font.id,font.outline]));
+  const used=new Set(draw.pages.flatMap(page=>page.commands.map(command=>command.fontId)));
+  const page=projectTrialPage({draw,bindings,paths,fonts:Object.keys(paths).filter(id=>used.has(id))},index);
+  delete page.pageNumbering;
+  const local=new Set(page.lines.map(line=>line.edit?.occurrence));
+  for(const {edit} of page.lines)if(edit){
+    if(!local.has(edit.next))delete edit.next;
+    if(!local.has(edit.previous))delete edit.previous;
+  }
+  send({kind:'visible-page',revision,index,rows,page});
+}
+async function visibleOnly({clip,fonts,trial,revision}){
+  const asset=await loadAssets(fonts);
+  try{
+    await sendVisible({clip,asset,trial,revision,signal:new AbortController().signal,send:m=>self.postMessage(m)});
+  }finally{asset.runtime.dispose();}
+}
+
+async function compute({draft,revision,trial,asset,previous,layoutCache,signal,send,visible}){
+  if(!previous&&visible){
+    try{
+      await sendVisible({clip:visibleDraft(draft.definition,trial),trial,asset,signal,revision,send});
+    }catch{/* A prefix miss must not invalidate a complete layout. */}
+    signal.throwIfAborted();
+  }
   const {definition,fingerprint}=draft,{core,fonts,runtime}=asset;
   const sample={docKey:definition.docKey,version:definition.version,data:trial.data,sections:trial.sections};
   const template={definition,fingerprint};
@@ -215,10 +255,11 @@ async function header({draft,revision,started,cache,editing,engineMs,pageIndex,p
 
 let session;
 self.onmessage=({data:message})=>{
+  if(message.kind==='visible-only')return visibleOnly(message).catch(()=>self.postMessage({kind:'unavailable'}));
   if(message.kind==='open'){
     session?.close();
     session=createPreviewSession(message,{
-      loadAssets,compute,header,pageKey,projectTrialPage,trialFocusPage,projectedLayoutHash,
+      loadAssets,compute:args=>compute({...args,visible:message.visible!==false}),header,pageKey,projectTrialPage,trialFocusPage,projectedLayoutHash,
       post:message=>self.postMessage(message),
     });
   }else return session?.receive(message);

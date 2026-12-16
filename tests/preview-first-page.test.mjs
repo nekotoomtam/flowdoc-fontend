@@ -1,0 +1,49 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {visibleDraft,sealedPage} from '../src/preview-first-page.mjs';
+
+function example(){
+  const table={type:'table',props:{},columns:[{}],rowIds:[]};
+  const nodes={t:table};
+  for(let i=0;i<500;i++){
+    table.rowIds.push('r'+i);
+    nodes['r'+i]={type:'table-row',cellIds:['c'+i]};
+    nodes['c'+i]={type:'table-cell',props:{columnIndex:0},childIds:['b'+i]};
+    nodes['b'+i]={type:'text-block',props:{},children:[{type:'text',text:String(i)}]};
+  }
+  const source={kind:'authored',fragment:{rootIds:['t'],nodes}};
+  const definition={sections:[{source,pageLayoutId:'p'}],book:{contentSlot:'body'},pageLayouts:{p:{page:{}}}};
+  return {definition,trial:{sections:[{}]},nodes,source,table};
+}
+test('opening reads bounded rows without mutating the original or cloning its tail',()=>{
+  const {definition,trial,nodes,table}=example();
+  Object.defineProperty(nodes,'r144',{get(){throw Error('offscreen');}});
+  const sample=visibleDraft(definition,trial);
+  const copy=sample.definition.sections[0].source.fragment.nodes;
+  assert.equal(copy.t.rowIds.length,48);
+  assert.equal(Object.keys(copy).length,145);
+  assert.equal(copy.b47,nodes.b47);
+  assert.equal(table.rowIds.length,500);
+  assert.equal(visibleDraft(definition,{...trial,pageIndex:2}).rows,144);
+  assert.equal(visibleDraft(definition,{...trial,pageIndex:3}),undefined);
+});
+test('complex layout, inputs and small documents stay on the complete path',()=>{
+  for(const change of [x=>x.table.rowIds.length=80,x=>x.table.props.headerRowCount=1,
+    x=>x.table.rowGroups=[{}],x=>x.nodes.c0.props.rowSpan=2,x=>x.source.repeats=[{}],
+    x=>x.definition.pageLayouts.p.footer={},x=>x.trial.images=[{}],x=>x.trial.focus={},
+    x=>x.nodes.b1.children=[{type:'page-field'}]]){
+    const x=example();change(x);
+    assert.equal(visibleDraft(x.definition,x.trial),undefined);
+  }
+});
+test('never publish a sample end, an unproven cut or a system page total',()=>{
+  const draw={pages:[{commands:[]}]},cut={requiredRows:34};
+  const cache={previous:()=>({cuts:[cut]})};
+  const sealed=()=>sealedPage(draw,cache,'t',{index:0,rows:48});
+  assert.equal(sealed(),false);
+  draw.pages.push({});
+  assert.equal(sealed(),true);
+  cut.requiredRows=49;assert.equal(sealed(),false);
+  cut.requiredRows=48;draw.pages[0].commands=[{id:'system-page-0'}];
+  assert.equal(sealed(),false);
+});

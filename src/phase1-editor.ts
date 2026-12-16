@@ -37,6 +37,7 @@ import {mountCanvasDrawers} from './editor-canvas-drawers';
 import {draftSaveRequest,draftChangedAfterRequest,draftSaveNeedsRetry} from './editor-draft-save';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 import {authoredTrialField,previewInput} from '../scripts/trial-preview-bindings.mjs';
+import {visibleDraft} from './preview-first-page.mjs';
 import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 import type {Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
 
@@ -6721,9 +6722,10 @@ function retainPage(index:number){
 function reportPage(index:number){
   if(!preview)return;
   pageIndex=index;
-  q('page-number').textContent='หน้า '+(index+1)+' / '+preview.pageCount;
+  const partial=preview.renderPath==='browser-first-page';
+  q('page-number').textContent=partial?'หน้า 1 · กำลังจัดหน้าต่อ…':'หน้า '+(index+1)+' / '+preview.pageCount;
   previewUtils.hidden=false;previewPageNavigation.hidden=preview.pageCount<2;
-  jump.value=String(index+1);jump.max=String(preview.pageCount);jump.disabled=false;
+  jump.value=String(index+1);jump.max=partial?'':String(preview.pageCount);jump.disabled=partial;
   previous.disabled=index===0;next.disabled=index===preview.pageCount-1;
   prunePages();
 }
@@ -7417,7 +7419,7 @@ function getPreviewWorker(){
     afterPaint('flowdoc:engine-preview',task.started,{revision:result.revision,inputRevision:data.revision,
       pageCount:result.pageCount,engineMs:result.engineMs,renderMs:result.renderMs,renderPath:result.renderPath});
   };
-  worker.postMessage({kind:'open',draft,fonts:verifiedFonts});
+  worker.postMessage({kind:'open',draft,fonts:verifiedFonts,visible:false});
   return worker;
 }
 function workerPage(run:string,index:number){
@@ -7498,6 +7500,9 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     !samePaperEdit());
   clearPreviewIssue();issuePreviewId=undefined;
   const request=new AbortController();pendingPreview=request;
+  let opening:Worker|undefined;
+  const stopOpening=()=>{opening?.terminate();opening=undefined;};
+  request.signal.addEventListener('abort',stopOpening,{once:true});
   refreshPreview.disabled=true;
   const progressTimer=window.setTimeout(()=>{
     if(pendingPreview===request&&usable()&&!stale())previewStatus.textContent=preview
@@ -7514,11 +7519,45 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     const changes=!workspaceRenderer&&!working&&!printAccurate&&!fullTrialTransport&&trial&&base&&fields&&base.structure===structure
       ?trialValueChanges(base.trial,trial,fields):undefined;
     const patch=changes&&base&&trial?{trialPatch:{basePreviewId:base.previewId,changes,pageIndex:trial.pageIndex,focus:trial.focus}}:undefined;
-    let response=await post(patch??full);
+    const first=trial&&workspaceRenderer&&!preview&&!authoritativePreview&&!working&&!embedded&&
+      !sharedPreview&&!paperOnly&&!printAccurate&&!draft.readOnly&&!isDirty()&&!draft.importSourcePages&&
+      !trialStructureHasFormulas&&!Object.keys(sectionBackgrounds).length&&!fullTrialTransport&&!resumablePreview&&
+      !pageIndex&&typeof Worker!=='undefined'?visibleDraft(draft.definition,trial):undefined;
+    let response=await post(first?{...full,firstPage:true}:patch??full);
     if(!usable()||pendingPreview!==request)return;
     if(handleWorkspacePreviewAccess(response))return;
     if(stale())return;
-    let data=await response.json() as Preview & {error?:string;issues?:{code:string;path?:string;message?:string;reason?:string}[]};
+    let data=await response.json() as Preview & {firstPage?:boolean;error?:string;issues?:{code:string;path?:string;message?:string;reason?:string}[]};
+    if(response.ok&&first&&trial&&data.firstPage===true){
+      if(!usable()||pendingPreview!==request||stale())return;
+      if(data.revision!==revision||data.fingerprint!==fingerprint)throw Error('Stale preview');
+      const fonts=data.workerFonts;
+      if(data.engineVersion===__FLOWDOC_WORKER_CORE_VERSION__&&fonts?.length&&fonts.every(f=>browserFont(f))){
+        try{
+          const worker=opening=new Worker(new URL('./preview-layout-worker.mjs',import.meta.url),{type:'module'});
+          worker.onerror=e=>{e.preventDefault();stopOpening();};
+          worker.onmessage=({data:message})=>{
+            if(opening!==worker)return;
+            stopOpening();
+            if(message.kind!=='visible-page'||message.index!==0||message.revision!==revision||
+              signal.aborted||pendingPreview!==request||!usable()||!current()||!showingPreview||preview||
+              draft.revision!==revision||draft.fingerprint!==fingerprint)return;
+            // A tentative page never owns a previewId, page total, proof or export.
+            window.clearTimeout(progressTimer);
+            mountPreview({revision,fingerprint,renderPath:'browser-first-page',pageCount:1,pageIndex:0,
+              pages:[message.page],engineVersion:__FLOWDOC_WORKER_CORE_VERSION__,engineMs:0,
+              renderMs:performance.now()-started,layoutHash:''},0);
+            previewStatus.textContent='หน้า 1 พร้อมใช้งาน · กำลังจัดหน้าที่เหลือ…';
+            afterPaint('flowdoc:visible-preview',started,{revision,rows:message.rows});
+          };
+          worker.postMessage({kind:'visible-only',clip:first,revision,fonts,trial});
+        }catch{stopOpening();}
+      }
+      response=await post(full);
+      stopOpening();
+      if(!usable()||pendingPreview!==request||handleWorkspacePreviewAccess(response)||stale())return;
+      data=await response.json() as typeof data;
+    }
     if(patch&&response.status===409&&data.error==='trial_base_unavailable'){
       if(!usable()||pendingPreview!==request)return;
       trialBase=undefined;
@@ -7619,8 +7658,13 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       }
     }
   }finally{
+    stopOpening();
     window.clearTimeout(progressTimer);
-    if(pendingPreview===request){pendingPreview=undefined;refreshPreview.disabled=false;showPreviewIssue();}
+    if(pendingPreview===request){
+      pendingPreview=undefined;refreshPreview.disabled=false;
+      if(current()&&preview?.renderPath==='browser-first-page')cancelPreview();
+      showPreviewIssue();
+    }
   }
 }
 let trialDefinition:Definition|undefined;

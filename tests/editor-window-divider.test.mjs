@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
 const result=await build({stdin:{contents:"export * from './src/editor-window-divider.ts';export * from './src/editor-structure.ts';",
   resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm'});
-const {applyStructureChange,tableDividerLimits,invalidateTextWidths,registerWindowTable,windowGrid,windowTextIndex,
+const {applyStructureChange,tableDividerLimits,invalidateTextWidths,registerWindowTable,windowGrid,windowTextIndex,warmWindowFonts,
   measureWindowPair,readyWindowLimits,editedWindowCell,resizeWindowPair,windowCellMinimum,windowWidthContext}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
 
 const at={sectionId:'s',nodeId:'t'},pt=value=>({unit:'pt',value});
@@ -114,6 +114,23 @@ test('repeated labels segment once, each distinct numeric token keeps its actual
     assert.equal(calls.length,8);
   }finally{
     Intl.Segmenter.prototype.segment=segment;
+    if(original===undefined)delete globalThis.document;else globalThis.document=original;
+  }
+});
+
+test('table interaction requests only eligible digit faces once per weight without measuring or awaiting the network',async()=>{
+  const {def}=sample(),calls=[],original=globalThis.document;
+  def.styles.light={fontSize:pt(9),fontWeight:300};
+  def.styles.italic={fontSize:pt(9),fontStyle:'italic'};
+  const col=(style,length=128)=>({style,runs:{length}});
+  try{
+    globalThis.document={fonts:{load:async(font,text)=>{calls.push([font,text]);throw Error('offline');}}};
+    warmWindowFonts(def,[undefined,col('body',127),col('italic'),col('missing')]);
+    assert.deepEqual(calls,[]);
+    warmWindowFonts(def,[col('body'),col('light',5000),col('body')]);
+    assert.deepEqual(calls,[['400 100px FlowDocLab','0123456789'],['300 100px FlowDocLab','0123456789']]);
+    await Promise.resolve();
+  }finally{
     if(original===undefined)delete globalThis.document;else globalThis.document=original;
   }
 });

@@ -874,13 +874,33 @@ function measurementFont(def:Definition,style?:WidthStyle,override?:InlineStyle)
   return slant+' '+weight+' 100px '+(family?family+', ':'')+'FlowDocLab, sans-serif';
 }
 
+const digitRunThreshold=128;
+const bundledFont=/^normal (300|400|normal) 100px ("Sarabun", )?FlowDocLab, sans-serif$/;
+
+// A cold canvas would only start fetching its fallback on the first word.
+// Request just the relevant bundled faces without measuring or waiting.
+export function warmWindowFonts(def:Definition,columns:({style:string;runs:{length:number}}|undefined)[]){
+  if(typeof document==='undefined'||!document.fonts?.load)return;
+  const weights=new Set<string>();
+  for(const column of columns){
+    if(!column||column.runs.length<digitRunThreshold)continue;
+    const style=def.styles[column.style] as WidthStyle|undefined;
+    if(widthPoints(style?.fontSize,0)<=0)continue;
+    const face=bundledFont.exec(measurementFont(def,style));
+    if(face)weights.add(face[1]==='normal'?'400':face[1]);
+  }
+  for(const weight of weights){
+    void document.fonts.load(weight+' 100px FlowDocLab','0123456789').catch(()=>{ /* regular measurement still works */ });
+  }
+}
+
 // The two bundled, upright FlowDocLab faces have constant ASCII digit
 // advances, no overhang and no default pair adjustments for decimal runs.
 // The asset test pins their bytes. A local Sarabun can precede FlowDocLab:
 // changing only the fallback must change EVERY digit or we cannot use it.
 function bundledDigitAdvance(def:Definition,font:string){
   if(typeof document==='undefined'||document.fonts?.status!=='loaded'||!document.fonts.forEach)return;
-  const face=/^normal (300|400|normal) 100px ("Sarabun", )?FlowDocLab, sans-serif$/.exec(font);
+  const face=bundledFont.exec(font);
   if(!face)return;
   const weight=face[1]==='normal'?'400':face[1];
   let matches=0,loaded=false;
@@ -939,7 +959,7 @@ function scannedLiteralWidth(def:Definition,scan:LiteralScan,font:string,size:nu
 }
 
 // The index accepts one unstyled literal per cell, with the same resolved
-// style and default insets throughout the track. Resolve the face only on drag.
+// style and default insets throughout the track. Verify the face only on drag.
 export const plainWindowFloor=2*defaultCellPadding+editableWidthStep;
 export function windowLiteralMinimum(def:Definition,styleId:string,runs:number){
   const style=def.styles[styleId] as WidthStyle|undefined;
@@ -947,7 +967,7 @@ export function windowLiteralMinimum(def:Definition,styleId:string,runs:number){
   if(size<=0)return ()=>plainWindowFloor;
   const font=measurementFont(def,style),scan:LiteralScan={labels:new Map()};
   // Avoid probing up to twenty glyphs on small or already folded columns.
-  if(runs>=128)scan.digits=indexedDigits(def,font,size);
+  if(runs>=digitRunThreshold)scan.digits=indexedDigits(def,font,size);
   return (text:string)=>{
     const width=scannedLiteralWidth(def,scan,font,size,text);
     return 2*defaultCellPadding+Math.max(editableWidthStep,Math.ceil(width*100)/100);

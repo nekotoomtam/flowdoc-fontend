@@ -11,7 +11,7 @@ import {TextSelection} from 'prosemirror-state';
 import {displayParagraphPart,mountWordParagraph} from './editor-word-paragraph';
 import {mountColumnEdges} from './editor-column-edges';
 import {pickTableSize} from './editor-table-picker';
-import {newTableWidth,paperTableMetrics} from './editor-structure';
+import {newTableWidth,paperTableMetrics,warmWindowFonts} from './editor-structure';
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
 import {editedWindowCell,registerWindowTable,resizeWindowPair,windowGrid,windowTextIndex} from './editor-window-divider';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
@@ -1285,6 +1285,16 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       }):undefined;
       if(range){
         registerWindowTable(draft.definition,item.ref,item.node!,windowed);
+        if(windowed?.columns){
+          const warm=()=>{
+            block.removeEventListener('pointermove',warm);
+            block.removeEventListener('focusin',warm);
+            const columns=windowGrid(draft.definition,item.ref)?.entry.columns;
+            if(columns)warmWindowFonts(draft.definition,columns);
+          };
+          block.addEventListener('pointermove',warm);
+          block.addEventListener('focusin',warm);
+        }
         // The selected table attaches its keyboard divider controls to the first row.
         paperWindows!.onReveal(item,table,()=>range.ensure(0));
       }else for(let i=0;i<rows.length;i++)body.append(drawRow(i));

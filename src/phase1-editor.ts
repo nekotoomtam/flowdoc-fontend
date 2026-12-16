@@ -2104,7 +2104,7 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
     if(area&&item.ref.formatId)activeFormats.set(refKey(area.ref),item.ref.formatId);
   }
   const currentSheet=sectionSheets.get(root);
-  paperWindows?.ensure(item);
+  paperWindows?.ensure(item,measure);
   paperWindows?.schedule();
   const control=paperNodes.get(item);
   if(preferred&&(!currentSheet?.contains(control??null)||control?.classList.contains('definition-format-choice'))){
@@ -2125,7 +2125,9 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
   const target=paperNodes.get(item);
   q<HTMLButtonElement>('zoom-selection').disabled=!target||item.type==='section';
   if(measure&&target&&paper.contains(target)){
-    scrollWithin(paper.parentElement!,target);
+    const viewport=paper.parentElement!;
+    const row=item.type==='table-row'?target.closest<HTMLElement>('table[data-windowed] tr[data-authored-row]'):null;
+    scrollWithin(viewport,row&&row.offsetHeight<=viewport.clientHeight?row:target);
   }
   q('path').textContent=path.join(' › ');
   form.hidden=item.type!=='section'||!!draft.readOnly;

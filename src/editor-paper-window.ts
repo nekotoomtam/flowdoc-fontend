@@ -73,7 +73,7 @@ export class PaperWindows {
   private frame=0;
   private observer:IntersectionObserver;
   private resize:ResizeObserver;
-  private reveal=new WeakMap<object,()=>void>();
+  private reveal=new WeakMap<object,(anchor:boolean)=>void>();
   constructor(private viewport:HTMLElement,private point:()=>number){
     this.observer=new IntersectionObserver(entries=>{
       for(const entry of entries){
@@ -108,16 +108,16 @@ export class PaperWindows {
     for(const scale of this.scales.values())scale(pt);
     this.schedule();
   }
-  onReveal(item:object,host:HTMLElement,ensure:()=>void){
-    this.reveal.set(item,()=>{
+  onReveal(item:object,host:HTMLElement,ensure:(anchor:boolean)=>void){
+    this.reveal.set(item,anchor=>{
       this.active.add(host);
-      ensure();
+      ensure(anchor);
     });
   }
-  ensure(item:{parent?:object}){
+  ensure(item:{parent?:object},anchor=false){
     for(let key:typeof item|undefined=item;key;key=key.parent){
       const show=this.reveal.get(key);
-      if(show){show();break;}
+      if(show){show(anchor);break;}
     }
   }
   prune(){
@@ -159,6 +159,21 @@ export function inUse(el:HTMLElement){
     (el.contains(selection.anchorNode)||el.contains(selection.focusNode)))||
     el.matches('.paper-row-source,.node-drag-source,:active')||
     !!el.querySelector('[aria-current=true],.ProseMirror,.paper-row-source,.node-drag-source');
+}
+
+// The authored row number is one-based. Gaps in the DOM do not count as rows.
+export function tabNeighbour(event:KeyboardEvent,row:number,count:number){
+  if(event.key!=='Tab'||event.defaultPrevented||event.isComposing||
+     event.altKey||event.ctrlKey||event.metaKey||!Number.isInteger(row)||row<1||row>count)return;
+  const next=event.shiftKey?row-2:row;
+  return next>=0&&next<count?next:undefined;
+}
+
+// On an explicit jump, new measurements inside the viewport can push the
+// requested row past its bottom. Ordinary scrolling still pins the top edge.
+export function rowAnchor(heights:RowHeights,y:number,height:number,requested?:number){
+  if(requested!==undefined&&heights.top(requested)<y+height&&heights.top(requested+1)>y)return requested;
+  return heights.at(y);
 }
 
 type RowOptions<T extends object>={
@@ -212,10 +227,25 @@ export function windowRows<T extends object>(windows:PaperWindows,body:HTMLTable
     mounted.set(index,tr);
     return true;
   }
+  let requested:number|undefined;
   function ensure(index:number){
     if(mount(index))reconcile();
   }
-  rows.forEach((row,index)=>windows.onReveal(row,table,()=>ensure(index)));
+  // A focused row stays mounted when scrolled away. Restore its neighbour
+  // before the browser walks the tab order, leaving native focus and IME intact.
+  body.addEventListener('keydown',event=>{
+    if(event.key!=='Tab'||!(event.target instanceof Element))return;
+    const tr=event.target.closest<HTMLTableRowElement>('tr[data-authored-row]');
+    if(tr?.parentElement!==body)return;
+    const next=tabNeighbour(event,Number(tr.dataset.authoredRow),rows.length);
+    if(next===undefined||mounted.has(next))return;
+    ensure(next);
+    windows.schedule();
+  });
+  rows.forEach((row,index)=>windows.onReveal(row,table,anchor=>{
+    ensure(index);
+    if(anchor)requested=index;
+  }));
   reconcile();
   function setScale(pt:number){
     if(scale===pt)return;
@@ -228,7 +258,8 @@ export function windowRows<T extends object>(windows:PaperWindows,body:HTMLTable
     if(!box.width)return false;
     const rescale=zoomed;
     zoomed=false;
-    const y=view.top-box.top,anchor=heights.at(y),before=heights.top(anchor);
+    const y=view.top-box.top,anchor=rowAnchor(heights,y,view.height,requested),before=heights.top(anchor);
+    requested=undefined;
     const extra=rescale?3:Math.min(10,3+Math.floor(Math.abs(y-last)/100));
     last=y;
     const [start,end]=heights.range(y-160,y+view.height+160,extra);

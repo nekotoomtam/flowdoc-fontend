@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {build} from 'esbuild';
 const bundle=await build({entryPoints:['src/editor-paper-window.ts'],bundle:true,platform:'node',format:'esm',write:false});
-const {RowHeights,includePages}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+const {RowHeights,includePages,tabNeighbour,rowAnchor}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 
 test('offscreen tables have no rows and the visible range is bounded at both ends',()=>{
   const h=new RowHeights(500,50);
@@ -68,4 +68,36 @@ test('a distant jump activates all intersecting shells and ignores pinned edits 
   assert.equal(anchor.host,pages[3].host);
   assert.deepEqual([...active].map(x=>pages.findIndex(p=>p.host===x)),[0,2,3,4,5]);
   assert.equal(includePages(pages,{top:4000,bottom:4900},active),undefined);
+});
+
+test('Tab follows the authored row next to an offscreen focus in either direction',()=>{
+  for(const count of [500,5000]){
+    const mid=count/2;
+    assert.equal(tabNeighbour({key:'Tab'},mid,count),mid);
+    assert.equal(tabNeighbour({key:'Tab',shiftKey:true},mid,count),mid-2);
+    assert.equal(tabNeighbour({key:'Tab',shiftKey:true},2,count),0);
+    assert.equal(tabNeighbour({key:'Tab',shiftKey:true},1,count),undefined);
+    assert.equal(tabNeighbour({key:'Tab'},count,count),undefined);
+  }
+});
+
+test('do not mount a neighbour during composition or for unrelated shortcuts',()=>{
+  for(const change of [{key:'Enter'},{ctrlKey:true},{metaKey:true},{altKey:true},{defaultPrevented:true},{isComposing:true}]){
+    assert.equal(tabNeighbour({key:'Tab',...change},248,500),undefined);
+  }
+});
+
+test('a jump to a row at the bottom keeps it visible when rows above it grow',()=>{
+  const h=new RowHeights(5000,60);
+  const y=h.top(4985),height=780;
+  const target=rowAnchor(h,y,height,4997);
+  assert.equal(target,4997);
+  const before=h.top(target);
+  h.measure(4990,420);
+  h.measure(4993,420);
+  const adjusted=y+(h.top(target)-before);
+  assert.equal(h.top(target+1)-adjusted,height);
+  assert.equal(rowAnchor(h,y,height),4985);
+  assert.equal(rowAnchor(h,y,height,4997),4985);
+  assert.equal(rowAnchor(h,y,height,12),4985);
 });

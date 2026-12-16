@@ -1,5 +1,5 @@
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
-import {defaultCellPadding,lengthInPoints,plainWindowFloor,refKey,widthFontRevision,windowCellFloor,windowCellMinimum,windowLiteralMinimum,windowWidthContext,
+import {defaultCellPadding,digitRunThreshold,lengthInPoints,plainWindowFloor,refKey,widthFontRevision,windowCellFloor,windowCellMinimum,windowDigitPrefix,windowLiteralMinimum,windowWidthContext,
   type Change,type Definition,type DividerLimits,type DocNode,type Ref} from './editor-structure';
 
 // One max tree per measured track. A smaller replacement must also remove
@@ -10,6 +10,7 @@ class Track {
   constructor(readonly count:number){
     this.natural=new Float64Array(count*2);
   }
+  get maximum(){return this.natural[1];}
   put(row:number,value:number){
     let i=this.count+row;
     this.natural[i]=value;
@@ -20,7 +21,45 @@ class Track {
   }
 }
 
-type LiteralColumn={style:string;runs:(string|{text:string;end:number})[]};
+type Group={text:string;end:number;prefix?:string};
+type LiteralColumn={style:string;runs:(string|{text:string;end:number})[];groups?:Group[];edits?:Set<number>};
+
+// Each group contributes its original width while any untouched row remains.
+// Only edited rows need leaves in the sparse max tree. Replacing a row twice
+// must not subtract a second member from its original group.
+class GroupedTrack {
+  readonly dirty=new Set<number>();
+  private readonly edited=new Map<number,number>();
+  constructor(private readonly count:number,private readonly groups:{end:number;remaining:number;width:number}[]){}
+  get maximum(){
+    let width=this.edited.get(1)??0;
+    for(const group of this.groups)if(group.remaining)width=Math.max(width,group.width);
+    return width;
+  }
+  put(row:number,value:number){
+    let i=this.count+row;
+    if(!this.edited.has(i))this.groups.find(g=>row<g.end)!.remaining--;
+    this.edited.set(i,value);
+    while(i>1){
+      i>>=1;
+      this.edited.set(i,Math.max(this.edited.get(i*2)??0,this.edited.get(i*2+1)??0));
+    }
+  }
+}
+
+function measureGroups(def:Definition,column:LiteralColumn,count:number){
+  if(!column.groups||column.runs.length<digitRunThreshold)return;
+  const minimum=windowLiteralMinimum(def,column.style,column.runs.length,true);
+  const groups=[];
+  let start=0;
+  for(const {text,end} of column.groups){
+    const width=minimum(text);
+    if(!Number.isFinite(width))return;
+    groups.push({end,remaining:end-start,width});
+    start=end;
+  }
+  return new GroupedTrack(count,groups);
+}
 type TextIndex={columns?:(LiteralColumn|undefined)[]};
 type OutlineRow={children:{node?:DocNode;children:{type:string;node?:DocNode}[]}[]};
 
@@ -28,7 +67,7 @@ type OutlineRow={children:{node?:DocNode;children:{type:string;node?:DocNode}[]}
 // references, folding consecutive repeats. No font or layout work at open.
 // undefined means not windowable, {} means use the general divider scan.
 export function windowTextIndex(table:DocNode,rows:OutlineRow[]):TextIndex|undefined{
-  let columns=table.columns?.map(():LiteralColumn|undefined=>({style:'',runs:[]}));
+  let columns=table.columns?.map(():LiteralColumn|undefined=>({style:'',runs:[],groups:rows.length>=digitRunThreshold?[]:undefined}));
   if(rows.length!==table.rowIds?.length)columns=undefined;
   for(let i=0;i<rows.length;i++){
     const cells=rows[i].children;
@@ -56,6 +95,15 @@ export function windowTextIndex(table:DocNode,rows:OutlineRow[]):TextIndex|undef
       if(last===text)runs[runs.length-1]={text,end:i+1};
       else if(typeof last==='object'&&last.text===text)last.end=i+1;
       else runs.push(text);
+      // Bound both the extra space and the number of candidates on a cold
+      // drag. Keep the exact runs for mixed data, local fonts and font reloads.
+      const groups=column.groups;
+      if(groups){
+        const previous=groups[groups.length-1],prefix=windowDigitPrefix(text);
+        if(previous&&(previous.text===text||prefix!==undefined&&previous.prefix===prefix&&previous.text.length===text.length))previous.end=i+1;
+        else if(groups.length<32)groups.push({text,end:i+1,prefix});
+        else column.groups=undefined;
+      }
     }
   }
   return {columns};
@@ -63,7 +111,7 @@ export function windowTextIndex(table:DocNode,rows:OutlineRow[]):TextIndex|undef
 
 // Keep a structural floor per track, even for an unmeasured growing side.
 // Only a change in legacy outline geometry can alter it during typing.
-type Entry=TextIndex&{table:DocNode;tracks:Map<number,Track>;floors:Map<number,number>;revision:number;checkedPadding:boolean};
+type Entry=TextIndex&{table:DocNode;tracks:Map<number,Track|GroupedTrack>;floors:Map<number,number>;revision:number;checkedPadding:boolean};
 // Never attach mutable measurement state to a definition, its undo snapshots,
 // or a serialized document. Only explicitly known immutable changes inherit it.
 const active=new WeakMap<Definition,Map<string,Entry>>();
@@ -116,9 +164,10 @@ export function editedWindowCell(source:Definition,next:Definition,at:Ref,rowInd
     if(!fragment||!updated)return;
     if(windowCellFloor(grid.fragment,cell)!==windowCellFloor(fragment,updated))grid.entry.floors.delete(column);
   }
-  // An edit before the first drag (or a later font reload) must not reuse
-  // the original literal. An already measured track still repairs one leaf.
-  if(grid.entry.columns)grid.entry.columns[column]=undefined;
+  // Keep the immutable index and overlay current cells, even if a later
+  // font change discards the measured track. Never write into undo snapshots.
+  const indexed=grid.entry.columns?.[column];
+  if(indexed)(indexed.edits??=new Set()).add(rowIndex);
   grid.entry.tracks.get(column)?.dirty.add(rowIndex);
   transfer(source,next);
 }
@@ -128,8 +177,8 @@ function limits(table:DocNode,entry:Entry,left:number,shrink?:number):DividerLim
   const u=table.columns?.[left]?.width,v=table.columns?.[left+1]?.width;
   const floorA=entry.floors.get(left),floorB=entry.floors.get(left+1);
   if(!entry.checkedPadding||floorA===undefined||floorB===undefined||!u||!v)return;
-  const first=a&&!a.dirty.size?a.natural[1]:undefined;
-  const second=b&&!b.dirty.size?b.natural[1]:undefined;
+  const first=a&&!a.dirty.size?a.maximum:undefined;
+  const second=b&&!b.dirty.size?b.maximum:undefined;
   if((first===undefined&&shrink!==left+1)||(second===undefined&&shrink!==left))return;
   const x=lengthInPoints(u),y=lengthInPoints(v),total=x+y;
   if(!Number.isFinite(total)||x<=0||y<=0||floorA>x+1e-7||floorB>y+1e-7)return;
@@ -155,21 +204,18 @@ export function* measureWindowPair(definition:Definition,at:Ref,left:number,shri
   if(widths.some(w=>!Number.isFinite(w)||w<=0))return;
   const current=()=>revision===widthFontRevision()&&active.get(definition)?.get(refKey(at))===entry;
   const missing=new Map<number,Track>();
+  const compact=new Map<number,GroupedTrack>();
   const floors=new Map<number,number>();
   for(const col of [left,left+1]){
     if(!entry.floors.has(col))floors.set(col,0);
     if(shrink!==undefined&&shrink!==col)continue;
-    const track=entry.tracks.get(col);
-    if(!track){missing.set(col,new Track(rows.length));continue;}
-    let count=0;
-    for(const i of track.dirty){
-      const cell=nodeAt(fragment,nodeAt(fragment,rows[i]).cellIds![col]);
-      const value=cell&&windowCellMinimum(fragment,cell,ctx);
-      if(!value)return;
-      track.put(i,value.natural);
-      if(++count%8===0){yield;if(!current())return;}
-    }
-    track.dirty.clear();
+    if(entry.tracks.has(col))continue;
+    const column=entry.columns?.[col];
+    const grouped=column&&measureGroups(definition,column,rows.length);
+    if(grouped){
+      compact.set(col,grouped);
+      yield;if(!current())return;
+    }else missing.set(col,new Track(rows.length));
   }
   for(const [col,track] of missing){
     const column=entry.columns?.[col];
@@ -226,11 +272,28 @@ export function* measureWindowPair(definition:Definition,at:Ref,left:number,shri
       natural[i]=Math.max(natural[2*i],natural[2*i+1]);
       if(i%512===0){yield;if(!current())return;}
     }
-    if(!current())return;
-    for(const [col,floor] of floors)entry.floors.set(col,floor);
-    for(const [col,track] of missing)entry.tracks.set(col,track);
-    entry.checkedPadding=true;
   }
+  for(const col of [left,left+1]){
+    if(shrink!==undefined&&shrink!==col)continue;
+    const existing=entry.tracks.get(col);
+    const track=existing??compact.get(col)??missing.get(col)!;
+    const edits=existing?existing.dirty:entry.columns?.[col]?.edits;
+    if(!edits?.size)continue;
+    let count=0;
+    for(const i of edits){
+      const cell=nodeAt(fragment,nodeAt(fragment,rows[i]).cellIds![col]);
+      const value=cell&&windowCellMinimum(fragment,cell,ctx);
+      if(!value||!Number.isFinite(value.natural))return;
+      track.put(i,value.natural);
+      if(++count%8===0){yield;if(!current())return;}
+    }
+    existing?.dirty.clear();
+  }
+  if(!current())return;
+  for(const [col,floor] of floors)entry.floors.set(col,floor);
+  for(const [col,track] of missing)entry.tracks.set(col,track);
+  for(const [col,track] of compact)entry.tracks.set(col,track);
+  entry.checkedPadding=true;
   const bounds=limits(table,entry,left,shrink);
   // A blocked direction could still be reversible. Distinguish that case
   // from a fully locked pair before deciding whether to dismiss the guide.

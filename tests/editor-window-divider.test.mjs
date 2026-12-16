@@ -25,11 +25,11 @@ function sample(count=65){
   const def={styles:{body:{fontSize:pt(8)}},globalSchema:{fields:{}},sections:[{id:'s',source:{fragment}}]};
   return {def,nodes,table};
 }
-function edit(def,row,key,text){
+function edit(def,row,key,text,record=editedWindowCell){
   const id='p'+key+row,s=def.sections[0],f=s.source.fragment;
   const nodes={...f.nodes,[id]:{...f.nodes[id],children:[{type:'text',text}]}};
   const next={...def,sections:[{...s,source:{...s.source,fragment:{...f,nodes}}}]};
-  editedWindowCell(def,next,at,row,key+row,id);
+  record(def,next,at,row,key+row,id);
   return next;
 }
 function compare(def,left=0){
@@ -260,6 +260,73 @@ test('both cold directions use the eligibility index without fetching rows, incl
   }finally{
     if(original===undefined)delete globalThis.document;else globalThis.document=original;
   }
+});
+
+test('one edit before or after measuring uses just that cell and compact groups, even across font changes',async()=>{
+  const lib=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64')+'#overlays');
+  const before=globalThis.document;
+  const fonts=[{family:'FlowDocLab',weight:'400',style:'normal',status:'loaded'}];
+  fonts.status='loaded';fonts.addEventListener=()=>{};
+  let uniform=true;
+  const canvas={measureText(t){
+    const width=!uniform&&t==='8'?90:t.length*55;
+    return {width,actualBoundingBoxLeft:0,actualBoundingBoxRight:width};
+  }};
+  try{
+    globalThis.document={fonts,createElement:()=>({getContext:()=>canvas})};
+    for(const [col,key] of [[0,'a'],[1,'b']]){
+      const fixture=sample(513),{def,table,nodes}=fixture;
+      for(let i=0;i<513;i++)nodes['p'+key+i].children[0].text=String(i);
+      for(const i of [511,512])nodes['p'+key+i].children[0].text='00000'+(i-510);
+      const index=lib.windowTextIndex(table,outlines(fixture));
+      const column=index.columns[col],runs=column.runs;
+      assert.ok(column.groups.length<=5);
+      lib.registerWindowTable(def,at,table,index);
+      let doc=def;
+      function replace(i,text){doc=edit(doc,i,key,text,lib.editedWindowCell);}
+      function check(rows){
+        const f=doc.sections[0].source.fragment,nodes=f.nodes,seen=new Set();
+        const clean=structuredClone(doc),fragment=clean.sections[0].source.fragment;
+        f.nodes=new Proxy(nodes,{get(target,k){if(/^[ab]\d+$/.test(k))seen.add(k);return target[k];}});
+        const scan=lib.measureWindowPair(doc,at,0,col);
+        let step=scan.next();while(!step.done)step=scan.next();
+        f.nodes=nodes;
+        const full=lib.tableDividerLimits(fragment.nodes.t,fragment,0,{definition:clean,at});
+        assert.equal(col?step.value.max:step.value.min,col?full.max:full.min);
+        assert.deepEqual(seen,new Set(rows.map(i=>key+i)));
+      }
+      // Touching the original run array on the compact path would be O(rows).
+      column.runs=new Proxy(runs,{get(target,k){assert.equal(k,'length');return target.length;}});
+      replace(511,'1');check([511]);check([]);
+      replace(511,'22');check([511]);
+      replace(512,'1');check([512]);
+      replace(250,'WWWWWWWWWW');check([250]);
+      replace(250,'');check([250]);
+      lib.invalidateTextWidths();check([511,512,250]);
+      column.runs=runs;uniform=false;lib.invalidateTextWidths();check([511,512,250]);
+      uniform=true;lib.invalidateTextWidths();
+    }
+  }finally{
+    if(before===undefined)delete globalThis.document;else globalThis.document=before;
+  }
+});
+
+test('dense fallback keeps repeated runs, applies early edits once and rejects interrupted scans',()=>{
+  const fixture=sample(513),{def,table,nodes}=fixture;
+  for(let i=0;i<512;i++)nodes['pa'+i].children[0].text=i<240?'same':('item-'+i);
+  const index=windowTextIndex(table,outlines(fixture));
+  assert.equal(index.columns[0].groups,undefined);
+  registerWindowTable(def,at,table,index);
+  const pending=measureWindowPair(def,at,0,0);
+  assert.equal(pending.next().done,false);
+  const next=edit(def,131,'a','W'.repeat(18));
+  assert.equal(pending.next().value,undefined);
+  assert.equal(readyWindowLimits(next,at,0,0),undefined);
+  assert.equal(windowGrid(next,at).entry.columns[0].edits.size,1);
+  compare(next);
+  const again=edit(next,131,'a','x');
+  assert.equal(compare(again),0);
+  invalidateTextWidths();compare(again);
 });
 
 test('indexed widths agree with a full scan after early edits, tied maxima, shrinking and font changes',()=>{

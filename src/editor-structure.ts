@@ -874,7 +874,7 @@ function measurementFont(def:Definition,style?:WidthStyle,override?:InlineStyle)
   return slant+' '+weight+' 100px '+(family?family+', ':'')+'FlowDocLab, sans-serif';
 }
 
-const digitRunThreshold=128;
+export const digitRunThreshold=128;
 const bundledFont=/^normal (300|400|normal) 100px ("Sarabun", )?FlowDocLab, sans-serif$/;
 
 // A cold canvas would only start fetching its fallback on the first word.
@@ -921,7 +921,7 @@ function bundledDigitAdvance(def:Definition,font:string){
   return advance;
 }
 
-function indexedDigits(def:Definition,font:string,size:number){
+function indexedDigits(def:Definition,font:string,size:number,requireUniform:boolean){
   let advance:number|undefined,checked=false;
   const widths:number[]=[];
   return (text:string)=>{
@@ -930,21 +930,33 @@ function indexedDigits(def:Definition,font:string,size:number){
       advance=bundledDigitAdvance(def,font);
       checked=true;
     }
-    if(!advance)return measureWord(def,text,font,size);
+    if(!advance)return requireUniform?NaN:measureWord(def,text,font,size);
     const n=text.length;
     if(widths[n]!==undefined)return widths[n];
     // Keep the actual canvas result (including ink and rounding) per length.
     const units=measureWord(def,text,font,1);
-    if(units!==advance*n/100)advance=undefined;
+    if(units!==advance*n/100){
+      advance=undefined;
+      if(requireUniform)return NaN;
+    }
     return widths[n]=units*size;
   };
+}
+
+const labelledNumber=/^([a-zA-Z\u0e01-\u0e3a\u0e40-\u0e4e ]+) ([0-9]+)$/;
+// Only these suffixes can share a measurement, and only after the face
+// and actual ink for the sampled length have been verified on drag.
+export function windowDigitPrefix(value:string){
+  if(/^[0-9]{1,6}$/.test(value))return '';
+  const match=value.length<=160&&labelledNumber.exec(value);
+  return match&&match[2].length<=6?match[1]:undefined;
 }
 
 function scannedLiteralWidth(def:Definition,scan:LiteralScan,font:string,size:number,value:string){
   if(/^[0-9]+$/.test(value))return scan.digits?scan.digits(value):measureWord(def,value,font,size);
   // A plain space separates the word label from a final decimal token.
   // Keep joined IDs, signs, decimal points, NBSP and punctuation intact.
-  const serial=/^([a-zA-Z\u0e01-\u0e3a\u0e40-\u0e4e ]+) ([0-9]+)$/.exec(value);
+  const serial=labelledNumber.exec(value);
   const label=serial?serial[1]:value;
   let width=scan.labels.get(label);
   if(width===undefined){
@@ -961,13 +973,15 @@ function scannedLiteralWidth(def:Definition,scan:LiteralScan,font:string,size:nu
 // The index accepts one unstyled literal per cell, with the same resolved
 // style and default insets throughout the track. Verify the face only on drag.
 export const plainWindowFloor=2*defaultCellPadding+editableWidthStep;
-export function windowLiteralMinimum(def:Definition,styleId:string,runs:number){
+export function windowLiteralMinimum(def:Definition,styleId:string,runs:number,requireUniform=false){
+  // NaN rejects the whole group. The caller retries from exact text runs.
+  if(requireUniform&&runs<digitRunThreshold)return ()=>NaN;
   const style=def.styles[styleId] as WidthStyle|undefined;
   const size=widthPoints(style?.fontSize,0);
   if(size<=0)return ()=>plainWindowFloor;
   const font=measurementFont(def,style),scan:LiteralScan={labels:new Map()};
   // Avoid probing up to twenty glyphs on small or already folded columns.
-  if(runs>=digitRunThreshold)scan.digits=indexedDigits(def,font,size);
+  if(runs>=digitRunThreshold)scan.digits=indexedDigits(def,font,size,requireUniform);
   return (text:string)=>{
     const width=scannedLiteralWidth(def,scan,font,size,text);
     return 2*defaultCellPadding+Math.max(editableWidthStep,Math.ceil(width*100)/100);

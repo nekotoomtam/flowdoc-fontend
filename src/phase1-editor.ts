@@ -1718,7 +1718,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       };
       page.replaceChildren();
       items.forEach(item=>paperWindows!.onReveal(item,page,show));
-      paperWindows!.register(page,(view,pt)=>{
+      paperWindows!.registerPage(page,()=>mounted,(view,pt)=>{
         const rect=page.getBoundingClientRect();
         if(rect.bottom>=view.top-160&&rect.top<=view.bottom+160){show();return true;}
         if(mounted){

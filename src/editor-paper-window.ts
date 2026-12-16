@@ -40,7 +40,33 @@ export class RowHeights {
 type Refresh=(view:DOMRect,pt:number)=>boolean;
 
 // Observe only shells. One scroll callback serves the visible groups and pinned edits.
+type PageShell={host:HTMLElement;mounted:()=>boolean};
+const pageMargin=160;
+
+// IntersectionObserver may deliver the new shells after the next paint.
+// Find them before painting, even after a scrollbar jump past every active page.
+export function includePages(pages:PageShell[],view:DOMRect,active:Set<HTMLElement>){
+  let lo=0,hi=pages.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>>1;
+    if(pages[mid].host.getBoundingClientRect().bottom<view.top-pageMargin)lo=mid+1;
+    else hi=mid;
+  }
+  let anchor:{host:HTMLElement;top:number}|undefined,first:typeof anchor;
+  for(let i=lo;i<pages.length;i++){
+    const {host,mounted}=pages[i],{top,bottom}=host.getBoundingClientRect();
+    if(top>view.bottom+pageMargin)break;
+    active.add(host);
+    if(bottom<=view.top||top>=view.bottom)continue;
+    // Keep previously visible content in place when a taller page appears above it.
+    if(!anchor&&mounted())anchor={host,top};
+    first??={host,top};
+  }
+  return anchor??first;
+}
+
 export class PaperWindows {
+  private pages:PageShell[]=[];
   private hosts=new Map<HTMLElement,Refresh>();
   private scales=new Map<HTMLElement,(pt:number)=>void>();
   private active=new Set<HTMLElement>();
@@ -58,8 +84,14 @@ export class PaperWindows {
     },{root:viewport,rootMargin:'160px 0px'});
     this.resize=new ResizeObserver(this.schedule);
     this.resize.observe(viewport);
-    viewport.addEventListener('scroll',this.schedule,{passive:true});
+    // A scroll event can already have a pending animation frame. Fill distant
+    // page shells now so that frame cannot expose an empty page after a jump.
+    viewport.addEventListener('scroll',()=>this.pages.length?this.paint():this.schedule(),{passive:true});
     viewport.addEventListener('focusout',this.schedule);
+  }
+  registerPage(host:HTMLElement,mounted:()=>boolean,refresh:Refresh){
+    this.pages.push({host,mounted});
+    this.register(host,refresh);
   }
   register(host:HTMLElement,refresh:Refresh,scale?:(pt:number)=>void){
     this.hosts.set(host,refresh);
@@ -89,21 +121,34 @@ export class PaperWindows {
     }
   }
   prune(){
+    // Section edits may splice replacement sheets ahead of previously registered ones.
+    this.pages=this.pages.filter(p=>p.host.isConnected).sort((a,b)=>{
+      if(a.host===b.host)return 0;
+      return a.host.compareDocumentPosition(b.host)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1;
+    });
     for(const host of this.hosts.keys())if(!host.isConnected){
       this.observer.unobserve(host);this.resize.unobserve(host);
       this.active.delete(host);this.hosts.delete(host);this.scales.delete(host);
     }
   }
   schedule=()=>{
-    if(!this.frame&&this.active.size)this.frame=requestAnimationFrame(this.paint);
+    if(!this.frame&&(this.active.size||this.pages.length))this.frame=requestAnimationFrame(this.paint);
   };
   paint=()=>{
     cancelAnimationFrame(this.frame);this.frame=0;
-    if(!this.active.size||!this.viewport.clientHeight)return;
+    if(!(this.active.size||this.pages.length)||!this.viewport.clientHeight)return;
     const view=this.viewport.getBoundingClientRect(),pt=this.point();
+    const anchor=includePages(this.pages,view,this.active);
     for(const host of this.active){
       if(!host.isConnected){this.prune();continue;}
       if(!this.hosts.get(host)!(view,pt))this.active.delete(host);
+    }
+    if(anchor?.host.isConnected){
+      const delta=anchor.host.getBoundingClientRect().top-anchor.top;
+      if(Math.abs(delta)>=.5){
+        this.viewport.scrollTop+=delta;
+        this.schedule();
+      }
     }
   };
 }

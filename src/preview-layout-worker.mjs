@@ -14,17 +14,25 @@ async function fetchAsset(path){
   if(!response.ok)throw Error('Browser Engine asset unavailable');
   return response;
 }
-async function loadAssets(fontBindings){
+let openingModules;
+function loadModules(){
   const root=new URL('/worker-engine/',self.location.origin);
   const coreUrl=new URL('core.mjs',root).href,wasmUrl=new URL('flowdoc_text_engine.js',root).href;
   // Fetch only verified bundle paths, in parallel with Core and WASM.
-  const [core,wasm,outlines,files]=await Promise.all([
+  return Promise.all([
     import(/* @vite-ignore */ coreUrl),
     import(/* @vite-ignore */ wasmUrl).then(async module=>{
       await module.default({module_or_path:new URL('flowdoc_text_engine_bg.wasm',root)});
       return module;
     }),
     fetchAsset(new URL('outlines.json',root)).then(r=>r.json()),
+  ]);
+}
+async function loadAssets(fontBindings){
+  const modules=openingModules??loadModules();
+  openingModules=undefined;
+  const [[core,wasm,outlines],files]=await Promise.all([
+    modules,
     Promise.all(fontBindings.map(async face=>{
       const binding=browserFont(face);
       if(!binding)throw Error('Font outside the browser bundle');
@@ -270,6 +278,13 @@ async function header({draft,revision,started,cache,editing,engineMs,pageIndex,p
 
 let session;
 self.onmessage=({data:message})=>{
+  if(message.kind==='prepare-visible'){
+    // Start static bundle reads alongside the authorized window request.
+    // Font data must still wait for the verified server bindings.
+    openingModules??=loadModules();
+    void openingModules.catch(()=>{});
+    return;
+  }
   if(message.kind==='visible-only')return visibleOnly(message).catch(()=>self.postMessage({kind:'unavailable'}));
   if(message.kind==='open'){
     session?.close();

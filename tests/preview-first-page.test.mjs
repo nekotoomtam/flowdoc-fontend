@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {matchesOpening,visibleDraft,sealedPage} from '../src/preview-first-page.mjs';
+import {matchesOpening,visibleDraft,sealedPage,sameOpeningRows} from '../src/preview-first-page.mjs';
 
 function example(){
   const table={type:'table',props:{},columns:[{}],rowIds:[]};
@@ -26,6 +26,20 @@ test('opening reads bounded rows without mutating the original or cloning its ta
   assert.equal(table.rowIds.length,500);
   assert.equal(visibleDraft(definition,{...trial,pageIndex:2}).rows,144);
   assert.equal(visibleDraft(definition,{...trial,pageIndex:3}),undefined);
+});
+test('only an exact first window can match the complete saved draft',()=>{
+  const {definition,trial,nodes}=example();
+  const prefix=structuredClone(visibleDraft(definition,trial).definition);
+  assert.equal(visibleDraft(prefix,trial),undefined);
+  assert.equal(visibleDraft(prefix,trial,500).rows,48);
+  for(const total of [48,99,NaN,500.5])assert.equal(visibleDraft(prefix,trial,total),undefined);
+  assert.equal(visibleDraft(prefix,{...trial,pageIndex:1},500),undefined);
+  assert.equal(sameOpeningRows(prefix,definition,500),true);
+  assert.equal(sameOpeningRows(prefix,definition,5000),false);
+  nodes.b47.children[0].text='changed';
+  assert.equal(sameOpeningRows(prefix,definition,500),false);
+  prefix.sections[0].source.fragment.nodes.t.rowIds.pop();
+  assert.equal(visibleDraft(prefix,trial,500),undefined);
 });
 test('complex layout, inputs and small documents stay on the complete path',()=>{
   for(const change of [x=>x.table.rowIds.length=80,x=>x.table.props.headerRowCount=1,

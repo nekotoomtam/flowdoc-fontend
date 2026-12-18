@@ -1,6 +1,6 @@
 // Only a prefix of a plain, independently flowing table can be certified.
 // Do not enumerate or clone the unobserved rows on the UI thread.
-export function visibleDraft(definition,trial){
+export function visibleDraft(definition,trial,prefixTotal){
   const index=trial?.pageIndex??0;
   if(!Number.isInteger(index)||index<0||index>2||trial?.focus||trial?.images?.length||
     trial?.dateBlanks?.length||trial?.numberBlanks?.length||trial?.sections?.length!==1||
@@ -24,7 +24,9 @@ export function visibleDraft(definition,trial){
   for(const id of roots){
     const node=fragment.nodes[id];
     if(node?.type==='table'){
-      if(table||node.rowIds.length<100||node.rowIds.length<=rows||node.columns.length>12||
+      const prefix=prefixTotal!==undefined;
+      if(prefix&&(!Number.isSafeInteger(prefixTotal)||prefixTotal<100||index!==0||node.rowIds.length!==rows))return;
+      if(table||!prefix&&(node.rowIds.length<100||node.rowIds.length<=rows)||node.columns.length>12||
          node.props.headerRowCount||node.props.repeatHeaderRows||node.props.extendVerticalBordersToBodyEnd||
          node.rowGroups?.length||node.cellRepeats?.length)return;
       table={...node,rowIds:node.rowIds.slice(0,rows)};
@@ -45,6 +47,19 @@ export function visibleDraft(definition,trial){
   }
   return {index,rows,definition:{...definition,examples:[],sections:[{...section,
     source:{...source,fragment:{rootIds:roots,nodes}}}]}};
+}
+
+// Compare only what was sent to the short-lived Worker. The complete
+// definition and the JSONB prefix need not enumerate keys in the same order.
+export function sameOpeningRows(prefix,definition,total){
+  const host=definition.sections?.[0]?.source?.fragment;
+  if(!host||host.nodes[host.rootIds[0]]?.rowIds?.length!==total)return false;
+  const trial={sections:[{}]};
+  const left=visibleDraft(prefix,trial,total),right=visibleDraft(definition,trial);
+  if(!left||!right)return false;
+  const stable=value=>JSON.stringify(value,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)
+    ?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+  return stable(left)===stable(right);
 }
 
 export function sealedPage(draw,cache,tableId,{index,rows}){

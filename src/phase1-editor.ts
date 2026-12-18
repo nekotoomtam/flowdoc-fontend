@@ -6211,7 +6211,7 @@ function cancelPreview() {
   previewUtils.hidden=true;previewPageNavigation.hidden=true;
   previous.disabled=true;next.disabled=true;
 }
-async function load() {
+async function load(forPreview=false) {
   if(isLoading||readLost||paged&&(isSaving||pendingSave))return;
   const previous=paged;
   if(previous){
@@ -6233,7 +6233,7 @@ async function load() {
     const pt=Math.min(2.5,Math.max(0.75,(window.innerWidth-32)/595));
     const count=Math.min(64,Math.ceil(window.innerHeight/((18+2*defaultCellPadding)*pt))+1);
     const part=windowed?(editorQuery.get('paperRows')==='1'?'slice=0,':'rows=')+count:
-      previous?'complete':undefined;
+      previous?(forPreview&&previous.page.draft.fingerprint.startsWith('rows-v1:')?'complete-preview':'complete'):undefined;
     const data=await readDraft(part);
     if(readLost)return;
     if(paged&&!previous){
@@ -8349,7 +8349,7 @@ function changeMode(mode:'define'|'preview') {
   if(editorSession||openingRows||openingFailed)return;
   if(paged){
     if(mode==='preview'&&!isLoading&&!previewTab.disabled&&finishPaperLiteral(true)&&!isDirty())
-      void load().then(()=>{if(!paged&&!readLost&&!previewTab.disabled)changeMode('preview');});
+      void load(true).then(()=>{if(!paged&&!readLost&&!previewTab.disabled)changeMode('preview');});
     return;
   }
   clearPaperHover();

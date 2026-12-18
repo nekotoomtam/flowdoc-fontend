@@ -274,6 +274,8 @@ let undoneTable:{base:Definition;definition:Definition;table:Ref}|undefined;
 let previewInputsPending=false;
 let invalidInspector:'frame'|'cell'|undefined;
 let isSaving = false, isLoading = false, hasConflict = false, showingPreview = false;
+let openingRows: {rows:number;total:number;draft:Draft}|undefined;
+let openingFailed=false;
 let trialBase:{previewId:string;trial:Trial;structure:number}|undefined;
 let preview: Preview | undefined, pendingPreview: AbortController | undefined, pageIndex = 0;
 
@@ -2172,7 +2174,7 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
 function reveal(item:Outline){
   for(let parent=item.parent;parent;parent=parent.parent)expanded.set(refKey(parent.ref),true);
 }
-const isDirty=()=>Boolean(draft&&draft.definition!==savedDefinition);
+const isDirty=()=>Boolean(!openingRows&&!openingFailed&&draft&&draft.definition!==savedDefinition);
 function confirmNavigation(event:BeforeUnloadEvent){event.preventDefault();event.returnValue='';}
 type CatalogEntry={templateId:string;relatedDrafts?:{id:string;source:number}[];issuerVersion?:number|null;libraryVersions?:{pinned:number|null;versions:number[]}};
 let draftContext:{parent:string;source?:number;active?:number}|undefined;
@@ -2283,7 +2285,7 @@ function updateDraftHeader(){
     !(embedded||submissionId)||dirty||accessLost||hasConflict||isSaving?state:'',
     draftContext?.active?'ระบบรับงานใช้รุ่น '+draftContext.active:''].filter(Boolean).join(' · ');
   editorBadge.hidden=!draft.readOnly;
-  editorBadge.textContent=draft.readOnly?'อ่านอย่างเดียว':'';
+  editorBadge.textContent=openingRows?'กำลังโหลดตาราง · '+openingRows.rows+' จาก '+openingRows.total+' แถว':draft.readOnly?'อ่านอย่างเดียว':'';
   const canReview=Boolean(!embedded&&company&&draft.canReview);
   defineTab.hidden=compact;
   defineTab.textContent=draft.readOnly?'ดูโครง':'แก้โครง';
@@ -2453,7 +2455,7 @@ function showDraft(data: Draft, keep?: Ref) {
   // The loading grid is narrower than the actual editor. Size the paper only
   // after revealing it so the first window isn't built at the loading zoom.
   if(paperWindows&&!editor.hidden){fitPaper();paperWindows.paint();}
-  if(!compactPreviewOnly())updateMeasuredDraft(data);
+  if(!openingRows&&!compactPreviewOnly())updateMeasuredDraft(data);
   document.body.dataset.revision=String(data.revision);
 }
 reviewButton.onclick=async()=>{
@@ -5947,7 +5949,7 @@ sessionForm.addEventListener('submit',async event=>{
   finally{signingIn=false;submit.disabled=false;}
 });
 async function saveStructure(returnAfterSave?:TrialReturn){
-  if(compactPreviewOnly()||editorSession)return;
+  if(openingRows||openingFailed||compactPreviewOnly()||editorSession)return;
   if(literalEdit&&!finishPaperLiteral(true))return;
   if((!isDirty()&&!pendingSave)||isSaving||hasConflict||draft.readOnly||!!invalidInspector)return;
   const linkedIssue=linkedColumnIssue(draft.definition);
@@ -6022,15 +6024,40 @@ saveDraft.addEventListener('click',()=>void saveStructure());
 saveAndReturnPreview.addEventListener('click',()=>{
   if(!saveAndReturnPreview.disabled&&pendingTrialReturn?.destination)void saveStructure(pendingTrialReturn);
 });
-async function readDraft() {
-  const response=await editorFetch(paperVersion?endpoint+'/versions/'+encodeURIComponent(paperVersion):endpoint,{headers:{...sharedPreviewHeaders,...editorAccountHeaders},signal:AbortSignal.timeout(15000)});
+function firstTable(data:Draft){
+  const fragment=data.definition.sections[0]?.source.fragment;
+  const node=fragment&&nodeAt(fragment,fragment.rootIds[0]);
+  return node?.type==='table'?node:undefined;
+}
+async function readDraft(part?:string):Promise<Draft> {
+  const requestHeaders=part?{'X-FlowDoc-Draft-Open':part}:undefined;
+  const response=await editorFetch(paperVersion?endpoint+'/versions/'+encodeURIComponent(paperVersion):endpoint,{headers:{...sharedPreviewHeaders,...editorAccountHeaders,...requestHeaders},signal:AbortSignal.timeout(15000)});
   if(embedded&&[401,403,404].includes(response.status))throw Error(embedAccessExpired);
   workingPreviewEnabled=!embedded&&response.headers.get('X-FlowDoc-Working-Preview')==='1';
   cellRulesEnabled=response.headers.get('X-FlowDoc-Cell-Rules')==='1';
   tablePositionEnabled=!embedded&&!company&&response.headers.get('X-FlowDoc-Table-Position')==='1';
   showBodyColumns(!embedded&&!company&&response.headers.get('X-FlowDoc-Body-Columns')==='1');
   if(sharedPreview&&response.status===410)throw Error(shareUnavailable);
-  const reply=await response.json() as ServiceReply;
+  const reply=await response.json() as ServiceReply & {opening?:NonNullable<typeof openingRows>};
+  if(response.ok&&reply.ok&&reply.opening&&part?.startsWith('rows=')){
+    const {draft:head,rows,total}=reply.opening;
+    if(head.readOnly!==true||head.templateId!==templateId||!head.fingerprint||!head.revision||
+       head.definition.nodeModelVersion!==20||head.definition.sections.length!==1||
+       !Number.isSafeInteger(rows)||firstTable(head)?.rowIds?.length!==rows||
+       part!=='rows='+rows||!Number.isSafeInteger(total)||total<=rows||readLost)throw Error('Draft unavailable');
+    openingRows=reply.opening;
+    previewInputsPending=true;
+    document.body.dataset.openingRows=String(rows);
+    showDraft(head);
+    delete document.body.dataset.editorOpening;
+    // Avoid downloading the remainder before the first sheet has painted.
+    if(!document.hidden){
+      await document.fonts.ready;
+      await new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+    }
+    if(readLost)throw Error('Draft unavailable');
+    return readDraft('complete');
+  }
   if(!response.ok||!reply.ok||!reply.value||(!sharedPreview&&reply.value.templateId!==templateId)||
     (submissionId&&(!reply.value.readOnly||reply.value.originalTemplateId!==submittedTemplateId||
       reply.value.submissionId!==submissionId))||
@@ -6068,8 +6095,30 @@ async function load() {
   const reloadButton=q<HTMLButtonElement>('reload');
   reloadButton.disabled=true;
   try{
-    const data=await readDraft();
+    // Request one viewport of plain rows only for a new personal Build.
+    // The slice is never the saved definition or a source for Preview.
+    const windowed=paperWindows&&!draft&&!company&&!embedded&&!submissionId&&!sharedPreview&&
+      !directPreview&&!paperOnly&&!paperVersion&&!compactPreviewOnly();
+    const pt=Math.min(2.5,Math.max(0.75,(window.innerWidth-32)/595));
+    const count=Math.min(64,Math.ceil(window.innerHeight/((18+2*defaultCellPadding)*pt))+1);
+    const data=await readDraft(windowed?'rows='+count:undefined);
     if(readLost)return;
+    let keep:Ref|undefined,restoreFocus=false,scrollLeft=0;
+    const staged=!!openingRows||openingFailed;
+    if(openingRows){
+      const head=openingRows.draft;
+      // Never merge the two reads. If another tab saved a new revision,
+      // open it from scratch and discard selection from the old version.
+      if(data.revision===head.revision&&data.fingerprint===head.fingerprint){
+        const table=firstTable(data),prefix=firstTable(head);
+        if(data.definition.sections[0]?.id!==head.definition.sections[0]?.id||!prefix||!table||
+          table.id!==prefix.id||table.rowIds?.length!==openingRows.total||
+          !prefix.rowIds?.every((id,i)=>table.rowIds?.[i]===id))throw Error('Draft unavailable');
+        keep=selection?.ref;
+        restoreFocus=paper.contains(document.activeElement);
+        scrollLeft=paperViewport.scrollLeft;
+      }
+    }
     cancelPreview();
     pendingSave=undefined;hasConflict=false;localParagraphInput.clear();history.length=0;savedDefinition=data.definition;conflict.hidden=true;
     if(sharedPreview){
@@ -6098,7 +6147,13 @@ async function load() {
     const openForReview=!draft&&company&&data.readOnly&&data.canReview;
     const openForPreview=directPreview&&data.revision>0;
     previewInputsPending=true;
-    showDraft(data);
+    openingRows=undefined;openingFailed=false;
+    showDraft(data,keep);
+    if(staged){
+      delete document.body.dataset.openingRows;
+      paperViewport.scrollLeft=scrollLeft;
+      if(restoreFocus)focusVisiblePaperSelection();
+    }
     if(embedded)void loadReviewSubmission();
     delete document.body.dataset.editorOpening;
     let fromCard=0;
@@ -6140,6 +6195,15 @@ async function load() {
     else if(showingPreview)openPreview();
   }catch(error){
     if(readLost)return;
+    if(openingRows||document.body.dataset.openingRows){
+      openingFailed=true;
+      editor.hidden=true;editor.inert=true;paper.replaceChildren();
+      selection=undefined;roots=[];outlines.clear();paperNodes.clear();treeNodes.clear();
+      delete document.body.dataset.revision;
+      delete document.body.dataset.openingRows;
+      editorBadge.hidden=true;
+      openingRows=undefined;
+    }
     if(embedded&&error instanceof Error&&error.message===embedAccessExpired){
       endEmbeddedPreviewSession();
     }else if(sharedPreview){
@@ -8131,7 +8195,7 @@ function showPreviewIssue(){
   q('preview-issue-slot').append(issuePanel(context,previewIssueRequest.signal,'preview'));
 }
 function changeMode(mode:'define'|'preview') {
-  if(editorSession)return;
+  if(editorSession||openingRows||openingFailed)return;
   clearPaperHover();
   pointerStart=undefined;
   stopPaperMove();
@@ -8229,7 +8293,7 @@ function openCompactWorkspace(){
 }
 
 compactPreviewMedia.addEventListener('change',()=>{
-  if(sharedPreview||paperOnly)return;
+  if(sharedPreview||paperOnly||openingFailed||openingRows)return;
   const compact=compactPreviewOnly();
   if(compact){
     resumeWideBuild=!!draft&&!directPreview&&!showingPreview;

@@ -24,6 +24,15 @@ export function checkSlice<T extends Snapshot>(slice:RowSlice<T>,id:string,start
 export class PagedTable<T extends Snapshot>{
   readonly edits=new Map<string,{ref:Ref;before:string;text:string}>();
   constructor(public page:RowSlice<T>){}
+  acknowledge(value:{tableSaved?:boolean;templateId:string;revision:number;fingerprint:string;changedRows?:number}){
+    const {draft}=this.page;
+    if(value.tableSaved!==true||value.templateId!==draft.templateId||value.revision!==draft.revision+1||
+      !/^[0-9a-f]{64}$/.test(value.fingerprint)||!Number.isSafeInteger(value.changedRows)||
+      !value.changedRows||value.changedRows<1||value.changedRows>this.edits.size)throw Error('Invalid save receipt');
+    draft.revision=value.revision;
+    draft.fingerprint=value.fingerprint;
+    this.edits.clear();
+  }
   saveRequest(url:string){
     const {revision,fingerprint}=this.page.draft;
     const key=crypto.randomUUID();

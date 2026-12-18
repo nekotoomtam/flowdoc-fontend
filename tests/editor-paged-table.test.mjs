@@ -55,3 +55,24 @@ test('rejects stale, incomplete, mismatched or wrongly addressed windows',()=>{
   state.record(ref,'different','แก้แล้ว');
   assert.throws(()=>state.complete(fixture(0,4).draft));
 });
+
+test('applies a matching receipt once, keeps the current slice and rejects stale acknowledgements',()=>{
+  const state=new PagedTable(fixture());
+  state.record(ref,'แถว 0','ใหม่');
+  const ok={tableSaved:true,templateId:'test',revision:2,fingerprint:'a'.repeat(64),changedRows:1};
+  for(const corrupt of [{revision:3},{templateId:'wrong'},{changedRows:0},{fingerprint:'short'},{tableSaved:false}]){
+    assert.throws(()=>state.acknowledge({...ok,...corrupt}));
+    assert.equal(state.edits.size,1);
+    assert.equal(state.page.draft.revision,1);
+  }
+  state.acknowledge(ok);
+  assert.equal(state.edits.size,0);
+  assert.equal(state.page.draft.revision,2);
+  assert.equal(state.page.draft.fingerprint,ok.fingerprint);
+  assert.throws(()=>state.acknowledge(ok));
+  assert.throws(()=>state.replace(fixture(2)));
+  const next=fixture(2);
+  Object.assign(next.draft,{revision:2,fingerprint:ok.fingerprint});
+  state.replace(next);
+  assert.equal(state.page.start,2);
+});

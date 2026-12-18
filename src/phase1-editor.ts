@@ -6071,7 +6071,8 @@ async function saveStructure(returnAfterSave?:TrialReturn){
     const attempt=pendingSave=paged?pendingSave??paged.saveRequest(endpoint+'/structure'):
       draftSaveRequest(pendingSave,templateId?endpoint+'/structure':editorApi,
         templateId?'PUT':'POST',draft.definition,draft.revision);
-    const response=await editorFetch(attempt.url,{method:attempt.method,headers:{'Content-Type':'application/json',...editorAccountHeaders},
+    const response=await editorFetch(attempt.url,{method:attempt.method,headers:{'Content-Type':'application/json',...editorAccountHeaders,
+      ...(paged?{'X-FlowDoc-Row-Ack':'1'}:{})},
       body:attempt.body,signal:AbortSignal.timeout(20000)});
     if(readLost||handleEmbedAccess(response))return;
     if(response.status===401){resumeEditorSession('save',!signingIn,returnAfterSave);return;}
@@ -6087,6 +6088,15 @@ async function saveStructure(returnAfterSave?:TrialReturn){
     if(response.status===409&&attempt.method==='POST'&&issue?.code==='TEMPLATE_IDENTITY_CONFLICT'&&issue.path==='docKey'){
       status.textContent='บันทึกร่างไม่ได้ · กรุณาใช้รหัสโครงอื่น';
       recoverDraftKey();
+      return;
+    }
+    if(response.ok&&result.ok&&paged&&result.value&&!result.value.definition){
+      paged.acknowledge(result.value);
+      pendingSave=undefined;
+      document.body.dataset.revision=String(draft.revision);
+      status.textContent='บันทึกข้อความแล้ว · ครั้งที่ '+draft.revision;
+      afterPaint('flowdoc:structure-save',started,{revision:draft.revision});
+      scheduleRows();
       return;
     }
     if(!response.ok||!result.ok||!result.value?.definition||

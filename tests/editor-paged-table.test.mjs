@@ -76,3 +76,19 @@ test('applies a matching receipt once, keeps the current slice and rejects stale
   state.replace(next);
   assert.equal(state.page.start,2);
 });
+
+test('row fingerprints bind a full handoff and keep absolute row hints across scroll',()=>{
+  const tag='rows-v1:'+'a'.repeat(64);
+  const slice=fixture(2);slice.draft.fingerprint=tag;
+  const state=new PagedTable(checkSlice(slice,'test',2,2));
+  state.record({...ref,nodeId:'p2',part:'inline:run2'},'แถว 2','ใหม่');
+  const top=fixture();top.draft.fingerprint=tag;
+  state.replace(top);
+  assert.equal(JSON.parse(state.saveRequest('url').body).edits[0].row,2);
+  const full=fixture(0,4).draft;
+  assert.throws(()=>state.complete(full));
+  assert.throws(()=>state.complete({...full,rowFingerprint:tag,fingerprint:tag}));
+  assert.throws(()=>state.complete({...full,rowFingerprint:'rows-v1:'+'b'.repeat(64)}));
+  assert.throws(()=>state.acknowledge({templateId:'test',tableSaved:true,revision:2,fingerprint:full.fingerprint,changedRows:1}));
+  assert.equal(state.complete({...full,rowFingerprint:tag}).sections[0].source.fragment.nodes.p2.children[0].text,'ใหม่');
+});

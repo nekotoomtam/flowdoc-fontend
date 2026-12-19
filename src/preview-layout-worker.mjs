@@ -187,7 +187,7 @@ function watchEditingPage(base,send,revision,trial,definition,document,sample,pa
     },
   };
 }
-async function visiblePage({clip,trial,asset,signal,revision,cache,range=false,skip=0,limit=2}){
+async function visiblePage({clip,trial,asset,signal,revision,cache,range=false,skip=0,limit=2,publish}){
   if(!clip)return;
   const {core,runtime,fonts}=asset,{definition,index,rows}=clip;
   const sample={docKey:definition.docKey,version:definition.version,data:trial.data,sections:trial.sections};
@@ -199,13 +199,25 @@ async function visiblePage({clip,trial,asset,signal,revision,cache,range=false,s
   markBlankRuns(document,marks);
   const table=document.rootIds.map(id=>document.nodes[id]).find(n=>n.type==='table');
   if(!table)return;
+  const project=draw=>{
+    const bindings=trialBindings(definition,document,sample,draw);
+    const paths=Object.fromEntries(fonts.map(font=>[font.id,font.outline]));
+    const used=new Set(draw.pages.flatMap(page=>page.commands.map(command=>command.fontId)));
+    return {draw,bindings,paths,fonts:Object.keys(paths).filter(id=>used.has(id))};
+  };
+  if(publish){
+    // One composition and one live table flow. The earlier page stays in
+    // draw for cross-page input offsets, but is never projected again.
+    return core.layoutBrowserOpening(document,runtime,signal,(partial,step)=>{
+      const pageIndex=step.closedPages-1;
+      publish({kind:'visible-range',revision,index:pageIndex,rows,following:pageIndex===0,
+        measuredRows:step.measuredRows,retainedRows:step.retainedRows,pages:[localPage(project(partial),pageIndex)]});
+    });
+  }
   const draw=await core.layoutBrowserPreview(document,runtime,undefined,signal,cache);
   const indexes=range?sealedRange(draw,cache,table.id,clip):sealedPage(draw,cache,table.id,clip)?[index]:[];
   if(indexes.length<=skip)return;
-  const bindings=trialBindings(definition,document,sample,draw);
-  const paths=Object.fromEntries(fonts.map(font=>[font.id,font.outline]));
-  const used=new Set(draw.pages.flatMap(page=>page.commands.map(command=>command.fontId)));
-  const projection={draw,bindings,paths,fonts:Object.keys(paths).filter(id=>used.has(id))};
+  const projection=project(draw);
   if(range)return {kind:'visible-range',revision,index:index+skip,rows,pages:indexes.slice(skip,skip+limit).map(i=>localPage(projection,i))};
   return {kind:'visible-page',revision,index,rows,page:localPage(projection,index)};
 }
@@ -232,6 +244,14 @@ async function visibleRange({kind,clip,fonts,trial,revision,fingerprint}){
   }
   const {asset,cache}=opening;
   const signal=new AbortController().signal;
+  if(kind==='opening-pair'&&clip?.index===0&&clip.rows===64&&asset.core.layoutBrowserOpening){
+    const count=await visiblePage({clip,asset,trial,revision,signal,publish:page=>self.postMessage(page)});
+    if(count!==undefined){
+      // Insufficient lookahead leaves the pending destination to Service.
+      if(count<2)self.postMessage({kind:'unavailable'});
+      return;
+    }
+  }
   const layout=(part,skip)=>visiblePage({clip:part,asset,trial,revision,cache,range:true,signal,skip,
     limit:part.rows===32?1:2});
   const result=kind==='opening-pair'?await stageOpening(clip,trial,layout,page=>self.postMessage(page)):await layout(clip,0);

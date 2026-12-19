@@ -1,3 +1,20 @@
+// src/layout/tableWindow.ts
+function windowEligible(d, partial) {
+  const section = d.sections?.[0];
+  if (d.sections?.length !== 1 || !section || section.header || section.footer || section.endingArea || d.formatInstances?.length || section.role === "cover") return false;
+  const table = d.nodes[section.rootIds[0] ?? ""];
+  if (table?.type !== "table" || table.props.headerRowCount || table.props.repeatHeaderRows || table.rowGroups?.length || table.rowIds.length < (partial ? 1 : 100)) return false;
+  for (const id in d.nodes) {
+    const n = d.nodes[id];
+    if (n.type === "text-block") {
+      if (n.props.anchorId || n.props.toc || n.props.keepTogether || n.props.pageFieldLayout || n.children.some((i) => i.type !== "text" && i.type !== "line-break")) return false;
+    } else if (n.type === "table-cell") {
+      if (n.childIds.length !== 1 || (n.props.rowSpan ?? 1) !== 1 || (n.props.colSpan ?? 1) !== 1 || d.nodes[n.childIds[0]]?.type !== "text-block") return false;
+    } else if (n !== table && n.type !== "table-row") return false;
+  }
+  return true;
+}
+
 // src/composition/resolvedDocument.ts
 function validTableOffset(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
@@ -1696,7 +1713,7 @@ async function cellTableFlow(d, t, runtime, s) {
   for (const w of widths) xs.push(xs.at(-1) + w);
   const labelIds = new Set((t.rowGroups ?? []).flatMap((g) => g.groupLabel ? [g.groupLabel.cellId] : []));
   const cells = pass?.cells ?? [];
-  if (grid) for (const c of grid.cells) {
+  const measure = async (c) => {
     if (runtime.checkpoint) await runtime.checkpoint();
     const n = d.nodes[c.id];
     if (n?.type !== "table-cell") throw new LayoutError(c.id, "Expected cell");
@@ -1720,8 +1737,41 @@ async function cellTableFlow(d, t, runtime, s) {
       cell.label = { first: first2, continuation, active: first2, shown: false, windowFrom: 0 };
       cell.lines = [];
     }
-    cells.push(cell);
-  }
+    return cell;
+  };
+  const canBatch = runtime.nativeCellBatch && !s.bounded && !runtime.checkpoint && !runtime.browserCache && !runtime.spacingProbe && !t.rowGroups?.length;
+  const shortText = (c) => {
+    if (c.rowSpan !== 1 || c.colSpan !== 1) return false;
+    const n = d.nodes[c.id];
+    if (n?.type !== "table-cell" || n.childIds.length !== 1) return false;
+    const block = d.nodes[n.childIds[0]];
+    if (block?.type !== "text-block" || block.props.pageFieldLayout || block.children.length !== 1) return false;
+    const leaf = block.children[0];
+    return leaf.type === "text" && !leaf.styleOverride && !leaf.textStyleId && leaf.text.length <= 256;
+  };
+  const pause = grid && s.pauseAfterPage && !pass && !s.bounded && !runtime.browserCache && !runtime.spacingProbe && !t.props.headerRowCount && !t.rowGroups?.length && (s.source || t.rowIds.length >= 100) && grid.cells.every((c) => {
+    const cell = d.nodes[c.id];
+    if (c.rowSpan !== 1 || c.colSpan !== 1 || cell?.type !== "table-cell" || cell.childIds.length !== 1) return false;
+    const block = d.nodes[cell.childIds[0]];
+    return block?.type === "text-block" && !block.props.keepTogether && !block.props.pageFieldLayout;
+  }) ? s.pauseAfterPage : void 0;
+  if (s.source && !pause) throw new LayoutError(t.id, "Unsupported partial table");
+  const measureRange = async (start, until, out) => {
+    if (grid) for (let i = start; i < until; ) {
+      let end = i;
+      if (canBatch) while (end < until && end - i < 8 && shortText(grid.cells[end])) end++;
+      if (end - i < 2) {
+        out.push(await measure(grid.cells[i++]));
+        continue;
+      }
+      for (const item of await Promise.allSettled(grid.cells.slice(i, end).map(measure))) {
+        if (item.status === "rejected") throw item.reason;
+        out.push(item.value);
+      }
+      i = end;
+    }
+  };
+  if (grid && !pause) await measureRange(0, grid.cells.length, cells);
   const headerCount = t.props.headerRowCount, headerCells = cells.filter((c) => c.row < headerCount);
   const body = cells.filter((c) => c.row >= headerCount).map((c) => ({ ...c, row: c.row - headerCount }));
   const keptParagraphs = [];
@@ -1736,7 +1786,7 @@ async function cellTableFlow(d, t, runtime, s) {
     }
   }
   const labelsById = new Map(body.filter((c) => c.label).map((c) => [c.id, c]));
-  const rowIds = t.rowIds.slice(headerCount);
+  const rowIds = pause ? [] : t.rowIds.slice(headerCount);
   const rowPositions = new Map(rowIds.map((id, i) => [id, i]));
   const starts = (t.rowGroups ?? []).flatMap((group, index) => group.keepStart ? [{ group, index, start: rowPositions.get(group.prefixRowIds[0] ?? group.firstMemberRowId), member: rowPositions.get(group.firstMemberRowId), relaxed: false }] : []);
   const labelHeight = (c) => c.padding.top + c.label.active.reduce((sum, line) => sum + line.heightPt, 0) + c.padding.bottom;
@@ -1768,9 +1818,10 @@ async function cellTableFlow(d, t, runtime, s) {
   if (!Number.isFinite(stroke) || stroke < 0 || stroke > 1) throw new LayoutError(t.id, "Invalid spacing probe row stroke");
   if (stroke && (headerCount || body.some((c) => c.rowSpan !== 1 || c.label))) throw new LayoutError(t.id, "Spacing probe requires ordinary unmerged rows without headers");
   const rowSpace = rowIds.map(() => stroke);
-  const planCache = runtime.browserCache && !s.bounded && !t.rowGroups?.length && !runtime.spacingProbe && !keptParagraphs.length && body.every((c) => c.rowSpan === 1) ? runtime.browserCache : void 0;
-  const independent = !!planCache && body.every((c) => c.colSpan === 1);
-  if (independent) pass?.capture?.(cells, xs, s.left);
+  const simpleRows = !s.bounded && !t.rowGroups?.length && !runtime.spacingProbe && !keptParagraphs.length && body.every((c) => c.rowSpan === 1);
+  const planCache = simpleRows ? runtime.browserCache : void 0;
+  const independent = simpleRows && body.every((c) => c.colSpan === 1);
+  if (independent && planCache) pass?.capture?.(cells, xs, s.left);
   const cellHeight = (c) => (c.lines.at(-1)?.offset ?? c.padding.top) + (c.lines.at(-1)?.line.heightPt ?? 0) + c.padding.bottom;
   const fullGeometry = () => {
     const heights = rowIds.map(() => 0), ordered = independent ? body : [...body].sort((a, b) => a.row + a.rowSpan - b.row - b.rowSpan || a.row - b.row || a.column - b.column);
@@ -1784,7 +1835,7 @@ async function cellTableFlow(d, t, runtime, s) {
       const start = heights.slice(0, c.row).reduce((a, b) => a + b, 0), need = Math.max(0, c.label.windowFrom - start) + labelHeight(c), have = heights.slice(c.row, c.row + c.rowSpan).reduce((a, b) => a + b, 0);
       if (need > have) heights[c.row + c.rowSpan - 1] += need - have;
     }
-    const ys = [0];
+    const ys = [s.source?.start?.rowY ?? 0];
     for (const h of heights) ys.push(ys.at(-1) + h);
     return { heights, ys };
   };
@@ -1845,7 +1896,7 @@ async function cellTableFlow(d, t, runtime, s) {
     for (let i = begin; i < limit; i++) {
       const c = list[i], start = ys[c.row], end = ys[c.row + c.rowSpan], lo = Math.max(start, from2), hi = Math.min(end, to);
       if (hi - lo <= eps) continue;
-      paintedCells.add(c.id);
+      if (s.bounded) paintedCells.add(c.id);
       const x = s.left + xs[c.column], right = s.left + xs[c.column + c.colSpan], top = at + lo - from2, bottom = at + hi - from2;
       if (c.fillColor) s.fill?.(x, top, right - x, bottom - top, c.fillColor, c.id);
       if (!sharedTop || lo > from2 + eps) edge("h", top, x, right);
@@ -1890,7 +1941,7 @@ async function cellTableFlow(d, t, runtime, s) {
   };
   const fullBodyHeight = Math.max(s.bottom - s.top, s.nextCapacity ?? 0) - (t.props.repeatHeaderRows ? headerHeight : 0);
   omitOversizedImages(body, fullBodyHeight);
-  let from = 0, first = true, pendingLabel;
+  let from = s.source?.start?.from ?? 0, first = !s.source?.start, pendingLabel;
   const stop = (reason = "height-limit") => {
     const unfinished = body.filter((c) => c.lines.some((l) => !l.drawn)), ys = geometry().ys;
     const row = Math.min(rowIds.length - 1, Math.max(0, ys.findLastIndex((y) => y <= from + eps)));
@@ -1911,7 +1962,7 @@ async function cellTableFlow(d, t, runtime, s) {
     throw new FormatStop(actual, cursors.length ? cursors : [formatCursor(d, t.id, "node", { nodeType: "table" })], completedNodeIds);
   };
   for (const c of body) if (!s.bounded && c.padding.top + c.padding.bottom > fullBodyHeight + eps) throw new LayoutError(c.id, "Cell padding exceeds printable page");
-  if (!rowIds.length || geometry().ys.at(-1) <= eps) {
+  if (!pause && (!rowIds.length || geometry().ys.at(-1) <= eps)) {
     if (s.y + headerHeight > s.bottom + eps) s.nextPage();
     if (headerCount) drawHeader();
     return;
@@ -1926,7 +1977,7 @@ async function cellTableFlow(d, t, runtime, s) {
   if (rowMetrics && changed !== void 0) rowMetrics[changed] = metric(rowIds[changed], changed);
   let equalRows = 0;
   if (prior && rowMetrics) while (equalRows < rowMetrics.length && equalRows < prior.rows.length && prior.rows[equalRows] === rowMetrics[equalRows]) equalRows++;
-  const nextInk = independent ? new Int32Array(rowIds.length + 1) : void 0;
+  const nextInk = independent && !pause ? new Int32Array(rowIds.length + 1) : void 0;
   if (nextInk) {
     nextInk[rowIds.length] = -1;
     for (let row = rowIds.length - 1; row >= 0; row--)
@@ -1948,9 +1999,43 @@ async function cellTableFlow(d, t, runtime, s) {
   }
   const cuts = [];
   let canReplay = !!prior;
+  let lastInk = -1, released = 0;
+  const extend = async (g, edge) => {
+    while (rowIds.length < t.rowIds.length && (lastInk < 0 || g.ys[lastInk] <= edge + eps)) {
+      const first2 = rowIds.length, until = Math.min(first2 + 8, t.rowIds.length);
+      const batch = [];
+      await measureRange(first2 * widths.length, until * widths.length, batch);
+      for (let row = first2; row < until; row++) {
+        const offset = (row - first2) * widths.length;
+        const list = batch.slice(offset, offset + widths.length);
+        if (row === 0 && s.source?.start) {
+          const { lines } = s.source.start;
+          if (lines.length !== list.length) throw new LayoutError(t.id, "Changed cursor columns");
+          for (const [col, cell] of list.entries()) {
+            const saved = lines[col];
+            if (saved.length !== cell.lines.length) throw new LayoutError(t.id, "Changed cursor lines");
+            for (const [i, line] of cell.lines.entries()) [line.offset, line.drawn] = saved[i];
+          }
+        }
+        let height = 0;
+        for (const cell of list) {
+          if (cell.padding.top + cell.padding.bottom > fullBodyHeight + eps) throw new LayoutError(cell.id, "Cell padding exceeds printable page");
+          if (cell.lines.length) lastInk = row;
+          height = Math.max(height, cellHeight(cell));
+          body.push(cell);
+        }
+        cellsByRow.set(row, list);
+        rowIds.push(t.rowIds[row]);
+        g.heights.push(height);
+        g.ys.push(g.ys.at(-1) + height);
+      }
+    }
+    if (s.source?.hasMore && (lastInk < 0 || g.ys[lastInk] <= edge + eps)) s.source.exhausted();
+  };
   pages: while (true) {
     if (runtime.checkpoint) await runtime.checkpoint();
     let g = geometry();
+    if (pause) await extend(g, from + s.bottom - s.y);
     if (from >= g.ys.at(-1) - eps) break;
     if (!independent) {
       for (const c of body) if (c.label && g.ys[c.row + c.rowSpan] > from + eps) {
@@ -1962,14 +2047,14 @@ async function cellTableFlow(d, t, runtime, s) {
     pendingLabel = void 0;
     const hh = first || t.props.repeatHeaderRows ? headerHeight : 0, capacity = s.bottom - s.y - hh;
     const full = Math.max(s.bottom - s.top, s.nextCapacity ?? 0) - (t.props.repeatHeaderRows ? headerHeight : 0);
-    if (!independent || full < checkedCapacity) {
+    if (pause || !independent || full < checkedCapacity) {
       for (const c of body) if (!s.bounded && c.label && g.ys[c.row + c.rowSpan] > from + eps && labelHeight(c) > full + eps) {
         const error = new LayoutError(c.id, "Group label cannot fit a usable page");
         error.reason = "group-label-does-not-fit";
         throw error;
       }
-      for (const [i, id] of rowIds.entries()) {
-        const r = d.nodes[id];
+      for (let i = released; i < rowIds.length; i++) {
+        const id = rowIds[i], r = d.nodes[id];
         if (!s.bounded && r?.type === "table-row" && !r.props.allowBreak && g.ys[i + 1] > from + eps && g.heights[i] > full + eps) throw new LayoutError(id, "Protected row exceeds page");
       }
       for (const c of body) for (const l of c.lines) if (!s.bounded && !l.drawn && l.line.heightPt + c.padding.top + c.padding.bottom > full + eps) throw new LayoutError(l.line.nodeId, l.line.kind === "image-frame" ? "Image frame cannot fit with table header and padding" : "Next whole line cannot fit with header");
@@ -1979,7 +2064,7 @@ async function cellTableFlow(d, t, runtime, s) {
     if (independent) {
       while (firstPending < body.length && body[firstPending].lines.every((l) => l.drawn)) firstPending++;
       const row = pastRow(g.ys, from) - 1;
-      if (row >= 0 && g.ys[row] === from && lastShift < row && firstPending >= row * widths.length)
+      if (row >= 0 && g.ys[row] === from && lastShift < row && firstPending >= (row - released) * widths.length)
         restartRow = row;
     }
     const saved = prior?.cuts[cuts.length];
@@ -2018,9 +2103,9 @@ async function cellTableFlow(d, t, runtime, s) {
     canReplay = false;
     const shifts = [];
     const through = independent ? pastRow(g.ys, from + capacity + eps) : rowIds.length;
-    const guard = nextInk ? nextInk[through] : planCache ? rowIds.findIndex((_, row) => g.ys[row] > from + capacity + eps && cellsByRow.get(row)?.some((c) => c.lines.length > 0)) : -1;
+    const guard = pause ? lastInk >= through ? lastInk : -1 : nextInk ? nextInk[through] : planCache ? rowIds.findIndex((_, row) => g.ys[row] > from + capacity + eps && cellsByRow.get(row)?.some((c) => c.lines.length > 0)) : -1;
     let cut = Math.min(g.ys.at(-1), from + capacity);
-    const limit = independent ? through * widths.length : body.length;
+    const limit = independent ? (through - released) * widths.length : body.length;
     const candidates = independent ? body.slice(firstPending, limit) : body;
     const later = independent && guard >= 0;
     const pending = candidates.flatMap((c) => c.lines.filter((l) => !l.drawn).map((l) => ({ start: g.ys[c.row] + l.offset, end: g.ys[c.row] + l.offset + l.line.heightPt + c.padding.bottom })));
@@ -2193,7 +2278,22 @@ async function cellTableFlow(d, t, runtime, s) {
     first = false;
     if (from < g.ys.at(-1) - eps) {
       if (s.bounded) stop();
+      if (s.source) {
+        let row = released;
+        while (row < rowIds.length && g.ys[row + 1] <= from && cellsByRow.get(row).every((c) => c.lines.every((l) => l.drawn))) row++;
+        const lines = cellsByRow.get(row).map((c) => c.lines.map((l) => [l.offset, l.drawn]));
+        s.source.save({ row: (s.source.start?.row ?? 0) + row, rowY: g.ys[row], from, lines });
+      }
       s.nextPage();
+      if (pause) {
+        const before = released;
+        while (released < rowIds.length && g.ys[released + 1] <= from && cellsByRow.get(released).every((c) => c.lines.every((l) => l.drawn))) {
+          cellsByRow.delete(released++);
+        }
+        body.splice(0, (released - before) * widths.length);
+        firstPending = 0;
+        await pause(rowIds.length, rowIds.length - released);
+      }
     }
   }
   if (body.some((c) => c.lines.some((l) => !l.drawn))) throw new LayoutError(t.id, "Merged table left pending content");
@@ -2494,7 +2594,7 @@ async function documentFlow(d, runtime, images = {}, bounds) {
     const pageFieldSlots = [];
     let hideNumbers = false;
     const pages = [];
-    let current, y = top, serial = 0;
+    let current, y = top, serial = bounds?.rows?.start?.serial ?? 0;
     let imagePlacements = 0;
     const addImage = (image) => {
       bounds?.signal?.throwIfAborted();
@@ -2635,6 +2735,12 @@ async function documentFlow(d, runtime, images = {}, bounds) {
         const offset = t.props.tableOffsetRatio === void 0 ? 0 : Math.max(0, available - t.columns.reduce((sum, column) => sum + toPt(column.width), 0)) * t.props.tableOffsetRatio;
         await cellTableFlow(d, t, runtime, {
           bounded,
+          ...bounds?.rows ? { source: { ...bounds.rows, save: (point) => bounds.rows.save({ ...point, serial, page: pages.length }) } } : {},
+          ...bounds?.pauseTable ? { pauseAfterPage: async (measuredRows, retainedRows) => {
+            bounds.signal?.throwIfAborted();
+            await bounds.pauseTable({ closedPages: pages.length - 1, tableId: t.id, measuredRows, retainedRows });
+            bounds.signal?.throwIfAborted();
+          } } : {},
           ...bounds?.tablePass?.table === t ? { pass: bounds.tablePass } : {},
           reusePage(index, tail) {
             const pass = bounds?.tablePass, prior = pass?.previous?.draw.pages;
@@ -2711,7 +2817,7 @@ async function documentFlow(d, runtime, images = {}, bounds) {
         continue;
       hideNumbers = "numbering" in section && section.numbering?.visibility === "hide";
       sectionId = section.sectionId;
-      sectionPageIndex = 0;
+      sectionPageIndex = bounds?.rows?.start?.page ?? 0;
       cover = section.role === "cover";
       pageRole = cover ? "cover" : section.sourceKind === "blank" ? "blank" : "body";
       setPage(section.page);
@@ -2755,6 +2861,8 @@ async function documentFlow(d, runtime, images = {}, bounds) {
           if (modes[`${k}Mode`] !== "continuation") bands[k] = await measure(b, "first");
           if (modes[`${k}Mode`] !== "first") continuationBands[k] = continuation === b && bands[k] ? bands[k] : await measure(continuation, "continuation");
         }
+      if (bounds?.rows?.start) while (pages.length < sectionPageIndex)
+        pages.push({ widthPt: widthPt2, heightPt, backgroundColor: "FFFFFF", sectionId, commands: [] });
       nextPage();
       let pendingBreak = false;
       let previousRoot;
@@ -3160,11 +3268,18 @@ function cacheTextRuntime(base, limits = { maxBytes: 8 * 1024 * 1024, maxEntries
     }
     return result;
   }
-  return { ...base.spacingProbe ? { spacingProbe: base.spacingProbe } : {}, ...base.fontId ? { fontId: (style) => base.fontId(style) } : {}, dispose() {
-    disposed = true;
-    entries.clear();
-    bytes = 0;
-  }, breaks: (text2) => get(JSON.stringify(["breaks", text2]), () => base.breaks(text2)), shape: (text2, font, size) => get(JSON.stringify(["shape", font, size, text2]), () => base.shape(text2, font, size)) };
+  return {
+    ...base.nativeCellBatch ? { nativeCellBatch: true } : {},
+    ...base.spacingProbe ? { spacingProbe: base.spacingProbe } : {},
+    ...base.fontId ? { fontId: (style) => base.fontId(style) } : {},
+    dispose() {
+      disposed = true;
+      entries.clear();
+      bytes = 0;
+    },
+    breaks: (text2) => get(JSON.stringify(["breaks", text2]), () => base.breaks(text2)),
+    shape: (text2, font, size) => get(JSON.stringify(["shape", font, size, text2]), () => base.shape(text2, font, size))
+  };
 }
 
 // src/template/areas.ts
@@ -4355,11 +4470,45 @@ async function layoutBrowserPreview(document, base, onPageClosed, signal, browse
     cache.dispose();
   }
 }
+async function layoutBrowserOpening(document, base, signal, publish) {
+  signal.throwIfAborted();
+  if (base.spacingProbe || !windowEligible(document, true)) return;
+  const stop = /* @__PURE__ */ Symbol("opening complete"), runtime = cacheTextRuntime(base);
+  let saved = 0, sent = 0, closed;
+  try {
+    await documentFlow(document, runtime, {}, {
+      signal,
+      maxPages: 3,
+      rows: { hasMore: true, save(cursor) {
+        saved = cursor.page;
+      }, exhausted() {
+        throw stop;
+      } },
+      onPageClosed({ pages, pageTexts, pageFieldSlots, contentsSlots }) {
+        if (pages.length !== sent + 1 || saved !== pages.length || pageTexts?.length || pageFieldSlots?.length || contentsSlots?.length || pages.at(-1).commands.some((c) => c.id.startsWith("system-page-"))) throw stop;
+        closed = { pages: pages.slice() };
+      },
+      async pauseTable(step) {
+        if (!closed || closed.pages.length !== step.closedPages || step.closedPages !== sent + 1) throw stop;
+        await publish(closed, step);
+        closed = void 0;
+        signal.throwIfAborted();
+        if (++sent === 2) throw stop;
+      }
+    });
+  } catch (error) {
+    if (error !== stop) throw error;
+  } finally {
+    runtime.dispose();
+  }
+  return sent;
+}
 export {
   composeDocument,
   createBrowserComposer,
   createBrowserLayoutCache,
   decodeShape,
+  layoutBrowserOpening,
   layoutBrowserPreview,
   prepareGeneration,
   scriptSpans,

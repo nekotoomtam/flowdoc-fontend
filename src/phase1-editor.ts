@@ -6285,7 +6285,8 @@ function drawOpeningRows(opening:RowOpening,trial:Trial,current:()=>boolean,usab
   if(!clip)return;
   const started=performance.now();
   worker.onmessage=({data})=>{
-    const following=pair&&data.following===true&&data.rows===32&&data.pages?.length===1;
+    const following=pair&&data.following===true&&data.pages?.length===1&&
+      (data.rows===32||data.rows===clip.rows&&Number.isSafeInteger(data.measuredRows)&&data.measuredRows>0&&data.measuredRows<=clip.rows);
     if((rowOpening!==opening&&sourceOpening!==opening)||!current()||!usable()||!showingPreview||readLost||accessLost||preview||
        data.kind!==(pair?'visible-range':'visible-page')||data.index!==0||(!following&&data.rows!==clip.rows)||data.revision!==revision)return worker.terminate();
     const ink=pair?data.pages:[data.page];
@@ -6298,7 +6299,7 @@ function drawOpeningRows(opening:RowOpening,trial:Trial,current:()=>boolean,usab
       ()=>current()&&usable()&&(!following||sourceOpening===opening),worker,following);
     else worker.terminate();
     previewStatus.textContent=sourceOpening===opening?'หน้า 1 พร้อมใช้งาน · กำลังจัดหน้าถัดไป…':'หน้า 1 พร้อมใช้งาน · กำลังตรวจเอกสารทั้งฉบับ…';
-    afterPaint('flowdoc:visible-preview',started,{revision,rows:data.rows});
+    afterPaint('flowdoc:visible-preview',started,{revision,rows:data.measuredRows??data.rows});
   };
   worker.postMessage({kind:pair?'opening-pair':'visible-only',clip,revision,fonts:prefix.workerFonts,trial,hold:true,fingerprint:prefix.draft.fingerprint});
 }

@@ -6285,20 +6285,22 @@ function drawOpeningRows(opening:RowOpening,trial:Trial,current:()=>boolean,usab
   if(!clip)return;
   const started=performance.now();
   worker.onmessage=({data})=>{
+    const following=pair&&data.following===true&&data.rows===32&&data.pages?.length===1;
     if((rowOpening!==opening&&sourceOpening!==opening)||!current()||!usable()||!showingPreview||readLost||accessLost||preview||
-       data.kind!==(pair?'visible-range':'visible-page')||data.index!==0||data.rows!==clip.rows||data.revision!==revision)return worker.terminate();
+       data.kind!==(pair?'visible-range':'visible-page')||data.index!==0||(!following&&data.rows!==clip.rows)||data.revision!==revision)return worker.terminate();
     const ink=pair?data.pages:[data.page];
     if(!Array.isArray(ink)||!ink.length||ink.length>2||ink.some(page=>!page))return worker.terminate();
     // Only sealed pages are navigable. The Service still owns the final count.
     const pages=ink.map(page=>({...page,sectionDefinitionId:definition.sections[0].id}));
     mountPreview({revision,fingerprint:sourceOpening===opening?prefix.draft.fingerprint:'',renderPath:'browser-first-page',pageCount:pages.length,pageIndex:0,
       pages,engineVersion:prefix.engineVersion,engineMs:0,renderMs:performance.now()-started,layoutHash:''},0);
-    if(pages.length===1)startPageRanges(trial,prefix.workerFonts,prefix.draft.fingerprint,()=>current()&&usable(),worker);
+    if(pages.length===1)startPageRanges(trial,prefix.workerFonts,prefix.draft.fingerprint,
+      ()=>current()&&usable()&&(!following||sourceOpening===opening),worker,following);
     else worker.terminate();
     previewStatus.textContent=sourceOpening===opening?'หน้า 1 พร้อมใช้งาน · กำลังจัดหน้าถัดไป…':'หน้า 1 พร้อมใช้งาน · กำลังตรวจเอกสารทั้งฉบับ…';
-    afterPaint('flowdoc:visible-preview',started,{revision,rows:clip.rows});
+    afterPaint('flowdoc:visible-preview',started,{revision,rows:data.rows});
   };
-  worker.postMessage({kind:pair?'visible-range':'visible-only',clip,revision,fonts:prefix.workerFonts,trial,hold:true,fingerprint:prefix.draft.fingerprint});
+  worker.postMessage({kind:pair?'opening-pair':'visible-only',clip,revision,fonts:prefix.workerFonts,trial,hold:true,fingerprint:prefix.draft.fingerprint});
 }
 
 function endOpeningRows(confirmed:boolean){
@@ -7183,7 +7185,7 @@ function retainPage(index:number){
 // A provisional range belongs to one form and revision. Keep the page
 // shells already on screen, and grow only when the reader reaches the edge.
 let pageRanges:ReturnType<typeof startPageRanges>|undefined;
-function startPageRanges(trial:Trial,fonts:WorkerFont[],fingerprint:string,current:()=>boolean,warm?:Worker){
+function startPageRanges(trial:Trial,fonts:WorkerFont[],fingerprint:string,current:()=>boolean,warm?:Worker,following=false){
   const owner=preview!,revision=owner.revision;
   let worker=warm,confirmed=!warm,busy=false,rows=48,wanted=false,paused=false;
   let target:number|undefined,idle=0;
@@ -7205,6 +7207,22 @@ function startPageRanges(trial:Trial,fonts:WorkerFont[],fingerprint:string,curre
     paused=true;
     release();
   }
+  function append(index:number,pages:DrawPage[]){
+    const additions=document.createDocumentFragment();
+    for(const page of pages){
+      page.sectionDefinitionId=draft.definition.sections[0].id;
+      owner.pages.push(page);
+      previewSheet(owner.pageCount++,[page.widthPt,page.heightPt,''],additions);
+    }
+    previewPaper.append(additions);
+    for(const slot of pageSlots.slice(index))pageObserver?.observe(slot);
+    const move=target;target=undefined;
+    reportPage(pageIndex);
+    if(move===index){
+      previewStatus.textContent='กำลังจัดหน้าที่เหลือ…';
+      void goPage(move);
+    }
+  }
   function run(){
     if(!confirmed||!wanted||busy||paused||!valid())return;
     const index=owner.pageCount;
@@ -7220,20 +7238,7 @@ function startPageRanges(trial:Trial,fonts:WorkerFont[],fingerprint:string,curre
         if(data.kind!=='visible-range'||data.index!==index||data.revision!==revision||data.rows!==clip.rows||
           !data.pages?.length||data.pages.length>2||owner.pageCount!==index)return waitForBook();
         rows=clip.rows;busy=wanted=false;
-        const additions=document.createDocumentFragment();
-        for(const page of data.pages as DrawPage[]){
-          page.sectionDefinitionId=draft.definition.sections[0].id;
-          owner.pages.push(page);
-          previewSheet(owner.pageCount++,[page.widthPt,page.heightPt,''],additions);
-        }
-        previewPaper.append(additions);
-        for(const slot of pageSlots.slice(index))pageObserver?.observe(slot);
-        const move=target;target=undefined;
-        reportPage(pageIndex);
-        if(move===index){
-          previewStatus.textContent='กำลังจัดหน้าที่เหลือ…';
-          void goPage(move);
-        }
+        append(index,data.pages);
         releaseWhenIdle();
       };
       worker.postMessage({kind:'visible-range',clip,revision,fingerprint,fonts,trial});
@@ -7256,7 +7261,18 @@ function startPageRanges(trial:Trial,fonts:WorkerFont[],fingerprint:string,curre
     stay(){target=undefined;},
   };
   pageRanges=session;
-  if(warm)releaseWhenIdle();
+  if(warm&&following){
+    // Let Next record a destination immediately. Service may win the race
+    // and take that destination before the second Worker message arrives.
+    warm.onerror=e=>{e.preventDefault();waitForBook();};
+    warm.onmessage=({data})=>{
+      if(pageRanges!==session||!valid()||paused)return stop();
+      if(data.kind!=='visible-range'||data.revision!==revision||data.index!==1||data.rows!==64||
+        owner.pageCount!==1||data.pages?.length!==1||!data.pages[0])return waitForBook();
+      stop();
+      append(1,data.pages);
+    };
+  }else if(warm)releaseWhenIdle();
   reportPage(pageIndex);
   return session;
 }
@@ -7286,7 +7302,10 @@ function startServicePages(trial:Trial,initial:Preview,selected:number,current:(
     if(data.renderPath!=='service-window'||data.revision!==revision||data.fingerprint!==fingerprint||
        !Number.isInteger(count)||count<1||count>2000||!Number.isInteger(center)||center<0||center>=count||
        !data.pages?.[0]||typeof data.more!=='boolean'||!data.paged)throw Error('Invalid page window');
-    if(!data.more)total=count;
+    if(!data.more){
+      total=count;
+      desired=Math.min(desired,count-1);
+    }
     high=Math.max(high,count);
     data.pageCount=total??high;
     data.more=total===undefined;

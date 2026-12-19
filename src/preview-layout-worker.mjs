@@ -1,4 +1,4 @@
-import {matchesOpening,sealedPage,sealedRange,visibleDraft} from './preview-first-page.mjs';
+import {matchesOpening,sealedPage,sealedRange,stageOpening,visibleDraft} from './preview-first-page.mjs';
 import {markBlankDates,markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview-bindings.mjs';
 import {previewCommandBindingIdentity,projectTrialPage,trialFocusPage} from '../scripts/trial-preview-projection.mjs';
 import {createPreviewSession} from './preview-worker-session.mjs';
@@ -187,7 +187,7 @@ function watchEditingPage(base,send,revision,trial,definition,document,sample,pa
     },
   };
 }
-async function visiblePage({clip,trial,asset,signal,revision,cache,range=false}){
+async function visiblePage({clip,trial,asset,signal,revision,cache,range=false,skip=0,limit=2}){
   if(!clip)return;
   const {core,runtime,fonts}=asset,{definition,index,rows}=clip;
   const sample={docKey:definition.docKey,version:definition.version,data:trial.data,sections:trial.sections};
@@ -201,12 +201,12 @@ async function visiblePage({clip,trial,asset,signal,revision,cache,range=false})
   if(!table)return;
   const draw=await core.layoutBrowserPreview(document,runtime,undefined,signal,cache);
   const indexes=range?sealedRange(draw,cache,table.id,clip):sealedPage(draw,cache,table.id,clip)?[index]:[];
-  if(!indexes.length)return;
+  if(indexes.length<=skip)return;
   const bindings=trialBindings(definition,document,sample,draw);
   const paths=Object.fromEntries(fonts.map(font=>[font.id,font.outline]));
   const used=new Set(draw.pages.flatMap(page=>page.commands.map(command=>command.fontId)));
   const projection={draw,bindings,paths,fonts:Object.keys(paths).filter(id=>used.has(id))};
-  if(range)return {kind:'visible-range',revision,index,rows,pages:indexes.map(i=>localPage(projection,i))};
+  if(range)return {kind:'visible-range',revision,index:index+skip,rows,pages:indexes.slice(skip,skip+limit).map(i=>localPage(projection,i))};
   return {kind:'visible-page',revision,index,rows,page:localPage(projection,index)};
 }
 
@@ -224,14 +224,17 @@ function localPage(projection,index){
 let opening;
 // The editor serializes requests on a dedicated, short-lived worker. A
 // verified opening may donate its font runtime and measurement cache.
-async function visibleRange({clip,fonts,trial,revision,fingerprint}){
+async function visibleRange({kind,clip,fonts,trial,revision,fingerprint}){
   if(opening&&!matchesOpening(opening,{draft:{revision,fingerprint},fonts,resume:true}))throw Error('Stale range');
   if(!opening){
     const asset=await loadAssets(fonts);
     opening={asset,cache:asset.core.createBrowserLayoutCache({reusePages:true}),fonts,revision,fingerprint};
   }
   const {asset,cache}=opening;
-  const result=await visiblePage({clip,asset,trial,revision,cache,range:true,signal:new AbortController().signal});
+  const signal=new AbortController().signal;
+  const layout=(part,skip)=>visiblePage({clip:part,asset,trial,revision,cache,range:true,signal,skip,
+    limit:part.rows===32?1:2});
+  const result=kind==='opening-pair'?await stageOpening(clip,trial,layout,page=>self.postMessage(page)):await layout(clip,0);
   self.postMessage(result??{kind:'unavailable'});
 }
 async function visibleOnly({clip,fonts,trial,revision,fingerprint,hold}){
@@ -305,7 +308,7 @@ self.onmessage=({data:message})=>{
     return;
   }
   if(message.kind==='visible-only')return visibleOnly(message).catch(()=>self.postMessage({kind:'unavailable'}));
-  if(message.kind==='visible-range')return visibleRange(message).catch(()=>self.postMessage({kind:'unavailable'}));
+  if(message.kind==='visible-range'||message.kind==='opening-pair')return visibleRange(message).catch(()=>self.postMessage({kind:'unavailable'}));
   if(message.kind==='open'){
     session?.close();
     const warm=matchesOpening(opening,message)?opening:undefined;

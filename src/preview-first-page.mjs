@@ -3,7 +3,8 @@
 export function visibleDraft(definition,trial,prefixTotal){
   const index=trial?.pageIndex??0;
   if(!Number.isInteger(index)||index<0||index>2)return;
-  return clipTable(definition,trial,index,48*(index+1),prefixTotal);
+  if(prefixTotal!==undefined&&(!Number.isSafeInteger(prefixTotal)||prefixTotal<100||index!==0))return;
+  return clipTable(definition,trial,index,48*(index+1),prefixTotal===undefined?undefined:48);
 }
 
 // Only an explicitly negotiated resumable opening can supply a longer
@@ -11,8 +12,22 @@ export function visibleDraft(definition,trial,prefixTotal){
 export function openingDraft(prefix,trial){
   const {draft,total,rows,resume}=prefix;
   if(rows===48)return visibleDraft(draft.definition,trial,total);
-  if(rows!==64||resume!==true||(trial?.pageIndex??0)!==0||!Number.isSafeInteger(total))return;
-  return clipTable(draft.definition,trial,0,64,total);
+  if(rows!==64||resume!==true||(trial?.pageIndex??0)!==0||!Number.isSafeInteger(total)||total<100)return;
+  return clipTable(draft.definition,trial,0,64,64);
+}
+
+// Inside the dedicated Worker, try the first half of the authorized
+// prefix. A short sample with no proven cut is never shown on its own.
+export async function stageOpening(clip,trial,layout,send){
+  if(clip.index!==0||clip.rows!==64)return;
+  const head=clipTable(clip.definition,trial,0,32,64);
+  if(!head)return;
+  const first=await layout(head,0);
+  if(!first)return layout(clip,0);
+  send({...first,following:true});
+  // Reuse the same font runtime and table cache. Include the first cut
+  // in the proof again, but only project and send the next page.
+  return layout(clip,1);
 }
 
 // A page number is never a row offset. Extend the same prefix so a split
@@ -28,7 +43,7 @@ export function rangeDraft(definition,trial,index,priorRows){
   return clipTable(definition,trial,index,rows);
 }
 
-function clipTable(definition,trial,index,rows,prefixTotal){
+function clipTable(definition,trial,index,rows,prefixRows){
   if(trial?.focus||trial?.images?.length||
     trial?.dateBlanks?.length||trial?.numberBlanks?.length||trial?.sections?.length!==1||
     definition.sections?.length!==1||definition.book?.contentSlot!=='body')return;
@@ -50,8 +65,8 @@ function clipTable(definition,trial,index,rows,prefixTotal){
   for(const id of roots){
     const node=fragment.nodes[id];
     if(node?.type==='table'){
-      const prefix=prefixTotal!==undefined;
-      if(prefix&&(!Number.isSafeInteger(prefixTotal)||prefixTotal<100||index!==0||node.rowIds.length!==rows))return;
+      const prefix=prefixRows!==undefined;
+      if(prefix&&(index!==0||node.rowIds.length!==prefixRows||rows>prefixRows))return;
       if(table||!prefix&&(node.rowIds.length<100||node.rowIds.length<=rows)||node.columns.length>12||
          node.props.headerRowCount||node.props.repeatHeaderRows||node.props.extendVerticalBordersToBodyEnd||
          node.rowGroups?.length||node.cellRepeats?.length)return;

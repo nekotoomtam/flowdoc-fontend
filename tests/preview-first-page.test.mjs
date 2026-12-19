@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {matchesOpening,openingDraft,visibleDraft,sealedPage,sameOpeningRows,rangeDraft,sealedRange} from '../src/preview-first-page.mjs';
+import {matchesOpening,openingDraft,stageOpening,visibleDraft,sealedPage,sameOpeningRows,rangeDraft,sealedRange} from '../src/preview-first-page.mjs';
 
 function example(){
   const table={type:'table',props:{},columns:[{}],rowIds:[]};
@@ -125,4 +125,46 @@ test('only a resumable, exact 64-row opening can request two proved cuts',()=>{
   table.rowIds.length=48;
   assert.equal(openingDraft(prefix,trial),undefined);
   assert.equal(openingDraft({...prefix,rows:48,resume:false},trial).rows,48);
+});
+
+test('first sheet is published while the continuation is still pending',async()=>{
+  const {definition,trial,table}=example();
+  table.rowIds.length=64;
+  const clip=openingDraft({draft:{definition},total:500,rows:64,resume:true},trial);
+  const history=[];
+  let finish;
+  const second=new Promise(resolve=>{finish=resolve;});
+  const result=stageOpening(clip,trial,async(part,skip)=>{
+    history.push([part.rows,skip]);
+    const nodes=part.definition.sections[0].source.fragment.nodes;
+    if(skip){
+      assert.equal(part,clip);
+      return second;
+    }
+    assert.equal(nodes.t.rowIds.length,32);
+    assert.equal(nodes.r32,undefined);
+    return {index:0,pages:['one']};
+  },page=>history.push(page));
+  await Promise.resolve();
+  assert.deepEqual(history,[[32,0],{index:0,pages:['one'],following:true},[64,1]]);
+  finish({index:1,pages:['two']});
+  assert.deepEqual(await result,{index:1,pages:['two']});
+  assert.equal(table.rowIds.length,64);
+});
+
+test('unproven small opening retries all 64 rows without skipping the first sheet',async()=>{
+  const {definition,trial,table}=example();
+  table.rowIds.length=64;
+  const clip=openingDraft({draft:{definition},total:5000,rows:64,resume:true},trial);
+  const calls=[];
+  const result=await stageOpening(clip,trial,(part,skip)=>{
+    calls.push([part.rows,skip]);
+    if(part===clip)return {index:0,pages:['one']};
+  },assert.fail);
+  assert.deepEqual(result,{index:0,pages:['one']});
+  assert.deepEqual(calls,[[32,0],[64,0]]);
+  assert.equal(await stageOpening({...clip,index:1},trial,assert.fail,assert.fail),undefined);
+  assert.equal(await stageOpening({...clip,rows:48},trial,assert.fail,assert.fail),undefined);
+  assert.equal(await stageOpening(clip,{...trial,focus:{}},assert.fail,assert.fail),undefined);
+  assert.equal(visibleDraft(definition,trial,99),undefined);
 });

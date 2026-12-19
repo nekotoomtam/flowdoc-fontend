@@ -14,6 +14,7 @@ import {mountColumnEdges} from './editor-column-edges';
 import {pickTableSize} from './editor-table-picker';
 import {newTableWidth,paperTableMetrics,warmWindowFonts} from './editor-structure';
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
+import {PreviewPreload,prepareOpeningWorker} from './preview-preload';
 import {PagedTable,checkSlice,nextRows,type RowSlice} from './editor-paged-table';
 import {windowRowOrder,reorderWindowRow,editedWindowCell,registerWindowTable,resizeWindowPair,transferRootOrder,windowGrid,windowTextIndex} from './editor-window-divider';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
@@ -278,6 +279,9 @@ let isSaving = false, isLoading = false, hasConflict = false, showingPreview = f
 let openingRows: {rows:number;total:number;draft:Draft}|undefined;
 let openingFailed=false;
 let paged:PagedTable<Draft>|undefined;
+const previewPreload=new PreviewPreload();
+document.addEventListener('visibilitychange',()=>{if(document.hidden)previewPreload.clear();});
+window.addEventListener('pagehide',()=>previewPreload.clear());
 let trialBase:{previewId:string;trial:Trial;structure:number}|undefined;
 let preview: Preview | undefined, pendingPreview: AbortController | undefined, pageIndex = 0;
 
@@ -4509,6 +4513,7 @@ function finishPaperLiteral(apply:boolean,focus=false){
     try{
       if(paged&&item.inline?.type==='text'){
         if(!text.trim())throw Error('กรอกข้อความก่อนยืนยัน');
+        previewPreload.clear();
         paged.record(item.ref,item.inline.text??'',text);
         item.inline.text=text;
         item.label=text;
@@ -4574,7 +4579,7 @@ function beginPaperLiteral(item:Outline,control:HTMLElement,point?:MouseEvent){
   positionLiteralActions();
   window.addEventListener('beforeunload',confirmLiteralNavigation);
   control.addEventListener('input',positionLiteralActions,{signal});
-  if(paged)control.addEventListener('input',()=>refreshDraftControls(),{signal});
+  if(paged)control.addEventListener('input',()=>{previewPreload.clear();refreshDraftControls();},{signal});
   control.addEventListener('compositionstart',()=>{edit.composing=true;},{signal});
   control.addEventListener('compositionend',()=>{edit.composing=false;positionLiteralActions();},{signal});
   control.addEventListener('keydown',event=>{
@@ -5781,6 +5786,7 @@ function stopCompanyEditing(){
   const pending=pendingLiteralText();
   stoppedLiteralInput=localLiteralInput(pending);
   finishPaperLiteral(false);
+  previewPreload.clear();
   accessLost=true;hasConflict=true;
   const previous=savedDefinition?paragraphTexts(savedDefinition):new Map<string,string>();
   const changed=[...paragraphTexts(draft.definition)].filter(([key,value])=>value&&value!==previous.get(key));
@@ -5801,6 +5807,7 @@ q('copy-recovery').onclick=async()=>{
 let readLost=false;
 function closeRevokedDraft(showUnsavedText=true){
   if(readLost)return;
+  previewPreload.clear();
   readLost=true;
   const recovery=q('draft-recovery');
   const changed=[...stoppedLiteralInput,...localLiteralInput(pendingLiteralText())];
@@ -6068,7 +6075,8 @@ async function saveStructure(returnAfterSave?:TrialReturn){
     return;
   }
   const started=performance.now(), keep=selection?.ref;
-  let savedForReturn=false;
+  previewPreload.clear();
+  let savedForReturn=false,rowsSaved=false;
   savingToPreview=Boolean(returnAfterSave);
   isSaving=true;refreshButtons();
   status.textContent='กำลังตรวจโครงกับ Core และบันทึก…';
@@ -6076,9 +6084,15 @@ async function saveStructure(returnAfterSave?:TrialReturn){
     const attempt=pendingSave=paged?pendingSave??paged.saveRequest(endpoint+'/structure'):
       draftSaveRequest(pendingSave,templateId?endpoint+'/structure':editorApi,
         templateId?'PUT':'POST',draft.definition,draft.revision);
-    const response=await editorFetch(attempt.url,{method:attempt.method,headers:{'Content-Type':'application/json',...editorAccountHeaders,
+    const saving=editorFetch(attempt.url,{method:attempt.method,headers:{'Content-Type':'application/json',...editorAccountHeaders,
       ...(paged?{'X-FlowDoc-Row-Ack':'1'}:{})},
       body:attempt.body,signal:AbortSignal.timeout(20000)});
+    // No document or font bindings cross the Worker boundary during Save.
+    if(paged&&!document.hidden&&!readLost&&!accessLost){
+      const session=paged;
+      previewPreload.start(()=>canOpenPreviewRows(session)?newOpeningWorker():undefined);
+    }
+    const response=await saving;
     if(readLost||handleEmbedAccess(response))return;
     if(response.status===401){resumeEditorSession('save',!signingIn,returnAfterSave);return;}
     if(!draftSaveNeedsRetry(response.status))pendingSave=undefined;
@@ -6097,6 +6111,8 @@ async function saveStructure(returnAfterSave?:TrialReturn){
     }
     if(response.ok&&result.ok&&paged&&result.value&&!result.value.definition){
       paged.acknowledge(result.value);
+      previewPreload.confirm(paged.page.draft);
+      rowsSaved=true;
       pendingSave=undefined;
       document.body.dataset.revision=String(draft.revision);
       status.textContent='บันทึกข้อความแล้ว · ครั้งที่ '+draft.revision;
@@ -6134,6 +6150,7 @@ async function saveStructure(returnAfterSave?:TrialReturn){
     afterPaint('flowdoc:structure-save',started,{revision:draft.revision});
   }catch{status.textContent='ยังยืนยันผลบันทึกไม่ได้ · กดลองบันทึกอีกครั้ง';}
   finally{
+    if(!rowsSaved)previewPreload.clear();
     isSaving=false;
     savingToPreview=false;
     if(!readLost){
@@ -6241,16 +6258,22 @@ function leaveSourcePreview(){
   cancelPreview();
   pageIndex=0;
 }
-async function readPreviewRows(session:PagedTable<Draft>):Promise<RowOpening|undefined>{
+function canOpenPreviewRows(session:PagedTable<Draft>){
   if(!previewRowsEnabled||!personalPreview||benchmark||compactPreviewOnly()||fullTrialTransport||resumablePreview||
-    layoutRecoveryTrial||pendingTrialReturn||pageIndex||typeof Worker==='undefined'||session.page.total<100)return;
+    layoutRecoveryTrial||pendingTrialReturn||pageIndex||typeof Worker==='undefined'||session.page.total<100)return false;
+  const {fingerprint,definition}=session.page.draft;
+  return fingerprint.startsWith('rows-v1:')&&!requiresServiceFields(definition);
+}
+function newOpeningWorker(){
+  return new Worker(new URL('./preview-layout-worker.mjs',import.meta.url),{type:'module'});
+}
+async function readPreviewRows(session:PagedTable<Draft>):Promise<RowOpening|undefined>{
+  if(!canOpenPreviewRows(session)){previewPreload.clear();return;}
   const {templateId:id,revision,fingerprint,definition}=session.page.draft;
-  if(!fingerprint.startsWith('rows-v1:')||requiresServiceFields(definition))return;
   let worker:Worker|undefined;
   try{
-    worker=new Worker(new URL('./preview-layout-worker.mjs',import.meta.url),{type:'module'});
+    worker=previewPreload.take(session.page.draft)??prepareOpeningWorker(newOpeningWorker());
     worker.onerror=e=>e.preventDefault();
-    worker.postMessage({kind:'prepare-visible'});
     // The full-read handoff compares exactly 48 rows. Only negotiate a
     // longer prefix when this browser can also open a Service window.
     const pair=previewViewEnabled&&typeof crypto.randomUUID==='function';
@@ -6332,6 +6355,7 @@ function endOpeningRows(confirmed:boolean){
 }
 
 async function load(forPreview=false) {
+  if(!forPreview)previewPreload.clear();
   if(isLoading||readLost||paged&&(isSaving||pendingSave))return;
   const previous=paged;
   if(previous){
@@ -8206,6 +8230,7 @@ function endEmbeddedPreviewSession(){
   window.clearInterval(embedAccessTimer);
   reviewStatusRequest?.abort();
   reviewStatusRequest=undefined;
+  previewPreload.clear();
   accessLost=true;
   closeEditorEmbedSession();
   cancelPreview();

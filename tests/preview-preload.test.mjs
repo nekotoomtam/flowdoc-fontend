@@ -3,7 +3,7 @@ import test from 'node:test';
 import {build} from 'esbuild';
 
 const bundle=await build({entryPoints:['src/preview-preload.ts'],bundle:true,platform:'node',format:'esm',write:false});
-const {PreviewPreload,watchPreviewIntent}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+const {PreviewPreload,watchPreviewIntent,prefetchPreviewWhenIdle}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 const saved={templateId:'a',revision:7,fingerprint:'rows-v1:f'};
 
 function setup(t){
@@ -120,4 +120,47 @@ test('a focus without a pointer starts preparation and a pending save still need
   slot.onIntent(()=>worker);
   slot.confirm(saved);
   assert.equal(slot.take(saved),worker);
+});
+
+test('idle hints only download static files after paint and release the links',t=>{
+  const links=[];
+  let frame,idle;
+  globalThis.window={requestAnimationFrame(fn){frame=fn;},requestIdleCallback(fn){idle=fn;}};
+  globalThis.document={hidden:false,createElement(tag){
+    assert.equal(tag,'link');
+    return {relList:{supports:rel=>rel==='prefetch'},remove(){links.splice(links.indexOf(this),1);}};
+  },head:{append(link){links.push(link);}}};
+  t.after(()=>{delete globalThis.window;delete globalThis.document;});
+  const files=['/assets/worker-123.js','/worker-engine/core.mjs?v=123'];
+  prefetchPreviewWhenIdle(files,()=>true);
+  assert.equal(idle,undefined);
+  frame();
+  assert.equal(links.length,0);
+  idle();
+  assert.deepEqual(links.map(l=>[l.rel,l.href,l.fetchPriority]),files.map(f=>['prefetch',f,'low']));
+  links[0].onload();links[0].onerror();
+  assert.equal(links.length,0);
+  prefetchPreviewWhenIdle(files,()=>false);
+  frame();idle();
+  assert.equal(links.length,0);
+  prefetchPreviewWhenIdle(files,()=>true);
+  frame();document.hidden=true;idle();
+  assert.equal(links.length,0);
+});
+
+test('skip speculative downloads for data saver, slow networks or missing idle support',t=>{
+  const original=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  t.after(()=>{
+    delete globalThis.window;delete globalThis.document;
+    if(original)Object.defineProperty(globalThis,'navigator',original);
+    else delete globalThis.navigator;
+  });
+  globalThis.window={requestAnimationFrame(){assert.fail('unexpected download');},requestIdleCallback(){}};
+  globalThis.document={hidden:false};
+  for(const connection of [{saveData:true},{effectiveType:'2g'},{effectiveType:'slow-2g'}]){
+    Object.defineProperty(globalThis,'navigator',{configurable:true,value:{connection}});
+    prefetchPreviewWhenIdle([],()=>true);
+  }
+  delete window.requestIdleCallback;
+  prefetchPreviewWhenIdle([],()=>true);
 });

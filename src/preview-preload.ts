@@ -17,6 +17,8 @@ export class PreviewPreload {
   private version?:SavedVersion;
   private timer?:number;
 
+  get active(){return !!this.worker;}
+
   onIntent(create:()=>Worker|undefined,current?:SavedVersion){
     if(this.worker)return;
     this.start(create);
@@ -94,4 +96,24 @@ export function watchPreviewIntent(toolbar:HTMLElement,button:HTMLButtonElement,
   },{passive:true});
   toolbar.addEventListener('pointerleave',()=>{near=false;});
   button.addEventListener('focus',prepare);
+}
+
+// The browser owns the bytes. Don't import, parse or instantiate anything
+// before intent, and never hold the editor open waiting for an idle slot.
+export function prefetchPreviewWhenIdle(files:readonly string[],eligible:()=>boolean){
+  if(!window.requestIdleCallback||document.hidden)return;
+  const connection=(navigator as Navigator&{connection?:{saveData?:boolean;effectiveType?:string}}).connection;
+  if(connection?.saveData||connection?.effectiveType?.endsWith('2g'))return;
+  window.requestAnimationFrame(()=>window.requestIdleCallback(()=>{
+    if(document.hidden||!eligible())return;
+    for(const href of files){
+      const link=document.createElement('link');
+      if(!link.relList.supports('prefetch'))return;
+      link.rel='prefetch';
+      link.href=href;
+      link.fetchPriority='low';
+      link.onload=link.onerror=()=>link.remove();
+      document.head.append(link);
+    }
+  }));
 }

@@ -1,3 +1,4 @@
+import {previewEngineFiles} from './preview-worker-assets.mjs';
 import {matchesOpening,sealedPage,sealedRange,stageOpening,visibleDraft} from './preview-first-page.mjs';
 import {markBlankDates,markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview-bindings.mjs';
 import {previewCommandBindingIdentity,projectTrialPage,trialFocusPage} from '../scripts/trial-preview-projection.mjs';
@@ -16,16 +17,15 @@ async function fetchAsset(path){
 }
 let openingModules;
 function loadModules(){
-  const root=new URL('/worker-engine/',self.location.origin);
-  const coreUrl=new URL('core.mjs',root).href,wasmUrl=new URL('flowdoc_text_engine.js',root).href;
+  const [coreUrl,wasmUrl,binary,outlines]=previewEngineFiles;
   // Fetch only verified bundle paths, in parallel with Core and WASM.
   return Promise.all([
     import(/* @vite-ignore */ coreUrl),
     import(/* @vite-ignore */ wasmUrl).then(async module=>{
-      await module.default({module_or_path:new URL('flowdoc_text_engine_bg.wasm',root)});
+      await module.default({module_or_path:new URL(binary,self.location.origin)});
       return module;
     }),
-    fetchAsset(new URL('outlines.json',root)).then(r=>r.json()),
+    fetchAsset(outlines).then(r=>r.json()),
   ]);
 }
 async function loadAssets(fontBindings){

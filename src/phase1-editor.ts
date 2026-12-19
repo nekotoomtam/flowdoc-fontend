@@ -14,7 +14,9 @@ import {mountColumnEdges} from './editor-column-edges';
 import {pickTableSize} from './editor-table-picker';
 import {newTableWidth,paperTableMetrics,warmWindowFonts} from './editor-structure';
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
-import {PreviewPreload,prepareOpeningWorker,watchPreviewIntent} from './preview-preload';
+import previewWorkerUrl from './preview-layout-worker.mjs?worker&url';
+import {previewEngineFiles} from './preview-worker-assets.mjs';
+import {PreviewPreload,prepareOpeningWorker,watchPreviewIntent,prefetchPreviewWhenIdle} from './preview-preload';
 import {PagedTable,checkSlice,nextRows,type RowSlice} from './editor-paged-table';
 import {windowRowOrder,reorderWindowRow,editedWindowCell,registerWindowTable,resizeWindowPair,transferRootOrder,windowGrid,windowTextIndex} from './editor-window-divider';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
@@ -6259,7 +6261,7 @@ function canOpenPreviewRows(session:PagedTable<Draft>){
   return fingerprint.startsWith('rows-v1:')&&!requiresServiceFields(definition);
 }
 function newOpeningWorker(){
-  return new Worker(new URL('./preview-layout-worker.mjs',import.meta.url),{type:'module'});
+  return new Worker(previewWorkerUrl,{type:'module'});
 }
 async function readPreviewRows(session:PagedTable<Draft>):Promise<RowOpening|undefined>{
   if(!canOpenPreviewRows(session)){previewPreload.clear();return;}
@@ -6401,6 +6403,10 @@ async function load(forPreview=false) {
     if(readLost)return;
     if(paged&&!previous){
       renderSlice(paged);
+      const session=paged;
+      prefetchPreviewWhenIdle([previewWorkerUrl,...previewEngineFiles],()=>
+        paged===session&&!isSaving&&!isLoading&&!showingPreview&&!editorSession&&!readLost&&!accessLost&&
+        !hasConflict&&!pendingSave&&!previewPreload.active&&canOpenPreviewRows(session));
       delete document.body.dataset.editorOpening;
       afterPaint('flowdoc:open-definition',started,{revision:data.revision});
       return;
@@ -7252,7 +7258,7 @@ function startPageRanges(trial:Trial,fonts:WorkerFont[],fingerprint:string,curre
       if(!clip)return waitForBook();
       busy=true;
       clearTimeout(idle);
-      worker??=new Worker(new URL('./preview-layout-worker.mjs',import.meta.url),{type:'module'});
+      worker??=newOpeningWorker();
       worker.onerror=e=>{e.preventDefault();waitForBook();};
       worker.onmessage=({data})=>{
         if(pageRanges!==session||!valid()||paused)return stop();
@@ -8079,7 +8085,7 @@ function disposePreviewWorker(){
 }
 function getPreviewWorker(opening?:Worker){
   if(previewWorker)return previewWorker;
-  const worker=opening??new Worker(new URL('./preview-layout-worker.mjs',import.meta.url),{type:'module'});
+  const worker=opening??newOpeningWorker();
   previewWorker=worker;
   worker.onerror=()=>{
     if(previewWorker!==worker)return;
@@ -8323,7 +8329,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       !pageIndex&&typeof Worker!=='undefined'?visibleDraft(draft.definition,trial):undefined;
     if(first){
       try{
-        opening=new Worker(new URL('./preview-layout-worker.mjs',import.meta.url),{type:'module'});
+        opening=newOpeningWorker();
         opening.onerror=e=>{e.preventDefault();stopOpening();};
       }catch{stopOpening();}
     }

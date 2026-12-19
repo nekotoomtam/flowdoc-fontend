@@ -4788,7 +4788,7 @@ function setPaperZoom(value:number){
   q<HTMLButtonElement>('zoom-out').disabled=value<=20;
   q<HTMLButtonElement>('zoom-in').disabled=value>=250;
 }
-function fitPaper(){
+function fitPaper(fromPreviewResize=false){
   const previewActive=unifiedPaper&&showingPreview;
   const viewport=previewActive?previewPaper:paperViewport;
   if(fitMode==='manual'||!viewport.clientWidth)return;
@@ -4808,7 +4808,9 @@ function fitPaper(){
   const comfortableWidth=previewActive&&window.innerWidth>=1000?Math.min(viewport.clientWidth,window.innerWidth>=1600?1216:996):viewport.clientWidth;
   const byWidth=(comfortableWidth-horizontal-8)/width*100;
   const byHeight=(viewport.clientHeight-vertical-toolbar-6)/height*100;
-  setPaperZoom(Math.min(250,fitMode==='width'?byWidth:Math.min(byWidth,byHeight)));
+  const scale=Math.min(250,fitMode==='width'?byWidth:Math.min(byWidth,byHeight));
+  // A newly populated Preview fires ResizeObserver even after its initial fit.
+  if(!fromPreviewResize||scale!==paperZoom)setPaperZoom(scale);
 }
 setPaperZoom(paperZoom);
 function changePaperScale(value:number,clientX?:number,clientY?:number){
@@ -5693,7 +5695,7 @@ window.addEventListener('resize',()=>{
   if(lastBuildWidth!==window.innerWidth)resetDockOrigin(paper);
   lastBuildWidth=window.innerWidth;
 });
-new ResizeObserver(()=>fitPaper()).observe(paperViewport);
+new ResizeObserver(()=>{if(!unifiedPaper||!showingPreview)fitPaper();}).observe(paperViewport);
 q('zoom-in').addEventListener('click',()=>zoomPaper(25));
 q('zoom-out').addEventListener('click',()=>zoomPaper(-25));
 q('show-guides').addEventListener('click',()=>{
@@ -7523,13 +7525,23 @@ function mountPreview(result:Preview,focusPage?:number){
   previewPaper.dataset.revision=String(result.revision);
   if(result.previewId)previewPaper.dataset.run=result.previewId;
   if(paperEdit&&!fromRange)paperEdit.pageIndex=selected;
+  // The opening sheet already has its size and label. Fit that shell before
+  // attaching the SVG so the browser never has to lay out ink at Build zoom.
+  const fitShell=unifiedPaper&&showingPreview&&!prior&&!firstNew&&!paperEdit&&
+    result.renderPath==='browser-first-page'&&selected===start;
+  if(fitShell){
+    reportPage(selected);
+    fitPaper();
+    // Nonzero offsets depend on the final scroll extent of the sheet.
+    if(pendingPaperAnchor?.atTop&&pendingPaperAnchor.atLeft)restorePreviewPosition();
+  }
   if(!mountedPages.has(start)&&!restorePage(start))showPage(initial,start);
   for(const [index,page] of result.priorityPages??[])
     if((edited?.has(index)||index===selected)&&!mountedPages.has(index))showPage(page,index);
   if(selected!==start&&!result.paged&&result.pages[selected]&&!mountedPages.has(selected))showPage(result.pages[selected],selected);
   refreshPaperTabStops();
   restorePaperHitFocus(focused??undefined);
-  reportPage(selected);
+  if(!fitShell)reportPage(selected);
   if(selected!==start)void ensurePage(selected);
   if(prior&&selected!==oldIndex)pageSlots[selected]?.parentElement?.scrollIntoView({block:'start'});
   positionPaperEditor(!!paperEdit&&!fromRange);
@@ -7551,9 +7563,12 @@ function mountPreview(result:Preview,focusPage?:number){
   if(unifiedPaper&&showingPreview){
     // Refit when opening the document or rebuilding the page shells. Field
     // edits that only replace ink on an existing page leave the zoom alone.
-    if(firstNew===0)fitPaper();
-    if(pendingPaperAnchor&&restorePaperAnchor(previewPaper,pageSlots,pendingPaperAnchor))pendingPaperAnchor=undefined;
+    if(firstNew===0&&!fitShell)fitPaper();
+    restorePreviewPosition();
   }
+}
+function restorePreviewPosition(){
+  if(pendingPaperAnchor&&restorePaperAnchor(previewPaper,pageSlots,pendingPaperAnchor))pendingPaperAnchor=undefined;
 }
 async function goPage(index:number,stillCurrent=()=>true){
   const result=preview,slot=pageSlots[index];
@@ -7592,7 +7607,7 @@ function trackVisiblePage(){
 window.addEventListener('scroll',trackVisiblePage,{passive:true});
 if(unifiedPaper){
   previewPaper.addEventListener('scroll',trackVisiblePage,{passive:true});
-  new ResizeObserver(()=>{if(showingPreview)fitPaper();}).observe(previewPaper);
+  new ResizeObserver(()=>{if(showingPreview)fitPaper(true);}).observe(previewPaper);
 }
 
 const previewTools=q('trial-paper-tools');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {matchesOpening,visibleDraft,sealedPage,sameOpeningRows,rangeDraft,sealedRange} from '../src/preview-first-page.mjs';
+import {matchesOpening,openingDraft,visibleDraft,sealedPage,sameOpeningRows,rangeDraft,sealedRange} from '../src/preview-first-page.mjs';
 
 function example(){
   const table={type:'table',props:{},columns:[{}],rowIds:[]};
@@ -105,4 +105,24 @@ test('only the same saved revision with the same ordered faces can resume an ope
     assert.equal(matchesOpening(opening,{...request,...patch}),false);
   }
   assert.equal(matchesOpening(undefined,request),false);
+});
+
+test('only a resumable, exact 64-row opening can request two proved cuts',()=>{
+  const {definition,trial,table}=example();
+  table.rowIds.length=64;
+  const prefix={draft:{definition},total:500,rows:64,resume:true};
+  const clip=openingDraft(prefix,trial);
+  assert.equal(clip.rows,64);
+  assert.equal(openingDraft({...prefix,resume:false},trial),undefined);
+  assert.equal(openingDraft({...prefix,rows:48},trial),undefined);
+  assert.equal(openingDraft(prefix,{...trial,pageIndex:1}),undefined);
+  const draw={pages:Array.from({length:3},()=>({commands:[]}))};
+  const cuts=[{requiredRows:31},{requiredRows:65}];
+  const cache={previous:()=>({cuts})};
+  assert.deepEqual(sealedRange(draw,cache,'t',clip),[0]);
+  cuts[1].requiredRows=64;
+  assert.deepEqual(sealedRange(draw,cache,'t',clip),[0,1]);
+  table.rowIds.length=48;
+  assert.equal(openingDraft(prefix,trial),undefined);
+  assert.equal(openingDraft({...prefix,rows:48,resume:false},trial).rows,48);
 });

@@ -42,7 +42,7 @@ import {draftSaveRequest,draftChangedAfterRequest,draftSaveNeedsRetry} from './e
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 import {authoredTrialField,previewInput} from '../scripts/trial-preview-bindings.mjs';
 import {probeTimeoutMs,tableProbeMode} from './preview-probe-policy.mjs';
-import {visibleDraft,sameOpeningRows,rangeDraft} from './preview-first-page.mjs';
+import {visibleDraft,openingDraft,sameOpeningRows,rangeDraft} from './preview-first-page.mjs';
 import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 import type {Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
 
@@ -6249,8 +6249,12 @@ async function readPreviewRows(session:PagedTable<Draft>):Promise<RowOpening|und
     worker=new Worker(new URL('./preview-layout-worker.mjs',import.meta.url),{type:'module'});
     worker.onerror=e=>e.preventDefault();
     worker.postMessage({kind:'prepare-visible'});
+    // The full-read handoff compares exactly 48 rows. Only negotiate a
+    // longer prefix when this browser can also open a Service window.
+    const pair=previewViewEnabled&&typeof crypto.randomUUID==='function';
     const [reply,backgrounds]=await Promise.all([
-      editorFetch(endpoint,{headers:{...editorAccountHeaders,'X-FlowDoc-Draft-Open':'preview-rows='+revision+','+fingerprint},
+      editorFetch(endpoint,{headers:{...editorAccountHeaders,...(pair?{'X-FlowDoc-Preview-Prefix':'64'}:{}),
+          'X-FlowDoc-Draft-Open':'preview-rows='+revision+','+fingerprint},
         signal:AbortSignal.timeout(2500)}).then(r=>r.ok?r.json():undefined),
       readBackgroundAssets().then(()=>sectionBackgroundEnabled&&!Object.keys(sectionBackgrounds).length),
     ]);
@@ -6258,8 +6262,8 @@ async function readPreviewRows(session:PagedTable<Draft>):Promise<RowOpening|und
     if(!backgrounds||!reply?.ok||!prefix||prefix.engineVersion!==__FLOWDOC_WORKER_CORE_VERSION__||
       !prefix.workerFonts?.length||!prefix.workerFonts.every(f=>browserFont(f))||
       prefix.total!==session.page.total||prefix.draft.revision!==revision||prefix.draft.fingerprint!==fingerprint||
-      !sameOpeningSchema(definition,checkSlice(prefix,id,0,48).draft.definition)||
-      !visibleDraft(prefix.draft.definition,{sections:[{}]},prefix.total))return;
+      !sameOpeningSchema(definition,checkSlice(prefix,id,0,pair&&prefix.resume===true&&prefix.rows===64?64:48).draft.definition)||
+      !openingDraft(prefix,{sections:[{}]}))return;
     let resolve!:(ok:boolean)=>void;
     const ready=new Promise<boolean>(done=>{resolve=done;});
     const opening={prefix,worker,request:new AbortController(),ready,resolve};
@@ -6276,21 +6280,25 @@ function sameOpeningSchema(slice:Definition,prefix:Definition){
 function drawOpeningRows(opening:RowOpening,trial:Trial,current:()=>boolean,usable:()=>boolean){
   const {prefix,worker}=opening;
   const {revision,definition}=prefix.draft;
-  const clip=visibleDraft(definition,trial,prefix.total);
+  const clip=openingDraft(prefix,trial);
+  const pair=prefix.rows===64;
   if(!clip)return;
   const started=performance.now();
   worker.onmessage=({data})=>{
     if((rowOpening!==opening&&sourceOpening!==opening)||!current()||!usable()||!showingPreview||readLost||accessLost||preview||
-       data.kind!=='visible-page'||data.index!==0||data.rows!==48||data.revision!==revision)return worker.terminate();
-    // A temporary page owns neither a canonical fingerprint nor a preview ID.
-    mountPreview({revision,fingerprint:sourceOpening===opening?prefix.draft.fingerprint:'',renderPath:'browser-first-page',pageCount:1,pageIndex:0,
-      pages:[{...data.page,sectionDefinitionId:definition.sections[0].id}],engineVersion:prefix.engineVersion,engineMs:0,
-      renderMs:performance.now()-started,layoutHash:''},0);
-    startPageRanges(trial,prefix.workerFonts,prefix.draft.fingerprint,()=>current()&&usable(),worker);
+       data.kind!==(pair?'visible-range':'visible-page')||data.index!==0||data.rows!==clip.rows||data.revision!==revision)return worker.terminate();
+    const ink=pair?data.pages:[data.page];
+    if(!Array.isArray(ink)||!ink.length||ink.length>2||ink.some(page=>!page))return worker.terminate();
+    // Only sealed pages are navigable. The Service still owns the final count.
+    const pages=ink.map(page=>({...page,sectionDefinitionId:definition.sections[0].id}));
+    mountPreview({revision,fingerprint:sourceOpening===opening?prefix.draft.fingerprint:'',renderPath:'browser-first-page',pageCount:pages.length,pageIndex:0,
+      pages,engineVersion:prefix.engineVersion,engineMs:0,renderMs:performance.now()-started,layoutHash:''},0);
+    if(pages.length===1)startPageRanges(trial,prefix.workerFonts,prefix.draft.fingerprint,()=>current()&&usable(),worker);
+    else worker.terminate();
     previewStatus.textContent=sourceOpening===opening?'หน้า 1 พร้อมใช้งาน · กำลังจัดหน้าถัดไป…':'หน้า 1 พร้อมใช้งาน · กำลังตรวจเอกสารทั้งฉบับ…';
     afterPaint('flowdoc:visible-preview',started,{revision,rows:clip.rows});
   };
-  worker.postMessage({kind:'visible-only',clip,revision,fonts:prefix.workerFonts,trial,hold:true,fingerprint:prefix.draft.fingerprint});
+  worker.postMessage({kind:pair?'visible-range':'visible-only',clip,revision,fonts:prefix.workerFonts,trial,hold:true,fingerprint:prefix.draft.fingerprint});
 }
 
 function endOpeningRows(confirmed:boolean){

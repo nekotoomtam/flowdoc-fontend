@@ -6,6 +6,15 @@ export function visibleDraft(definition,trial,prefixTotal){
   return clipTable(definition,trial,index,48*(index+1),prefixTotal);
 }
 
+// Only an explicitly negotiated resumable opening can supply a longer
+// prefix. The Worker still has to prove each break independently.
+export function openingDraft(prefix,trial){
+  const {draft,total,rows,resume}=prefix;
+  if(rows===48)return visibleDraft(draft.definition,trial,total);
+  if(rows!==64||resume!==true||(trial?.pageIndex??0)!==0||!Number.isSafeInteger(total))return;
+  return clipTable(draft.definition,trial,0,64,total);
+}
+
 // A page number is never a row offset. Extend the same prefix so a split
 // cell, the previous cut and all field occurrence IDs keep their context.
 // Leave the tail to the canonical run, even when the user keeps scrolling.

@@ -1,4 +1,4 @@
-import {matchesOpening,sealedPage,visibleDraft} from './preview-first-page.mjs';
+import {matchesOpening,sealedPage,sealedRange,visibleDraft} from './preview-first-page.mjs';
 import {markBlankDates,markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview-bindings.mjs';
 import {previewCommandBindingIdentity,projectTrialPage,trialFocusPage} from '../scripts/trial-preview-projection.mjs';
 import {createPreviewSession} from './preview-worker-session.mjs';
@@ -187,7 +187,7 @@ function watchEditingPage(base,send,revision,trial,definition,document,sample,pa
     },
   };
 }
-async function visiblePage({clip,trial,asset,signal,revision,cache}){
+async function visiblePage({clip,trial,asset,signal,revision,cache,range=false}){
   if(!clip)return;
   const {core,runtime,fonts}=asset,{definition,index,rows}=clip;
   const sample={docKey:definition.docKey,version:definition.version,data:trial.data,sections:trial.sections};
@@ -200,21 +200,40 @@ async function visiblePage({clip,trial,asset,signal,revision,cache}){
   const table=document.rootIds.map(id=>document.nodes[id]).find(n=>n.type==='table');
   if(!table)return;
   const draw=await core.layoutBrowserPreview(document,runtime,undefined,signal,cache);
-  if(!sealedPage(draw,cache,table.id,clip))return;
+  const indexes=range?sealedRange(draw,cache,table.id,clip):sealedPage(draw,cache,table.id,clip)?[index]:[];
+  if(!indexes.length)return;
   const bindings=trialBindings(definition,document,sample,draw);
   const paths=Object.fromEntries(fonts.map(font=>[font.id,font.outline]));
   const used=new Set(draw.pages.flatMap(page=>page.commands.map(command=>command.fontId)));
-  const page=projectTrialPage({draw,bindings,paths,fonts:Object.keys(paths).filter(id=>used.has(id))},index);
+  const projection={draw,bindings,paths,fonts:Object.keys(paths).filter(id=>used.has(id))};
+  if(range)return {kind:'visible-range',revision,index,rows,pages:indexes.map(i=>localPage(projection,i))};
+  return {kind:'visible-page',revision,index,rows,page:localPage(projection,index)};
+}
+
+function localPage(projection,index){
+  const page=projectTrialPage(projection,index);
   delete page.pageNumbering;
   const local=new Set(page.lines.map(line=>line.edit?.occurrence));
   for(const {edit} of page.lines)if(edit){
     if(!local.has(edit.next))delete edit.next;
     if(!local.has(edit.previous))delete edit.previous;
   }
-  return {kind:'visible-page',revision,index,rows,page};
+  return page;
 }
 
 let opening;
+// The editor serializes requests on a dedicated, short-lived worker. A
+// verified opening may donate its font runtime and measurement cache.
+async function visibleRange({clip,fonts,trial,revision,fingerprint}){
+  if(opening&&!matchesOpening(opening,{draft:{revision,fingerprint},fonts,resume:true}))throw Error('Stale range');
+  if(!opening){
+    const asset=await loadAssets(fonts);
+    opening={asset,cache:asset.core.createBrowserLayoutCache({reusePages:true}),fonts,revision,fingerprint};
+  }
+  const {asset,cache}=opening;
+  const result=await visiblePage({clip,asset,trial,revision,cache,range:true,signal:new AbortController().signal});
+  self.postMessage(result??{kind:'unavailable'});
+}
 async function visibleOnly({clip,fonts,trial,revision,fingerprint,hold}){
   const asset=await loadAssets(fonts);
   try{
@@ -286,6 +305,7 @@ self.onmessage=({data:message})=>{
     return;
   }
   if(message.kind==='visible-only')return visibleOnly(message).catch(()=>self.postMessage({kind:'unavailable'}));
+  if(message.kind==='visible-range')return visibleRange(message).catch(()=>self.postMessage({kind:'unavailable'}));
   if(message.kind==='open'){
     session?.close();
     const warm=matchesOpening(opening,message)?opening:undefined;

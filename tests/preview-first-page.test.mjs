@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {matchesOpening,visibleDraft,sealedPage,sameOpeningRows} from '../src/preview-first-page.mjs';
+import {matchesOpening,visibleDraft,sealedPage,sameOpeningRows,rangeDraft,sealedRange} from '../src/preview-first-page.mjs';
 
 function example(){
   const table={type:'table',props:{},columns:[{}],rowIds:[]};
@@ -26,6 +26,37 @@ test('opening reads bounded rows without mutating the original or cloning its ta
   assert.equal(table.rowIds.length,500);
   assert.equal(visibleDraft(definition,{...trial,pageIndex:2}).rows,144);
   assert.equal(visibleDraft(definition,{...trial,pageIndex:3}),undefined);
+});
+test('extend a bounded prefix on demand, preserving all rows above a split',()=>{
+  const {definition,trial,nodes,table}=example();
+  Object.defineProperty(nodes,'r384',{get(){throw Error('outside budget');}});
+  const next=rangeDraft(definition,trial,1,48);
+  assert.equal(next.rows,112);
+  assert.equal(next.definition.sections[0].source.fragment.nodes.b0,nodes.b0);
+  assert.equal(rangeDraft(definition,trial,3,112).rows,176);
+  assert.equal(rangeDraft(definition,trial,9,368).rows,384);
+  assert.equal(rangeDraft(definition,trial,11,384),undefined);
+  assert.equal(rangeDraft(definition,trial,-1,48),undefined);
+  table.rowIds.length=100;
+  assert.equal(rangeDraft(definition,trial,1,48).rows,99);
+  assert.equal(rangeDraft(definition,trial,2,99),undefined);
+  assert.equal(rangeDraft(definition,{...trial,focus:{}},1,48),undefined);
+  nodes.c57.props.rowSpan=2;
+  assert.equal(rangeDraft(definition,trial,1,48),undefined);
+});
+test('publish up to two consecutive proven breaks, never skip a missing cut',()=>{
+  const draw={pages:Array.from({length:5},()=>({commands:[]}))};
+  const cuts=[27,56,87,105].map(requiredRows=>({requiredRows}));
+  const cache={previous:()=>({cuts})};
+  const next=()=>sealedRange(draw,cache,'t',{index:1,rows:112});
+  assert.deepEqual(next(),[1,2]);
+  cuts[2].requiredRows=113;
+  assert.deepEqual(next(),[1]);
+  draw.pages[1].commands=[{id:'system-page-1'}];
+  assert.deepEqual(next(),[]);
+  draw.pages[1].commands=[];
+  delete cuts[1];
+  assert.deepEqual(next(),[]);
 });
 test('only an exact first window can match the complete saved draft',()=>{
   const {definition,trial,nodes}=example();

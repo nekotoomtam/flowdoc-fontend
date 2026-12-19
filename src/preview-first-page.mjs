@@ -2,7 +2,25 @@
 // Do not enumerate or clone the unobserved rows on the UI thread.
 export function visibleDraft(definition,trial,prefixTotal){
   const index=trial?.pageIndex??0;
-  if(!Number.isInteger(index)||index<0||index>2||trial?.focus||trial?.images?.length||
+  if(!Number.isInteger(index)||index<0||index>2)return;
+  return clipTable(definition,trial,index,48*(index+1),prefixTotal);
+}
+
+// A page number is never a row offset. Extend the same prefix so a split
+// cell, the previous cut and all field occurrence IDs keep their context.
+// Leave the tail to the canonical run, even when the user keeps scrolling.
+export function rangeDraft(definition,trial,index,priorRows){
+  if(!Number.isSafeInteger(index)||index<1||!Number.isSafeInteger(priorRows)||priorRows<48)return;
+  const fragment=definition.sections?.[0]?.source?.fragment;
+  const total=fragment?.nodes?.[fragment.rootIds?.[0]]?.rowIds?.length;
+  if(!Number.isSafeInteger(total))return;
+  const rows=Math.min(384,total-1,priorRows+64);
+  if(rows<=priorRows)return;
+  return clipTable(definition,trial,index,rows);
+}
+
+function clipTable(definition,trial,index,rows,prefixTotal){
+  if(trial?.focus||trial?.images?.length||
     trial?.dateBlanks?.length||trial?.numberBlanks?.length||trial?.sections?.length!==1||
     definition.sections?.length!==1||definition.book?.contentSlot!=='body')return;
   const section=definition.sections[0],source=section.source;
@@ -19,7 +37,6 @@ export function visibleDraft(definition,trial,prefixTotal){
     nodes[id]=block;
     return true;
   }
-  const rows=48*(index+1);
   let table;
   for(const id of roots){
     const node=fragment.nodes[id];
@@ -68,6 +85,17 @@ export function sealedPage(draw,cache,tableId,{index,rows}){
   const cut=cache.previous(tableId)?.cuts[index];
   return Boolean(cut&&cut.requiredRows<=rows&&draw.pages[index+1]&&
     !draw.pages[index].commands.some(c=>c.id.startsWith('system-page-')));
+}
+
+// Only publish a contiguous pair. A short or ambiguous result is a reason
+// to wait for the complete layout, never to infer an extra sheet.
+export function sealedRange(draw,cache,tableId,clip){
+  const indexes=[];
+  for(let index=clip.index;index<clip.index+2;index++){
+    if(!sealedPage(draw,cache,tableId,{index,rows:clip.rows}))break;
+    indexes.push(index);
+  }
+  return indexes;
 }
 
 // This handoff is local to a single dedicated Worker. Even an exact match

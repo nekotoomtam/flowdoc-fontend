@@ -42,7 +42,7 @@ import {draftSaveRequest,draftChangedAfterRequest,draftSaveNeedsRetry} from './e
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 import {authoredTrialField,previewInput} from '../scripts/trial-preview-bindings.mjs';
 import {probeTimeoutMs,tableProbeMode} from './preview-probe-policy.mjs';
-import {visibleDraft,sameOpeningRows} from './preview-first-page.mjs';
+import {visibleDraft,sameOpeningRows,rangeDraft} from './preview-first-page.mjs';
 import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 import type {Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
 
@@ -6202,6 +6202,7 @@ async function readDraft(part?:string,cancel?:AbortSignal):Promise<Draft> {
   return reply.value;
 }
 function cancelPreview() {
+  pageRanges?.stop();
   layoutRecoveryButton.hidden=true;
   stopScheduledServicePreview();
   setWaitingPaperField();
@@ -6265,30 +6266,31 @@ function drawOpeningRows(opening:RowOpening,trial:Trial,current:()=>boolean,usab
   if(!clip)return;
   const started=performance.now();
   worker.onmessage=({data})=>{
-    worker.terminate();
     if(rowOpening!==opening||!current()||!usable()||!showingPreview||readLost||accessLost||preview||
-       data.kind!=='visible-page'||data.index!==0||data.rows!==48||data.revision!==revision)return;
+       data.kind!=='visible-page'||data.index!==0||data.rows!==48||data.revision!==revision)return worker.terminate();
     // A temporary page owns neither a canonical fingerprint nor a preview ID.
     mountPreview({revision,fingerprint:'',renderPath:'browser-first-page',pageCount:1,pageIndex:0,
       pages:[{...data.page,sectionDefinitionId:definition.sections[0].id}],engineVersion:prefix.engineVersion,engineMs:0,
       renderMs:performance.now()-started,layoutHash:''},0);
+    startPageRanges(trial,prefix.workerFonts,prefix.draft.fingerprint,()=>current()&&usable(),worker);
     previewStatus.textContent='หน้า 1 พร้อมใช้งาน · กำลังตรวจเอกสารทั้งฉบับ…';
     afterPaint('flowdoc:visible-preview',started,{revision,rows:clip.rows});
   };
-  worker.postMessage({kind:'visible-only',clip,revision,fonts:prefix.workerFonts,trial,hold:false});
+  worker.postMessage({kind:'visible-only',clip,revision,fonts:prefix.workerFonts,trial,hold:true,fingerprint:prefix.draft.fingerprint});
 }
 
 function endOpeningRows(confirmed:boolean){
   const opening=rowOpening;
   if(!opening)return;
   rowOpening=undefined;
-  opening.worker.terminate();
+  if(!confirmed||!pageRanges)opening.worker.terminate();
   printLayout.disabled=false;
   refreshPreview.disabled=false;
   if(confirmed){
     if(preview?.renderPath==='browser-first-page')preview.fingerprint=draft.fingerprint;
     trialVersion=templateId+'/'+draft.revision+'/'+draft.fingerprint;
     trialDefinition=draft.definition;
+    pageRanges?.confirm();
     trialExport.hidden=false;
     q('trial-view').hidden=false;
     refreshPreviewTemplateCommand();
@@ -7143,14 +7145,94 @@ function retainPage(index:number){
   while(retainedPages.size>retainedPageLimit||retainedNodes>retainedNodeLimit||retainedBitmapBytes>retainedBitmapLimit)
     removeRetainedPage(retainedPages.keys().next().value!);
 }
+// A provisional range belongs to one form and revision. Keep the page
+// shells already on screen, and grow only when the reader reaches the edge.
+let pageRanges:ReturnType<typeof startPageRanges>|undefined;
+function startPageRanges(trial:Trial,fonts:WorkerFont[],fingerprint:string,current:()=>boolean,warm?:Worker){
+  const owner=preview!,revision=owner.revision;
+  let worker=warm,confirmed=!warm,busy=false,rows=48,wanted=false,paused=false;
+  let target:number|undefined,idle=0;
+  const valid=()=>preview===owner&&current()&&showingPreview&&!readLost&&!accessLost&&
+    draft.revision===revision&&owner.fingerprint===draft.fingerprint;
+  function release(){
+    clearTimeout(idle);worker?.terminate();worker=undefined;
+  }
+  function releaseWhenIdle(){
+    // Keep the verified fonts while a reader is already waiting for the
+    // complete draft. Do not hold a second runtime for the whole book.
+    idle=window.setTimeout(()=>{if(!wanted)release();},750);
+  }
+  function stop(){
+    release();
+    if(pageRanges===session)pageRanges=undefined;
+  }
+  function waitForBook(){
+    paused=true;
+    release();
+  }
+  function run(){
+    if(!confirmed||!wanted||busy||paused||!valid())return;
+    const index=owner.pageCount;
+    try{
+      const clip=rangeDraft(draft.definition,trial,index,rows);
+      if(!clip)return waitForBook();
+      busy=true;
+      clearTimeout(idle);
+      worker??=new Worker(new URL('./preview-layout-worker.mjs',import.meta.url),{type:'module'});
+      worker.onerror=e=>{e.preventDefault();waitForBook();};
+      worker.onmessage=({data})=>{
+        if(pageRanges!==session||!valid()||paused)return stop();
+        if(data.kind!=='visible-range'||data.index!==index||data.revision!==revision||data.rows!==clip.rows||
+          !data.pages?.length||data.pages.length>2||owner.pageCount!==index)return waitForBook();
+        rows=clip.rows;busy=wanted=false;
+        const additions=document.createDocumentFragment();
+        for(const page of data.pages as DrawPage[]){
+          page.sectionDefinitionId=draft.definition.sections[0].id;
+          owner.pages.push(page);
+          previewSheet(owner.pageCount++,[page.widthPt,page.heightPt,''],additions);
+        }
+        previewPaper.append(additions);
+        for(const slot of pageSlots.slice(index))pageObserver?.observe(slot);
+        const move=target;target=undefined;
+        reportPage(pageIndex);
+        if(move===index){
+          previewStatus.textContent='กำลังจัดหน้าที่เหลือ…';
+          void goPage(move);
+        }
+        releaseWhenIdle();
+      };
+      worker.postMessage({kind:'visible-range',clip,revision,fingerprint,fonts,trial});
+    }catch{waitForBook();}
+  }
+  const session={
+    confirm(){confirmed=true;run();},
+    stop,
+    destination:()=>target,
+    request(move=false){
+      if(move){
+        target=owner.pageCount;
+        next.disabled=true;
+        previewStatus.textContent='กำลังจัดหน้า '+(target+1)+'…';
+      }
+      wanted=true;
+      run();
+    },
+    stay(){target=undefined;},
+  };
+  pageRanges=session;
+  if(warm)releaseWhenIdle();
+  reportPage(pageIndex);
+  return session;
+}
 function reportPage(index:number){
   if(!preview)return;
+  if(index<pageIndex)pageRanges?.stay();
   pageIndex=index;
   const partial=preview.renderPath==='browser-first-page';
-  q('page-number').textContent=partial?'หน้า 1 · กำลังจัดหน้าต่อ…':'หน้า '+(index+1)+' / '+preview.pageCount;
-  previewUtils.hidden=false;previewPageNavigation.hidden=preview.pageCount<2;
-  jump.value=String(index+1);jump.max=partial?'':String(preview.pageCount);jump.disabled=partial;
-  previous.disabled=index===0;next.disabled=index===preview.pageCount-1;
+  q('page-number').textContent='หน้า '+(index+1)+(partial?' · กำลังจัดหน้าต่อ…':' / '+preview.pageCount);
+  previewUtils.hidden=false;previewPageNavigation.hidden=preview.pageCount<2&&!pageRanges;
+  jump.value=String(index+1);jump.max=String(preview.pageCount);jump.disabled=partial&&preview.pageCount<2;
+  previous.disabled=index===0;next.disabled=index===preview.pageCount-1&&(!pageRanges||pageRanges.destination()!==undefined);
   prunePages();
 }
 function prunePages(){
@@ -7225,7 +7307,24 @@ function ensurePage(index:number):Promise<boolean>{
   });
   return run;
 }
+function previewSheet(i:number,data:[number,number,string],additions:DocumentFragment){
+  const label='หน้า '+(i+1)+(data[2]?' · '+data[2]:'');
+  let sheet=pageSlots[i],page=sheet?.parentElement;
+  if(!page){
+    page=element('section');page.className='preview-page';page.dataset.pageIndex=String(i);
+    const caption=element('p');caption.className='preview-page-label';
+    sheet=element('div');sheet.className='preview-page-sheet';sheet.dataset.pageIndex=String(i);
+    page.append(caption,sheet);pageSlots.push(sheet);additions.append(page);
+  }
+  page.setAttribute('aria-label',label);page.firstElementChild!.textContent=label;
+  sheet.style.aspectRatio=data[0]+'/'+data[1];
+  sheet.dataset.widthPt=String(data[0]);sheet.dataset.heightPt=String(data[1]);
+  sheet.dataset.sectionLabel=data[2]||'';
+  page.style.setProperty('--page-width-pt',String(data[0]));
+}
 function mountPreview(result:Preview,focusPage?:number){
+  const fromRange=!!pageRanges;
+  pageRanges?.stop();
   const prior=preview,oldIndex=pageIndex;
   const focused=document.activeElement&&trialHits.get(document.activeElement);
   const edited=editingPages?.indexes;
@@ -7249,19 +7348,20 @@ function mountPreview(result:Preview,focusPage?:number){
       if(edited?.has(index))mountTrialHits(pageSlots[index].querySelector('svg')!,ready.get(index)!,index);
       continue;
     }
-    const promote=index===0&&start===0&&prior?.renderPath==='browser-first-page'&&
+    const actual=index===start?initial:!result.paged?result.pages[index]:undefined;
+    const promote=actual&&prior?.renderPath==='browser-first-page'&&
       prior.revision===result.revision&&prior.fingerprint===result.fingerprint&&result.previewId&&
-      !canvasPreview&&!sectionBackgroundImage(initial.sectionDefinitionId);
-    if(index===start&&(promote||paperEdit&&result.renderPath==='browser-wasm')&&
-      !edited?.has(index)&&initial.lines.every(line=>line.glyphUses)){
+      !canvasPreview&&!sectionBackgroundImage(actual.sectionDefinitionId);
+    if(actual&&(promote||index===start&&paperEdit&&result.renderPath==='browser-wasm')&&
+      !edited?.has(index)&&actual.lines.every(line=>line.glyphUses)){
       const sheet=pageSlots[index].firstElementChild;
       const ink=sheet instanceof SVGElement?glyphInkBySheet.get(sheet):undefined;
-      if(ink&&ink.shell===paperInkShell(initial)){
+      if(ink&&ink.shell===paperInkShell(actual)){
         // Update edit targets and any changed runs from the authoritative
         // page. Keep the existing sheet and glyph paths when the shell fits.
         if(promote)sheet!.setAttribute('role','group');
-        ink.runs=paintPaperInk(ink.layer,initial,index,ink.runs);
-        mountTrialHits(sheet as SVGElement,initial,index);
+        ink.runs=paintPaperInk(ink.layer,actual,index,ink.runs);
+        mountTrialHits(sheet as SVGElement,actual,index);
         continue;
       }
     }
@@ -7278,24 +7378,12 @@ function mountPreview(result:Preview,focusPage?:number){
     const data=result.pageSizes?.[i]??[result.pages[i]?.widthPt??initial.widthPt,result.pages[i]?.heightPt??initial.heightPt,''];
     const before=prior?.pageSizes?.[i];
     if(i<firstNew&&before?.[0]===data[0]&&before[1]===data[1]&&before[2]===data[2])continue;
-    const label='หน้า '+(i+1)+(data[2]?' · '+data[2]:'');
-    let sheet=pageSlots[i],page=sheet?.parentElement;
-    if(!page){
-      page=element('section');page.className='preview-page';page.dataset.pageIndex=String(i);
-      const caption=element('p');caption.className='preview-page-label';
-      sheet=element('div');sheet.className='preview-page-sheet';sheet.dataset.pageIndex=String(i);
-      page.append(caption,sheet);pageSlots.push(sheet);additions.append(page);
-    }
-    page.setAttribute('aria-label',label);page.firstElementChild!.textContent=label;
-    sheet.style.aspectRatio=data[0]+'/'+data[1];
-    sheet.dataset.widthPt=String(data[0]);sheet.dataset.heightPt=String(data[1]);
-    sheet.dataset.sectionLabel=data[2]||'';
-    page.style.setProperty('--page-width-pt',String(data[0]));
+    previewSheet(i,data,additions);
   }
   previewPaper.append(additions);
   previewPaper.dataset.revision=String(result.revision);
   if(result.previewId)previewPaper.dataset.run=result.previewId;
-  if(paperEdit)paperEdit.pageIndex=selected;
+  if(paperEdit&&!fromRange)paperEdit.pageIndex=selected;
   if(!mountedPages.has(start)&&!restorePage(start))showPage(initial,start);
   for(const [index,page] of result.priorityPages??[])
     if((edited?.has(index)||index===selected)&&!mountedPages.has(index))showPage(page,index);
@@ -7305,7 +7393,7 @@ function mountPreview(result:Preview,focusPage?:number){
   reportPage(selected);
   if(selected!==start)void ensurePage(selected);
   if(prior&&selected!==oldIndex)pageSlots[selected]?.parentElement?.scrollIntoView({block:'start'});
-  positionPaperEditor(!!paperEdit);
+  positionPaperEditor(!!paperEdit&&!fromRange);
   if(!pageObserver){
     const observer=new IntersectionObserver(entries=>{
       if(pageObserver!==observer)return;
@@ -7330,7 +7418,9 @@ function mountPreview(result:Preview,focusPage?:number){
 }
 async function goPage(index:number,stillCurrent=()=>true){
   const result=preview,slot=pageSlots[index];
+  if(pageRanges&&index===result?.pageCount){pageRanges.request(true);return true;}
   if(!result||!slot)return false;
+  pageRanges?.stay();
   if(!await ensurePage(index)||preview!==result||!stillCurrent())return false;
   slot.parentElement?.scrollIntoView({block:'start'});
   reportPage(index);
@@ -7349,6 +7439,10 @@ function trackVisiblePage(){
       if(score<distance){distance=score;best=index;}
     }
     if(best!==pageIndex)reportPage(best);
+    if(pageRanges&&preview&&best>=preview.pageCount-2){
+      const bottom=pageSlots.at(-1)?.getBoundingClientRect().bottom;
+      if(bottom!==undefined&&bottom<=window.innerHeight+600)pageRanges.request();
+    }
   });
 }
 window.addEventListener('scroll',trackVisiblePage,{passive:true});
@@ -8046,6 +8140,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
               pages:[{...message.page,sectionDefinitionId:draft.definition.sections[0].id}],engineVersion:__FLOWDOC_WORKER_CORE_VERSION__,engineMs:0,
               renderMs:performance.now()-started,layoutHash:''},0);
             previewStatus.textContent='หน้า 1 พร้อมใช้งาน · กำลังจัดหน้าที่เหลือ…';
+            if(personalPreview&&previewRowsEnabled&&!hold)startPageRanges(trial,fonts,fingerprint,()=>current()&&usable());
             afterPaint('flowdoc:visible-preview',started,{revision,rows:message.rows});
           };
           worker.postMessage({kind:'visible-only',clip:first,revision,fingerprint,fonts,trial,hold});
@@ -8106,7 +8201,8 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     await readyImages(data.pages[0],data.previewId,signal);
     const visibleTarget=()=>{
       const keepPage=(trial&&!hasCurrentPaperFocus(trial.focus))||Boolean(preview&&!trial?.focus);
-      const desired=keepPage?Math.min(paperEdit?.pageIndex??pageIndex,data.pageCount-1):undefined;
+      const visible=pageRanges?pageRanges.destination()??pageIndex:paperEdit?.pageIndex??pageIndex;
+      const desired=keepPage?Math.min(visible,data.pageCount-1):undefined;
       return focusOnServicePage(data,trial)??desired;
     };
     const ready=new Set([data.pageIndex??0]);
@@ -8390,6 +8486,7 @@ function openPreview(){
     if(format)starter.set(format.ownerAreaId,format.key);
   }
   trialForm=mountTrial(q<HTMLFormElement>('trial-form'),q<HTMLInputElement>('trial-search'),draft.definition,starter,(structural,key,waitingOnForm)=>{
+    pageRanges?.stop();
     clearPreviewIssue();issuePreviewId=undefined;
     stopScheduledServicePreview();
     if(structural){

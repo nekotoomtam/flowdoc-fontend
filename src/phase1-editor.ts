@@ -2311,7 +2311,8 @@ function updateDraftHeader(){
   // confirmation would move the user's live Preview field under the pointer.
   editorBadge.hidden=!draft.readOnly||!!paged&&showingPreview;
   editorBadge.textContent=openingRows?'กำลังโหลดตาราง · '+openingRows.rows+' จาก '+openingRows.total+' แถว':draft.readOnly?'อ่านอย่างเดียว':'';
-  completeTable.hidden=!paged||showingPreview;
+  completeTable.hidden=!paged||showingPreview&&!sourceOpening;
+  completeTable.textContent=showingPreview?'เปิดร่างเต็มเพื่อส่งออก':'เปิดร่างเต็ม';
   completeTable.disabled=!!paged&&(isLoading||isSaving||!!pendingSave);
   if(paged){
     const {start,rows,total}=paged.page;
@@ -4683,7 +4684,7 @@ function sizeRowGaps(){
 }
 async function followRows(){
   const session=paged;
-  if(!session||isLoading||isSaving||pendingSave||sliceRequest||literalEdit?.composing||hasConflict)return;
+  if(!session||showingPreview||isLoading||isSaving||pendingSave||sliceRequest||literalEdit?.composing||hasConflict)return;
   const first=paper.querySelector<HTMLElement>('tr[data-authored-row]');
   if(!first)return;
   const height=sizeRowGaps(),view=paperViewport.getBoundingClientRect();
@@ -6225,9 +6226,19 @@ function cancelPreview() {
   previewUtils.hidden=true;previewPageNavigation.hidden=true;
   previous.disabled=true;next.disabled=true;
 }
-type PreviewRows=RowSlice<Draft>&{engineVersion:string;workerFonts:WorkerFont[]};
+type PreviewRows=RowSlice<Draft>&{resume?:boolean;engineVersion:string;workerFonts:WorkerFont[]};
 type RowOpening={prefix:PreviewRows;worker:Worker;request:AbortController;ready:Promise<boolean>;resolve:(ok:boolean)=>void};
 let rowOpening:RowOpening|undefined;
+let sourceOpening:RowOpening|undefined;
+function leaveSourcePreview(){
+  if(!sourceOpening)return;
+  sourceOpening.worker.terminate();
+  sourceOpening=undefined;
+  trialVersion='';
+  printLayout.disabled=false;
+  cancelPreview();
+  pageIndex=0;
+}
 async function readPreviewRows(session:PagedTable<Draft>):Promise<RowOpening|undefined>{
   if(!previewRowsEnabled||!personalPreview||benchmark||compactPreviewOnly()||fullTrialTransport||resumablePreview||
     layoutRecoveryTrial||pendingTrialReturn||pageIndex||typeof Worker==='undefined'||session.page.total<100)return;
@@ -6269,14 +6280,14 @@ function drawOpeningRows(opening:RowOpening,trial:Trial,current:()=>boolean,usab
   if(!clip)return;
   const started=performance.now();
   worker.onmessage=({data})=>{
-    if(rowOpening!==opening||!current()||!usable()||!showingPreview||readLost||accessLost||preview||
+    if((rowOpening!==opening&&sourceOpening!==opening)||!current()||!usable()||!showingPreview||readLost||accessLost||preview||
        data.kind!=='visible-page'||data.index!==0||data.rows!==48||data.revision!==revision)return worker.terminate();
     // A temporary page owns neither a canonical fingerprint nor a preview ID.
-    mountPreview({revision,fingerprint:'',renderPath:'browser-first-page',pageCount:1,pageIndex:0,
+    mountPreview({revision,fingerprint:sourceOpening===opening?prefix.draft.fingerprint:'',renderPath:'browser-first-page',pageCount:1,pageIndex:0,
       pages:[{...data.page,sectionDefinitionId:definition.sections[0].id}],engineVersion:prefix.engineVersion,engineMs:0,
       renderMs:performance.now()-started,layoutHash:''},0);
     startPageRanges(trial,prefix.workerFonts,prefix.draft.fingerprint,()=>current()&&usable(),worker);
-    previewStatus.textContent='หน้า 1 พร้อมใช้งาน · กำลังตรวจเอกสารทั้งฉบับ…';
+    previewStatus.textContent=sourceOpening===opening?'หน้า 1 พร้อมใช้งาน · กำลังจัดหน้าถัดไป…':'หน้า 1 พร้อมใช้งาน · กำลังตรวจเอกสารทั้งฉบับ…';
     afterPaint('flowdoc:visible-preview',started,{revision,rows:clip.rows});
   };
   worker.postMessage({kind:'visible-only',clip,revision,fonts:prefix.workerFonts,trial,hold:true,fingerprint:prefix.draft.fingerprint});
@@ -6332,6 +6343,17 @@ async function load(forPreview=false) {
       previous?(forPreview&&previous.page.draft.fingerprint.startsWith('rows-v1:')?'complete-preview':'complete'):undefined;
     const early=previous&&part==='complete-preview'?await readPreviewRows(previous):undefined;
     if(early&&(readLost||accessLost||previous!==paged||isDirty())){early.worker.terminate();return;}
+    // Preserve the paged Build while Preview uses a server-authorized
+    // row range. A full read still owns export and unsupported operations.
+    if(early?.prefix.resume&&previewViewEnabled&&typeof crypto.randomUUID==='function'){
+      cancelPreview();
+      sourceOpening=early;
+      trialVersion='';
+      changeMode('preview',true);
+      printLayout.disabled=true;
+      trialExport.hidden=true;
+      return;
+    }
     const full=readDraft(part,early?.request.signal);
     if(early){
       // Start the independent full read before building the input panel.
@@ -6352,6 +6374,7 @@ async function load(forPreview=false) {
       afterPaint('flowdoc:open-definition',started,{revision:data.revision});
       return;
     }
+    if(previous&&sourceOpening)leaveSourcePreview();
     const merged=previous?.complete(data);
     let keep:Ref|undefined,restoreFocus=false,scrollLeft=0;
     const staged=!!openingRows||openingFailed;
@@ -7235,6 +7258,9 @@ let servicePages:{stop():void;move(index:number):void}|undefined;
 function startServicePages(trial:Trial,initial:Preview,selected:number,current:()=>boolean){
   servicePages?.stop();
   const {revision,fingerprint}=initial,url=previewEndpoint()+'/preview';
+  // Scope reusable drawings to one immutable trial. Replacing a neighbor
+  // must not detach the visible sheet or its edit target.
+  const windowKey=sourceOpening?crypto.randomUUID():undefined;
   let high=0,total:number|undefined,desired=selected,running=false;
   const controller=new AbortController();
   const valid=()=>servicePages===session&&!controller.signal.aborted&&current()&&showingPreview&&
@@ -7262,6 +7288,10 @@ function startServicePages(trial:Trial,initial:Preview,selected:number,current:(
       return;
     }
     previewStatus.textContent=data.more?'ตัวอย่างฉบับร่าง · จัดหน้าตามที่อ่าน':'ตัวอย่างฉบับร่าง · '+total+' หน้า';
+    if(windowKey){
+      data.pageKeys=[];
+      for(const i of [center,...(data.priorityPages??[]).map(([i])=>i)])data.pageKeys[i]=windowKey+'/'+i;
+    }
     mountPreview(data,desired);
   }
   async function advance(){
@@ -7276,6 +7306,7 @@ function startServicePages(trial:Trial,initial:Preview,selected:number,current:(
             view:{run:crypto.randomUUID(),page:requested+1,window:true}}),
           signal:AbortSignal.any([controller.signal,AbortSignal.timeout(120000)])});
         if(!valid()||handleWorkspacePreviewAccess(response))return;
+        if(response.status===412&&sourceOpening){session.stop();void load();return;}
         if(response.status===409){session.stop();cancelPreview();previewStatus.textContent='ร่างเปลี่ยนแล้ว กรุณาเปิดใหม่';return;}
         if(!response.ok)throw Error('Page unavailable');
         const data=await response.json() as Preview;
@@ -7314,6 +7345,9 @@ function prunePages(){
   const focused=document.activeElement&&trialHits.get(document.activeElement);
   let pruned=false;
   for(const index of mountedPages){
+    // The observer may still report the previous viewport just after
+    // a Next click. The current source window already bounds these sheets.
+    if(sourceOpening&&preview?.renderPath==='service-window'&&preview.pageKeys?.[index])continue;
     if(nearbyPages.has(index)||index===pageIndex||index===paperEdit?.pageIndex||index===(focused||undefined)?.pageIndex)continue;
     retainPage(index);
     pageSlots[index]?.replaceChildren();mountedPages.delete(index);
@@ -8189,6 +8223,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     const view=previewViewEnabled&&personalPreview&&workspaceRenderer&&trial&&fingerprint&&
       !working&&!printAccurate&&!trial.focus&&!draft.importSourcePages&&typeof crypto.randomUUID==='function'
       ?{run:crypto.randomUUID(),page:viewPage(),window:true}:undefined;
+    if(sourceOpening&&!view){void load();return;}
     const full=trial?{trial}:benchmark?{sample:'benchmark'}:{};
     const postFull=async()=>{
       if(!view)return post(full);
@@ -8234,6 +8269,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     if(!usable()||pendingPreview!==request)return;
     if(handleWorkspacePreviewAccess(response))return;
     if(stale())return;
+    if(sourceOpening&&response.status===412){void load();return;}
     let data=await response.json() as Preview & {firstPage?:boolean;error?:string;issues?:{code:string;path?:string;message?:string;reason?:string}[]};
     if(response.ok&&first&&trial&&data.firstPage===true){
       if(!usable()||pendingPreview!==request||stale())return;
@@ -8317,6 +8353,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       setWaitingPaperField();
       authoritativePreview=undefined;authoritativeTrial=undefined;trialBase=undefined;
       renderedTrial=trial;previewHasBlankMarkers=!!trial.blanks.length&&!data.blankMarkersOmitted;
+      sourceOpening?.worker.terminate();
       startServicePages(trial,data,pageRanges?.destination()??pageIndex,current);
       refreshPreviewTemplateCommand();
       return;
@@ -8425,7 +8462,7 @@ const trialExport=q<HTMLDetailsElement>('trial-export');
 installPreviewShare(()=>!embedded&&!submissionId&&!sharedPreview&&showingPreview&&draft.canSharePreview&&!isDirty()
   ?{endpoint,revision:draft.revision,fingerprint:draft.fingerprint}:undefined);
 installTrialExport(trialExport,q('trial-export-status'),()=>{
-  if(rowOpening||embedded||submissionId||!showingPreview||isDirty()||!trialForm||!draft.docKey||trialVersion!==templateId+'/'+draft.revision+'/'+draft.fingerprint)return;
+  if(rowOpening||sourceOpening||embedded||submissionId||!showingPreview||isDirty()||!trialForm||!draft.docKey||trialVersion!==templateId+'/'+draft.revision+'/'+draft.fingerprint)return;
   const exportingDraft=draft,exportingVersion=trialVersion;
   return {url:endpoint+'/export',docKey:draft.docKey,revision:draft.revision,fingerprint:draft.fingerprint,
     onUnauthorized:response=>showingPreview&&draft===exportingDraft&&trialVersion===exportingVersion&&
@@ -8630,6 +8667,7 @@ function openPreview(){
     }
     previewStatus.textContent='กำลังอัปเดต…';
   },async(trial,current,usable,structure,fields,pendingTail)=>{
+    if(sourceOpening&&!preview&&current()&&usable())drawOpeningRows(sourceOpening,trial,current,usable);
     // Keep one form, including edits made on the tentative page. Its first
     // render waits here until the full read confirms the same source.
     if(opening){
@@ -8688,6 +8726,7 @@ function showPreviewIssue(){
 }
 function changeMode(mode:'define'|'preview',startingRows=false) {
   if(editorSession||openingRows||openingFailed)return;
+  if(mode==='define'&&sourceOpening)leaveSourcePreview();
   if(mode==='define'&&rowOpening)endOpeningRows(false);
   if(paged&&!startingRows&&!(mode==='define'&&showingPreview)){
     if(mode==='preview'&&!isLoading&&!previewTab.disabled&&finishPaperLiteral(true)&&!isDirty())

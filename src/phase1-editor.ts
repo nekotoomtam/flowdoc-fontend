@@ -6149,7 +6149,8 @@ function firstTable(data:Draft){
   const node=fragment&&nodeAt(fragment,fragment.rootIds[0]);
   return node?.type==='table'?node:undefined;
 }
-let previewRowsEnabled=false;
+let previewRowsEnabled=false,previewViewEnabled=false;
+let notifyPreviewView:(()=>void)|undefined;
 async function readDraft(part?:string,cancel?:AbortSignal):Promise<Draft> {
   const requestHeaders=part?{'X-FlowDoc-Draft-Open':part}:undefined;
   const timeout=AbortSignal.timeout(15000);
@@ -6169,6 +6170,7 @@ async function readDraft(part?:string,cancel?:AbortSignal):Promise<Draft> {
   if(response.ok&&reply.ok&&reply.slice&&part?.startsWith('slice=0,')&&templateId){
     const first=checkSlice(reply.slice,templateId,0,Number(part.slice(8)));
     previewRowsEnabled=(reply as {previewRowsEnabled?:boolean}).previewRowsEnabled===true;
+    previewViewEnabled=previewRowsEnabled&&(reply as {previewViewEnabled?:boolean}).previewViewEnabled===true;
     paged=new PagedTable(first);
     return first.draft;
   }
@@ -7211,6 +7213,7 @@ function startPageRanges(trial:Trial,fonts:WorkerFont[],fingerprint:string,curre
     request(move=false){
       if(move){
         target=owner.pageCount;
+        notifyPreviewView?.();
         next.disabled=true;
         previewStatus.textContent='กำลังจัดหน้า '+(target+1)+'…';
       }
@@ -7228,6 +7231,7 @@ function reportPage(index:number){
   if(!preview)return;
   if(index<pageIndex)pageRanges?.stay();
   pageIndex=index;
+  notifyPreviewView?.();
   const partial=preview.renderPath==='browser-first-page';
   q('page-number').textContent='หน้า '+(index+1)+(partial?' · กำลังจัดหน้าต่อ…':' / '+preview.pageCount);
   previewUtils.hidden=false;previewPageNavigation.hidden=preview.pageCount<2&&!pageRanges;
@@ -8100,7 +8104,39 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     const working=workingPreview();
     const post=(input:object)=>editorFetch(previewEndpoint()+(working?'/working-preview':'/preview'),{method:'POST',headers:{...rendererHeaders,'Content-Type':'application/json'},
       body:JSON.stringify({expectedRevision:revision,...(workspaceRenderer&&fingerprint?{fingerprint}:{}),...(working?{definition:draft.definition}:{}),...(!personalPreview&&!working&&trial&&!printAccurate&&resumablePreview?{layoutMode:'resume'}:{}),...input}),signal});
+    // Only an opted-in full saved request has a viewport. Page numbers are
+    // one-based scheduling hints, independent of the trial and its proof.
+    const viewPage=()=>1+(pageRanges?.destination()??pageIndex);
+    const view=previewViewEnabled&&personalPreview&&workspaceRenderer&&trial&&fingerprint&&
+      !working&&!printAccurate&&!trial.focus&&!draft.importSourcePages&&typeof crypto.randomUUID==='function'
+      ?{run:crypto.randomUUID(),page:viewPage()}:undefined;
     const full=trial?{trial}:benchmark?{sample:'benchmark'}:{};
+    const postFull=async()=>{
+      if(!view)return post(full);
+      const url=previewEndpoint()+'/preview-view';
+      let sent=view.page=viewPage(),sequence=0,timer=0;
+      const notify=()=>{
+        if(timer)return;
+        timer=window.setTimeout(()=>{
+          timer=0;
+          const page=viewPage();
+          if(page===sent||pendingPreview!==request||signal.aborted||!usable()||stale()||
+             draft.revision!==revision||draft.fingerprint!==fingerprint)return;
+          sent=page;
+          void editorFetch(url,{method:'POST',headers:{...rendererHeaders,'Content-Type':'application/json'},
+            body:JSON.stringify({run:view.run,page,sequence:++sequence,expectedRevision:revision,fingerprint}),
+            signal:AbortSignal.any([signal,AbortSignal.timeout(2000)])}).catch(()=>{});
+        },40);
+      };
+      notifyPreviewView=notify;
+      function stop(){
+        signal.removeEventListener('abort',stop);
+        window.clearTimeout(timer);
+        if(notifyPreviewView===notify)notifyPreviewView=undefined;
+      }
+      signal.addEventListener('abort',stop,{once:true});
+      try{return await post({...full,view});}finally{stop();}
+    };
     const base=trialBase;
     const changes=!workspaceRenderer&&!working&&!printAccurate&&!fullTrialTransport&&trial&&base&&fields&&base.structure===structure
       ?trialValueChanges(base.trial,trial,fields):undefined;
@@ -8115,7 +8151,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
         opening.onerror=e=>{e.preventDefault();stopOpening();};
       }catch{stopOpening();}
     }
-    let response=await post(first?{...full,firstPage:true}:patch??full);
+    let response=await (first?post({...full,firstPage:true}):patch?post(patch):postFull());
     if(!usable()||pendingPreview!==request)return;
     if(handleWorkspacePreviewAccess(response))return;
     if(stale())return;
@@ -8146,7 +8182,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
           worker.postMessage({kind:'visible-only',clip:first,revision,fingerprint,fonts,trial,hold});
         }catch{stopOpening();}
       }
-      response=await post(full);
+      response=await postFull();
       if(!canResume)stopOpening();
       if(!usable()||pendingPreview!==request||handleWorkspacePreviewAccess(response)||stale())return;
       data=await response.json() as typeof data;
@@ -8155,7 +8191,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       if(!usable()||pendingPreview!==request)return;
       trialBase=undefined;
       if(!current())return;
-      response=await post(full);
+      response=await postFull();
       if(!usable()||pendingPreview!==request)return;
       if(handleWorkspacePreviewAccess(response))return;
       data=await response.json() as typeof data;

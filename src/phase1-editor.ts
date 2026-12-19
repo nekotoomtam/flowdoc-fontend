@@ -66,7 +66,7 @@ type DrawPage = {
 type TrialTab = {occurrence:string;pageIndex:number};
 type PreviewEdit = {previous?:TrialTab;next?:TrialTab;key:string;occurrence:string;start:number;end:number;blank?:boolean;contentWidth?:number;align?:string;clusters:[number,number,number][]};
 type WorkerFont={id:string;sha256:string}|{releaseId:string;faceId:string;weight:number;style:string;sha256:string};
-type Preview = {workerFonts?:WorkerFont[];priorityPages?:[number,DrawPage][];confirmedPages?:number[];formulaResults?:{instanceKey:string;values:Record<string,number>}[];fieldPages?:Record<string,number>;trialPatchBase?:boolean;blankMarkersOmitted?:boolean;pageKeys?:(string|null)[];pageSizes?:[number,number,string][];pageIndex?:number;previewId?:string;revision: number; fingerprint: string; engineVersion: string; engineMs: number; renderMs: number; layoutHash: string; renderPath?:string; pageCount: number; pages: DrawPage[]; paged?:boolean; entryCount?:number; imagePlacements?:number};
+type Preview = {more?:boolean;knownPages?:number;workerFonts?:WorkerFont[];priorityPages?:[number,DrawPage][];confirmedPages?:number[];formulaResults?:{instanceKey:string;values:Record<string,number>}[];fieldPages?:Record<string,number>;trialPatchBase?:boolean;blankMarkersOmitted?:boolean;pageKeys?:(string|null)[];pageSizes?:[number,number,string][];pageIndex?:number;previewId?:string;revision: number; fingerprint: string; engineVersion: string; engineMs: number; renderMs: number; layoutHash: string; renderPath?:string; pageCount: number; pages: DrawPage[]; paged?:boolean; entryCount?:number; imagePlacements?:number};
 type ServiceReply = {ok: boolean; value?: Draft; expiresAt?:string; issues?: {code: string; path?:string}[]};
 const q = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id)! as T;
 const title = q('title'), status = q('status'), editor = q('editor'), tree = q('tree'), paper = q('paper'), variables = q('variables');
@@ -6204,6 +6204,7 @@ async function readDraft(part?:string,cancel?:AbortSignal):Promise<Draft> {
   return reply.value;
 }
 function cancelPreview() {
+  servicePages?.stop();
   pageRanges?.stop();
   layoutRecoveryButton.hidden=true;
   stopScheduledServicePreview();
@@ -7136,6 +7137,7 @@ function restorePage(index:number){
   return true;
 }
 function retainPage(index:number){
+  if(preview?.renderPath==='service-window')return;
   if(editingPages?.indexes.has(index))return;
   const sheet=pageSlots[index].firstElementChild;
   if(!sheet)return;
@@ -7227,16 +7229,84 @@ function startPageRanges(trial:Trial,fonts:WorkerFont[],fingerprint:string,curre
   reportPage(pageIndex);
   return session;
 }
+// A Service window owns only the current sheet and its neighbors. Keep the
+// known scroll extent across backward jumps, not previously rendered pages.
+let servicePages:{stop():void;move(index:number):void}|undefined;
+function startServicePages(trial:Trial,initial:Preview,selected:number,current:()=>boolean){
+  servicePages?.stop();
+  const {revision,fingerprint}=initial,url=previewEndpoint()+'/preview';
+  let high=0,total:number|undefined,desired=selected,running=false;
+  const controller=new AbortController();
+  const valid=()=>servicePages===session&&!controller.signal.aborted&&current()&&showingPreview&&
+    !readLost&&!accessLost&&draft.revision===revision&&draft.fingerprint===fingerprint;
+  const session={stop(){
+    controller.abort();
+    if(servicePages===session)servicePages=undefined;
+  },move(index:number){
+    if(!valid()||index<0||index>high||index>=(total??2000))return;
+    desired=index;
+    if(!running&&preview?.pageIndex!==index)void advance();
+  }};
+  function display(data:Preview){
+    const count=data.knownPages!,center=data.pageIndex!;
+    if(data.renderPath!=='service-window'||data.revision!==revision||data.fingerprint!==fingerprint||
+       !Number.isInteger(count)||count<1||count>2000||!Number.isInteger(center)||center<0||center>=count||
+       !data.pages?.[0]||typeof data.more!=='boolean'||!data.paged)throw Error('Invalid page window');
+    if(!data.more)total=count;
+    high=Math.max(high,count);
+    data.pageCount=total??high;
+    data.more=total===undefined;
+    data.layoutHash='';
+    if(desired!==center&&!data.priorityPages?.some(([i])=>i===desired)){
+      pageRanges?.stop();
+      return;
+    }
+    previewStatus.textContent=data.more?'ตัวอย่างฉบับร่าง · จัดหน้าตามที่อ่าน':'ตัวอย่างฉบับร่าง · '+total+' หน้า';
+    mountPreview(data,desired);
+  }
+  async function advance(){
+    running=true;
+    let requested=desired;
+    try{
+      while(valid()&&preview?.pageIndex!==desired){
+        requested=desired;
+        previewStatus.textContent='กำลังจัดหน้าบริเวณหน้า '+(requested+1)+'…';
+        const response=await editorFetch(url,{method:'POST',headers:{...rendererHeaders,'Content-Type':'application/json'},
+          body:JSON.stringify({expectedRevision:revision,fingerprint,trial,
+            view:{run:crypto.randomUUID(),page:requested+1,window:true}}),
+          signal:AbortSignal.any([controller.signal,AbortSignal.timeout(120000)])});
+        if(!valid()||handleWorkspacePreviewAccess(response))return;
+        if(response.status===409){session.stop();cancelPreview();previewStatus.textContent='ร่างเปลี่ยนแล้ว กรุณาเปิดใหม่';return;}
+        if(!response.ok)throw Error('Page unavailable');
+        const data=await response.json() as Preview;
+        if(!valid())return;
+        if(requested!==desired)continue;
+        if(data.pageIndex!==requested)throw Error('Page unavailable');
+        display(data);
+      }
+    }catch{
+      if(valid())previewStatus.textContent='จัดหน้าไม่สำเร็จ · ลองเลือกหน้าอีกครั้ง';
+    }finally{
+      running=false;
+      if(valid()&&requested!==desired&&preview?.pageIndex!==desired)void advance();
+    }
+  }
+  servicePages=session;
+  display(initial);
+  if(!running&&initial.pageIndex!==desired)void advance();
+  return session;
+}
 function reportPage(index:number){
   if(!preview)return;
   if(index<pageIndex)pageRanges?.stay();
   pageIndex=index;
   notifyPreviewView?.();
-  const partial=preview.renderPath==='browser-first-page';
-  q('page-number').textContent='หน้า '+(index+1)+(partial?' · กำลังจัดหน้าต่อ…':' / '+preview.pageCount);
+  const partial=preview.renderPath==='browser-first-page'||!!preview.more;
+  q('page-number').textContent='หน้า '+(index+1)+(preview.more?' · จัดตามที่อ่าน':partial?' · กำลังจัดหน้าต่อ…':' / '+preview.pageCount);
   previewUtils.hidden=false;previewPageNavigation.hidden=preview.pageCount<2&&!pageRanges;
   jump.value=String(index+1);jump.max=String(preview.pageCount);jump.disabled=partial&&preview.pageCount<2;
-  previous.disabled=index===0;next.disabled=index===preview.pageCount-1&&(!pageRanges||pageRanges.destination()!==undefined);
+  previous.disabled=index===0;next.disabled=index===preview.pageCount-1&&!preview.more&&(!pageRanges||pageRanges.destination()!==undefined);
+  if(preview.renderPath==='service-window')servicePages?.move(index);
   prunePages();
 }
 function prunePages(){
@@ -7262,12 +7332,14 @@ function ensurePage(index:number):Promise<boolean>{
   const slot=pageSlots[index],result=preview,controller=pendingPage;
   if(!slot||!result||!controller)return Promise.resolve(false);
   if(slot.childElementCount||restorePage(index))return Promise.resolve(true);
+  if(result.renderPath==='service-window'&&result.pageIndex!==index&&!result.priorityPages?.some(([i])=>i===index))
+    return Promise.resolve(false);
   const ongoing=pageLoads.get(index);
   if(ongoing)return ongoing;
   const run=(async()=>{
     let refreshSharedPage=false;
     try{
-      let page=result.paged?(index===(result.pageIndex??0)?result.pages[0]:undefined):result.pages[index];
+      let page=result.paged?(index===(result.pageIndex??0)?result.pages[0]:result.priorityPages?.find(([i])=>i===index)?.[1]):result.pages[index];
       if(!page){
         if(result.renderPath==='browser-wasm'){
           const local=await workerPage(result.previewId!,index);page=local.page;if(result.pageKeys)result.pageKeys[index]=local.key;
@@ -7352,9 +7424,10 @@ function mountPreview(result:Preview,focusPage?:number){
       if(edited?.has(index))mountTrialHits(pageSlots[index].querySelector('svg')!,ready.get(index)!,index);
       continue;
     }
-    const actual=index===start?initial:!result.paged?result.pages[index]:undefined;
-    const promote=actual&&prior?.renderPath==='browser-first-page'&&
-      prior.revision===result.revision&&prior.fingerprint===result.fingerprint&&result.previewId&&
+    const actual=ready.get(index)??(!result.paged?result.pages[index]:undefined);
+    const promote=actual&&prior&&(prior.renderPath==='browser-first-page'||
+      prior.renderPath==='service-window'&&result.renderPath==='service-window')&&
+      prior.revision===result.revision&&prior.fingerprint===result.fingerprint&&(result.previewId||result.renderPath==='service-window')&&
       !canvasPreview&&!sectionBackgroundImage(actual.sectionDefinitionId);
     if(actual&&(promote||index===start&&paperEdit&&result.renderPath==='browser-wasm')&&
       !edited?.has(index)&&actual.lines.every(line=>line.glyphUses)){
@@ -7422,6 +7495,11 @@ function mountPreview(result:Preview,focusPage?:number){
 }
 async function goPage(index:number,stillCurrent=()=>true){
   const result=preview,slot=pageSlots[index];
+  if(result?.renderPath==='service-window'&&servicePages&&index>=0&&
+     (index<result.pageCount||index===result.pageCount&&result.more)&&
+     index!==result.pageIndex&&!result.priorityPages?.some(([i])=>i===index)){
+    servicePages.move(index);return true;
+  }
   if(pageRanges&&index===result?.pageCount){pageRanges.request(true);return true;}
   if(!result||!slot)return false;
   pageRanges?.stay();
@@ -8083,6 +8161,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     !samePaperEdit());
   clearPreviewIssue();issuePreviewId=undefined;
   clearDeferredProbe();
+  servicePages?.stop();
   const request=new AbortController();pendingPreview=request;
   let opening:Worker|undefined,canResume=false;
   const takeOpening=()=>{
@@ -8109,7 +8188,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     const viewPage=()=>1+(pageRanges?.destination()??pageIndex);
     const view=previewViewEnabled&&personalPreview&&workspaceRenderer&&trial&&fingerprint&&
       !working&&!printAccurate&&!trial.focus&&!draft.importSourcePages&&typeof crypto.randomUUID==='function'
-      ?{run:crypto.randomUUID(),page:viewPage()}:undefined;
+      ?{run:crypto.randomUUID(),page:viewPage(),window:true}:undefined;
     const full=trial?{trial}:benchmark?{sample:'benchmark'}:{};
     const postFull=async()=>{
       if(!view)return post(full);
@@ -8233,6 +8312,15 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       return;
     }
     if(!response.ok||!data.pages?.length||data.revision!==revision||data.fingerprint!==fingerprint)throw Error('Preview unavailable');
+    if(data.renderPath==='service-window'&&trial&&view){
+      if(!current()||!showingPreview||signal.aborted)return;
+      setWaitingPaperField();
+      authoritativePreview=undefined;authoritativeTrial=undefined;trialBase=undefined;
+      renderedTrial=trial;previewHasBlankMarkers=!!trial.blanks.length&&!data.blankMarkersOmitted;
+      startServicePages(trial,data,pageRanges?.destination()??pageIndex,current);
+      refreshPreviewTemplateCommand();
+      return;
+    }
     if(benchmark)await Promise.all([document.fonts.load('300 12px FlowDocLab'),document.fonts.load('400 12px FlowDocLab')]);
     await readyImages(data.pages[0],data.previewId,signal);
     const visibleTarget=()=>{
@@ -8292,7 +8380,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
     window.clearTimeout(progressTimer);
     if(pendingPreview===request){
       pendingPreview=undefined;refreshPreview.disabled=false;
-      if(current()&&preview?.renderPath==='browser-first-page')cancelPreview();
+      if(current()&&!servicePages&&preview?.renderPath==='browser-first-page')cancelPreview();
       showPreviewIssue();
     }
   }

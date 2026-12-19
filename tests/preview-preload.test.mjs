@@ -3,7 +3,7 @@ import test from 'node:test';
 import {build} from 'esbuild';
 
 const bundle=await build({entryPoints:['src/preview-preload.ts'],bundle:true,platform:'node',format:'esm',write:false});
-const {PreviewPreload}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+const {PreviewPreload,watchPreviewIntent}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 const saved={templateId:'a',revision:7,fingerprint:'rows-v1:f'};
 
 function setup(t){
@@ -76,4 +76,48 @@ test('failed or replaced preloads never affect another save',t=>{
   assert.equal(timers.size,0);
   slot.confirm(saved);
   assert.equal(slot.take(saved),undefined);
+});
+
+test('approach and focus share a single confirmed worker, even with repeated pointer moves',t=>{
+  const {slot,worker,timers}=setup(t);
+  slot.clear();
+  const toolbar=new EventTarget(),button=new EventTarget();
+  button.getBoundingClientRect=()=>({left:100,right:200,top:20,bottom:60,width:100,height:40});
+  let target=null,signals=0,created=0;
+  toolbar.closest=()=>target;
+  const move=(clientX,pointerType='mouse',buttons=0)=>toolbar.dispatchEvent(
+    Object.assign(new Event('pointermove'),{clientX,clientY:40,pointerType,buttons}));
+  watchPreviewIntent(toolbar,button,()=>{
+    signals++;
+    slot.onIntent(()=>{created++;return worker;},saved);
+  });
+  move(80);move(95,'touch');move(95,'pen');move(95,'mouse',1);
+  target={};move(205); // adjacent Save button
+  assert.equal(signals,0);
+  target=null;move(210);move(205);
+  target=button;move(180);
+  assert.equal(signals,1);
+  button.dispatchEvent(new Event('focus'));
+  assert.equal(signals,2);
+  assert.equal(created,1);
+  assert.deepEqual([...timers.values()],[400]);
+  assert.equal(slot.take(saved),worker);
+  toolbar.dispatchEvent(new Event('pointerleave'));
+  move(150);
+  assert.equal(created,2);
+  slot.clear();
+});
+
+test('a focus without a pointer starts preparation and a pending save still needs confirmation',t=>{
+  const {slot,worker}=setup(t);
+  slot.clear();
+  const button=new EventTarget();
+  watchPreviewIntent(new EventTarget(),button,()=>slot.onIntent(()=>worker,saved));
+  button.dispatchEvent(new Event('focus'));
+  assert.equal(slot.take(saved),worker);
+  slot.onIntent(()=>worker);
+  assert.equal(slot.take(saved),undefined);
+  slot.onIntent(()=>worker);
+  slot.confirm(saved);
+  assert.equal(slot.take(saved),worker);
 });

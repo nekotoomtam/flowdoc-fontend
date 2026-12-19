@@ -14,7 +14,7 @@ import {mountColumnEdges} from './editor-column-edges';
 import {pickTableSize} from './editor-table-picker';
 import {newTableWidth,paperTableMetrics,warmWindowFonts} from './editor-structure';
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
-import {PreviewPreload,prepareOpeningWorker} from './preview-preload';
+import {PreviewPreload,prepareOpeningWorker,watchPreviewIntent} from './preview-preload';
 import {PagedTable,checkSlice,nextRows,type RowSlice} from './editor-paged-table';
 import {windowRowOrder,reorderWindowRow,editedWindowCell,registerWindowTable,resizeWindowPair,transferRootOrder,windowGrid,windowTextIndex} from './editor-window-divider';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
@@ -6084,15 +6084,9 @@ async function saveStructure(returnAfterSave?:TrialReturn){
     const attempt=pendingSave=paged?pendingSave??paged.saveRequest(endpoint+'/structure'):
       draftSaveRequest(pendingSave,templateId?endpoint+'/structure':editorApi,
         templateId?'PUT':'POST',draft.definition,draft.revision);
-    const saving=editorFetch(attempt.url,{method:attempt.method,headers:{'Content-Type':'application/json',...editorAccountHeaders,
+    const response=await editorFetch(attempt.url,{method:attempt.method,headers:{'Content-Type':'application/json',...editorAccountHeaders,
       ...(paged?{'X-FlowDoc-Row-Ack':'1'}:{})},
       body:attempt.body,signal:AbortSignal.timeout(20000)});
-    // No document or font bindings cross the Worker boundary during Save.
-    if(paged&&!document.hidden&&!readLost&&!accessLost){
-      const session=paged;
-      previewPreload.start(()=>canOpenPreviewRows(session)?newOpeningWorker():undefined);
-    }
-    const response=await saving;
     if(readLost||handleEmbedAccess(response))return;
     if(response.status===401){resumeEditorSession('save',!signingIn,returnAfterSave);return;}
     if(!draftSaveNeedsRetry(response.status))pendingSave=undefined;
@@ -8975,6 +8969,16 @@ if(paperOnly&&company&&templateId&&window.top===window&&document.querySelector('
 }
 q('retry-draft').onclick=()=>{q('retry-draft').hidden=true;showOpeningWorkspace();void load();};
 q('reload').addEventListener('click',()=>void load());
+watchPreviewIntent(workbar,previewTab,()=>{
+  const session=paged;
+  if(!session||document.hidden||showingPreview||isLoading||hasConflict||editorSession||
+    readLost||accessLost||previewInputsPending||invalidInspector||literalEdit)return;
+  // A mouse can reach the still disabled button while the PUT is pending.
+  // Only a successful acknowledgement may bind that worker to a revision.
+  if(isSaving?!pendingSave:previewTab.disabled||pendingSave||isDirty())return;
+  previewPreload.onIntent(()=>canOpenPreviewRows(session)?newOpeningWorker():undefined,
+    isSaving?undefined:session.page.draft);
+});
 previewTab.addEventListener('click',()=>changeMode('preview'));
 defineTab.addEventListener('click',()=>changeMode('define'));
 previous.addEventListener('click',()=>void goPage(pageIndex-1));

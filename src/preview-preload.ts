@@ -17,6 +17,12 @@ export class PreviewPreload {
   private version?:SavedVersion;
   private timer?:number;
 
+  onIntent(create:()=>Worker|undefined,current?:SavedVersion){
+    if(this.worker)return;
+    this.start(create);
+    if(current)this.confirm(current);
+  }
+
   start(create:()=>Worker|undefined){
     this.clear();
     try{
@@ -66,4 +72,26 @@ export class PreviewPreload {
     this.worker=this.version=this.timer=undefined;
     return worker;
   }
+}
+
+// Listen only inside the mode/action toolbar. Never cover a neighboring
+// button with a hit target or measure the paper on pointer movement.
+export function watchPreviewIntent(toolbar:HTMLElement,button:HTMLButtonElement,prepare:()=>void){
+  let near=false;
+  toolbar.addEventListener('pointermove',event=>{
+    if(event.pointerType!=='mouse'||event.buttons)return;
+    const target=(event.target as Element).closest('button');
+    let inside=target===button;
+    if(!target){
+      const box=button.getBoundingClientRect();
+      const margin=12;
+      inside=box.width>0&&box.height>0&&
+        event.clientX>=box.left-margin&&event.clientX<=box.right+margin&&
+        event.clientY>=box.top-margin&&event.clientY<=box.bottom+margin;
+    }
+    if(inside&&!near)prepare();
+    near=inside;
+  },{passive:true});
+  toolbar.addEventListener('pointerleave',()=>{near=false;});
+  button.addEventListener('focus',prepare);
 }

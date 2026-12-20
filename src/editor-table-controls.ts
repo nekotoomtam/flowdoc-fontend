@@ -1,5 +1,6 @@
 import {edgeLimit,paperTableMetrics,type Change,type Definition,type Ref} from './editor-structure';
 import './editor-table-controls.css';
+import {registerTableInsert} from './editor-table-insert';
 import {addDividerTargets} from './editor-table-dividers';
 
 type Action=Extract<Change,{kind:'paper-table'}>;
@@ -78,7 +79,7 @@ export function widthMenu(at:Ref,m:Metrics,enabled:boolean,commit:Commit){
 // Sibling of the table so the handles never become cell content or participate
 // in page layout. Read metrics on demand, including any edits since first paint.
 export function tableEdgesOnPaper(table:HTMLTableElement,at:Ref,widths:number[],initialPercent:number,movable:boolean,
-  definition:()=>Definition|undefined,commit:(change:Action|Extract<Change,{kind:'table-divider'}>)=>void){
+  definition:()=>Definition|undefined,commit:(change:Action|Extract<Change,{kind:'table-divider'}>)=>void,headers=0){
   const layer=document.createElement('div');
   layer.className='paper-table-edges';layer.style.width=table.style.width;
   const add=(action:'append-column'|'append-row',label:string)=>{
@@ -87,6 +88,9 @@ export function tableEdgesOnPaper(table:HTMLTableElement,at:Ref,widths:number[],
     button.onpointerdown=e=>e.preventDefault();
     layer.append(button);
   };
+  registerTableInsert(table,{layer,headers,columns:widths.length,insert(axis,index){
+    if(definition())commit({kind:'paper-table',at,action:axis==='row'?'append-row':'append-column',index});
+  }});
   addDividerTargets(layer,at,widths,definition,commit,table.hasAttribute('data-windowed'));
   add('append-row','เพิ่มแถวที่ขอบล่าง');
   add('append-column','เพิ่มคอลัมน์ที่ขอบขวา');

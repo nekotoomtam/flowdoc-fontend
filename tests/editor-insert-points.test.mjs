@@ -56,3 +56,15 @@ test('inside menus cannot create page layouts while the page still can',()=>{
   for(const scope of ['คอลัมน์ 1','แถว 1 เซลล์ 2'])assert.deepEqual(localTools(scope),['text','image','line']);
   assert.deepEqual(localTools(''),['text','image','line','two-columns','table','page-break']);
 });
+
+test('the route to + tolerates crossing dividers but releases when aiming for another gap',async()=>{
+  const bundle=await build({entryPoints:['src/editor-table-insert.ts'],bundle:true,platform:'node',format:'esm',write:false});
+  const {approaching}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+  const start={x:100,y:300},right={x:740,y:302},above={x:105,y:60};
+  assert.ok(approaching({x:450,y:292},start,right));
+  assert.ok(approaching({x:738,y:314},start,right));
+  assert.ok(approaching({x:94,y:140},start,above));
+  assert.ok(!approaching({x:450,y:334},start,right));
+  assert.ok(!approaching({x:60,y:300},start,right));
+  assert.ok(!approaching({x:105,y:30},start,above));
+});

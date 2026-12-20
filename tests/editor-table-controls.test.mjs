@@ -133,3 +133,38 @@ test('paper controls fail closed for repeat, merge and non-body grids',()=>{
     for(const action of ['resize','equal','fit','append-column','append-row'])assert.throws(()=>run(action,75));
   }
 });
+
+test('paper insertion at a hovered row gap preserves the header and original IDs',()=>{
+  const {def,tab,ref}=grid();
+  tab.props.headerRowCount=1;
+  const before=structuredClone(def);
+  const insert=index=>applyStructureChange(def,{kind:'paper-table',at:ref,action:'append-row',index});
+  for(const i of [0,-1,1.5,NaN,tab.rowIds.length+1])assert.throws(()=>insert(i));
+  for(const i of [1,tab.rowIds.length]){
+    const {definition}=insert(i),nodes=definition.sections[0].source.fragment.nodes;
+    const ids=[...nodes[tab.id].rowIds],fresh=ids.splice(i,1)[0];
+    assert.deepEqual(ids,tab.rowIds);
+    assert.equal(nodes[fresh].cellIds.length,tab.columns.length);
+    assert.equal(nodes[tab.id].props.headerRowCount,1);
+  }
+  assert.deepEqual(def,before);
+});
+test('paper insertion at either side and inside a table preserves all other cells and total width',()=>{
+  const {def,tab,ref,nodes,widths}=grid();
+  tab.columns[0].width=pt(98);
+  const before=structuredClone(def);
+  const insert=index=>applyStructureChange(def,{kind:'paper-table',at:ref,action:'append-column',index});
+  for(const i of [-1,2.5,NaN,tab.columns.length+1])assert.throws(()=>insert(i));
+  for(const i of [0,1,tab.columns.length]){
+    const result=insert(i),after=result.definition.sections[0].source.fragment.nodes;
+    near(widths(result).reduce((a,b)=>a+b),tab.columns.reduce((s,c)=>s+lengthInPoints(c.width),0));
+    for(const row of tab.rowIds){
+      const ids=[...after[row].cellIds];
+      ids.forEach((id,j)=>assert.equal(after[id].props.columnIndex,j));
+      const added=ids.splice(i,1)[0];
+      assert.deepEqual(ids,nodes[row].cellIds);
+      assert.ok(!nodes[added]&&after[added].childIds.length===1);
+    }
+  }
+  assert.deepEqual(def,before);
+});

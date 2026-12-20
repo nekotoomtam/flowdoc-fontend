@@ -1,4 +1,5 @@
 import './editor-insert-points.css';
+import {mountTableInsert} from './editor-table-insert';
 
 export type Position={anchor:string;side:'before'|'after'};
 export type InsertTool='text'|'image'|'line'|'two-columns'|'table'|'page-break'|'column';
@@ -80,7 +81,15 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
   menu.setAttribute('role','group');menu.setAttribute('aria-label','เพิ่มที่ตำแหน่งนี้');
   layer.append(menu);
   let mode:Mode|undefined,trigger:HTMLButtonElement|undefined,frame=0;
-  const localRows=new Map<HTMLElement,DOMRect>();
+  const tableInsert=mountTableInsert(viewport);
+  const localRows=new Map<Element,HTMLElement>();
+  let near:HTMLElement|undefined;
+  const showNear=(row?:HTMLElement)=>{
+    if(near===row)return;
+    near?.removeAttribute('data-near');
+    near=row;
+    row?.setAttribute('data-near','');
+  };
   let slots=new Map<string,Slot>(),resized:HTMLTableElement|undefined;
   let menuOwner:HTMLElement|undefined,deferred=false;
   const inside=(node:EventTarget|null)=>node instanceof Node&&layer.contains(node);
@@ -141,7 +150,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
       deferred=true;
       return;
     }
-    deferred=false;close();localRows.clear();
+    deferred=false;close();showNear();tableInsert.clear();localRows.clear();
     const focus=layer.contains(document.activeElement)?(document.activeElement as HTMLElement).dataset.slot:undefined;
     if(!hooks.enabled()||!paper.getClientRects().length||paper.hasAttribute('data-moving-node')){
       slots.clear();
@@ -212,7 +221,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
         if(beforeTable)insets.push([children[i],insetSlot]);
         if(same){
           nextSlots.set(id,old);rows.push(old.row);updates.push([old,geometry]);
-          if(local)localRows.set(old.row,box);
+          if(local)localRows.set(owner,old.row);
           first??=old.button;
           continue;
         }
@@ -241,7 +250,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
               button.classList.add('with-caption');
               button.textContent='+ '+label;
             }
-            localRows.set(row,box);
+            localRows.set(owner,row);
           }
         }else{
           button.tabIndex=active.method==='pick'?0:-1;
@@ -289,7 +298,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     const first=rebuild();
     if(keyboard)first?.focus({preventScroll:true});
   }
-  function reposition(){close();schedule();}
+  function reposition(){showNear();tableInsert.clear();close();schedule();}
   viewport.addEventListener('scroll',reposition,{passive:true});
   window.addEventListener('resize',reposition);
   const size=new ResizeObserver(reposition);
@@ -302,7 +311,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     });
   }
   function clear(){
-    slots.clear();resized=undefined;
+    slots.clear();resized=undefined;showNear();tableInsert.clear();
     mode=undefined;close();localRows.clear();layer.replaceChildren(menu);schedule();
   }
   function highlight(top?:number){
@@ -312,14 +321,39 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     }
   }
   viewport.addEventListener('pointermove',event=>{
-    if(mode||trigger)return;
-    const base=layer.getBoundingClientRect(),y=event.clientY-base.top;
-    const nested=Array.from(localRows.values()).some(box=>insideLocal(event.clientX,event.clientY,box));
-    for(const row of layer.querySelectorAll<HTMLElement>('.paper-insert-slot')){
-      const box=localRows.get(row);
-      row.toggleAttribute('data-near',box?insideLocal(event.clientX,event.clientY,box):!nested&&Math.abs(parseFloat(row.style.top)-y)<10);
+    if(mode||trigger||!hooks.enabled())return;
+    if(tableInsert.move(event)||event.buttons){showNear();return;}
+    const target=event.target;
+    if(!(target instanceof Element))return;
+    const self=target.closest<HTMLElement>('.paper-insert-slot');
+    if(self){showNear(self);return;}
+    const owner=target.closest('td[data-build-cell],[data-body-column]');
+    if(owner){showNear(localRows.get(owner));return;}
+    // Only paper-level gaps remain. Never walk the visible table cells on hover.
+    const y=event.clientY-layer.getBoundingClientRect().top;
+    let next:HTMLElement|undefined;
+    for(const row of layer.querySelectorAll<HTMLElement>('.paper-insert-slot:not(.local,.vertical)')){
+      if(Math.abs(parseFloat(row.style.top)-y)<10){next=row;break;}
     }
+    showNear(next);
   },{passive:true});
-  viewport.addEventListener('pointerleave',()=>highlight());
+  viewport.addEventListener('pointerdown',event=>{
+    if(mode||!(event.target instanceof Element))return;
+    if(!event.target.closest('.paper-insert-trigger'))showNear();
+    if(event.target.closest('[data-divider],[data-resize-edge]')){
+      // Include keyboard-focused and empty-cell buttons during pointer capture.
+      layer.hidden=true;
+      const restore=()=>{
+        layer.hidden=false;
+        window.removeEventListener('pointerup',restore,true);
+        window.removeEventListener('pointercancel',restore,true);
+        window.removeEventListener('blur',restore);
+      };
+      window.addEventListener('pointerup',restore,true);
+      window.addEventListener('pointercancel',restore,true);
+      window.addEventListener('blur',restore);
+    }
+  },true);
+  viewport.addEventListener('pointerleave',()=>{showNear();tableInsert.clear();if(mode)highlight();});
   return {inside,sync,schedule,clear,highlight,refreshColumns};
 }

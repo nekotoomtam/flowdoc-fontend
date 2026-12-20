@@ -110,3 +110,27 @@ body.paper-authoring #paper.show-guides:not([data-placing-cell],[data-moving-nod
   content:'';position:absolute;top:-10px;bottom:-10px;
   border-right:1px dashed var(--selection-edge);pointer-events:none
 }
+
+/* The guide is visual only. Resize and move handles keep their whole hit areas. */
+.paper-insert-guide,.paper-gap-add{
+  position:fixed;z-index:14;box-sizing:border-box
+}
+.paper-insert-guide{
+  pointer-events:none;background:var(--action);box-shadow:0 0 0 1px var(--surface);margin:-1px 0 0 -1px
+}
+.definition-viewport .paper-gap-add:not([hidden]){
+  display:grid;place-items:center;transform:translate(-50%,-50%);width:28px;height:28px;
+  min-width:0;min-height:0;padding:0;border-radius:50%;border:2px solid var(--surface);
+  background:var(--action);color:var(--action-ink,#fff);font:600 20px/1 system-ui;cursor:pointer;
+  box-shadow:0 0 0 1px var(--selection-border),0 2px 6px #10224b26
+}
+.definition-viewport .paper-gap-add:is(:hover,:focus-visible){box-shadow:0 0 0 3px var(--selection-border)}
+.definition-viewport :is(.paper-gap-add,.paper-insert-guide)[hidden]{display:none}
+@media (hover:hover) and (pointer:fine){
+  /* Retain the existing append commands for keyboard and touch. */
+  #paper .paper-table-edges>button:is(.append-column,.append-row):not(:focus-visible){
+    opacity:0;pointer-events:none!important
+  }
+  #paper .paper-table-edges>button.append-column:focus-visible{left:calc(100% + 10px)}
+}
+@media print{.paper-insert-guide,.paper-gap-add{display:none!important}}

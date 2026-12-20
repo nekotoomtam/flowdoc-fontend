@@ -75,7 +75,8 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'table-column';at:Ref}
   | {kind:'paper-table';at:Ref;action:'resize';percent:number;edge?:'left'|'right'}
   | {kind:'paper-table';at:Ref;action:'align';align:'left'|'center'|'right'}
-  | {kind:'paper-table';at:Ref;action:'fit'|'equal'|'append-column'|'append-row'}
+  | {kind:'paper-table';at:Ref;action:'fit'|'equal'}
+  | {kind:'paper-table';at:Ref;action:'append-column'|'append-row';index?:number}
   | {kind:'table-insert-column';at:Ref;side:'before'|'after'}
   | {kind:'area-bottom';at:Ref;bottom:boolean}
   | {kind:'repeat-row';at:Ref;scope:'local'|'section'|'global';key:string;fields?:{key:string;type:'string'|'number'|'date'}[];header:boolean}
@@ -1222,19 +1223,34 @@ function paperWidths(def:Definition,change:Extract<Change,{kind:'paper-table'}>)
     if(minimum.some(m=>m>width+1e-7))return fail('แบ่งเท่ากันแล้วช่องแคบเกินไป · ขยายตารางก่อน');
     return widths.map(()=>width);
   }
-  if(change.action==='append-column')return fitTracks([...widths,total/widths.length],[...minimum,minimumTrack],total);
+  if(change.action==='append-column'){
+    const index=insertionIndex(change.index,widths.length);
+    const desired=[...widths],limits=[...minimum];
+    desired.splice(index,0,total/widths.length);
+    limits.splice(index,0,minimumTrack);
+    return fitTracks(desired,limits,total);
+  }
   return widths;
 }
 
-function appendTableColumn(def:Definition,table:DocNode,f:Fragment){
-  const index=table.columns!.length;
-  table.columns!.push(structuredClone(table.columns![index-1]));
+function insertionIndex(index:number|undefined,count:number,first=0){
+  if(index===undefined)return count;
+  if(!Number.isInteger(index)||index<first||index>count)return fail('ตำแหน่งแทรกอยู่นอกตาราง');
+  return index;
+}
+function appendTableColumn(def:Definition,table:DocNode,f:Fragment,index=table.columns!.length){
+  const neighbor=Math.max(0,index-1);
+  table.columns!.splice(index,0,structuredClone(table.columns![neighbor]));
   for(const id of table.rowIds!){
-    const cells=f.nodes[id].cellIds!,previous=f.nodes[cells[index-1]];
+    const cells=f.nodes[id].cellIds!,previous=f.nodes[cells[neighbor]];
     const t=text(def),cid=uid();
     f.nodes[t.id]=t;
     f.nodes[cid]={id:cid,type:'table-cell',props:previous.props?.columnIndex===undefined?{}:{columnIndex:index},childIds:[t.id]};
-    cells.push(cid);
+    cells.splice(index,0,cid);
+    for(let i=index+1;i<cells.length;i++){
+      const props=f.nodes[cells[i]].props;
+      if(props?.columnIndex!==undefined)props.columnIndex=i;
+    }
   }
 }
 
@@ -1672,9 +1688,10 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     const widths=paperWidths(def,change);
     const {node,fragment}=resolve(def,change.at),table=node!;
     if(change.action==='append-row'){
-      table.rowIds!.push(makeRow(def,fragment!,widths.length));
+      const index=insertionIndex(change.index,table.rowIds!.length,table.props?.headerRowCount??0);
+      table.rowIds!.splice(index,0,makeRow(def,fragment!,widths.length));
     }else if(change.action!=='align'){
-      if(change.action==='append-column')appendTableColumn(def,table,fragment!);
+      if(change.action==='append-column')appendTableColumn(def,table,fragment!,change.index);
       widths.forEach((w,i)=>{table.columns![i].width=pt(w);});
     }
     ensureCellContentWidth(table,fragment!);

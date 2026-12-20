@@ -1129,7 +1129,7 @@ function paperTableControls(block:HTMLElement,table:HTMLTableElement,item:Outlin
   return tableEdgesOnPaper(table,item.ref,widths,percent,movable,()=>
     canUsePaperCommands()&&!literalEdit?.composing&&!dropCells.size?draft.definition:undefined,change=>{
     if(block.isConnected&&canUsePaperCommands()&&finishPaperLiteral(true))tryStage(change);
-  });
+  },item.node?.props?.headerRowCount??0);
 }
 const rowWindows=new WeakMap<HTMLTableElement,ReturnType<typeof windowRows<Outline>>>();
 function currentRowOrder(row:Outline){

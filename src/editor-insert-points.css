@@ -65,7 +65,7 @@
   font-size:16px;line-height:1;border-color:var(--pin)
 }
 .paper-insert-points .paper-insert-slot.local[data-nested]:not([data-empty]) .paper-insert-trigger{
-  left:max(50%,100% - 15px)
+  left:max(50%,100% - 22px)
 }
 .paper-insert-points .paper-insert-slot.local .paper-insert-trigger.with-caption{
   width:max-content;max-width:100%;padding:0 12px;border-radius:16px;font:600 12px/1.4 system-ui;

@@ -3,7 +3,7 @@ import test from 'node:test';
 import {build} from 'esbuild';
 
 const bundle=await build({entryPoints:['src/preview-preload.ts'],bundle:true,platform:'node',format:'esm',write:false});
-const {PreviewPreload,watchPreviewIntent,prefetchPreviewWhenIdle}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+const {PreviewSession,PreviewPreload,watchPreviewIntent,prefetchPreviewWhenIdle}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 const saved={templateId:'a',revision:7,fingerprint:'rows-v1:f'};
 
 function setup(t){
@@ -163,4 +163,44 @@ test('skip speculative downloads for data saver, slow networks or missing idle s
   }
   delete window.requestIdleCallback;
   prefetchPreviewWhenIdle([],()=>true);
+});
+
+test('idle downloads require a mounted Preview in this tab and account',t=>{
+  const storage=new Map();
+  let frames=0;
+  globalThis.window={
+    sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
+    requestIdleCallback(){},requestAnimationFrame(){frames++;}
+  };
+  globalThis.document={hidden:false};
+  t.after(()=>{delete globalThis.window;delete globalThis.document;});
+  const schedule=session=>session.prefetchWhenIdle(['/worker.js'],()=>true);
+  const first=new PreviewSession('a');
+  schedule(first);
+  assert.equal(frames,0);
+  first.opened();
+  first.opened();
+  schedule(first);
+  schedule(new PreviewSession('a'));
+  assert.equal(frames,2);
+  schedule(new PreviewSession('b'));
+  const anonymous=new PreviewSession();
+  anonymous.opened();
+  schedule(anonymous);
+  assert.deepEqual([...storage.values()],['1']);
+  storage.clear();
+  schedule(new PreviewSession('a'));
+  assert.equal(frames,2);
+});
+
+test('unavailable session storage never blocks opening or enables idle downloads',t=>{
+  globalThis.window={};
+  t.after(()=>{delete globalThis.window;});
+  for(const storage of [{getItem(){throw Error('blocked');}},{getItem(){return null;},setItem(){throw Error('quota');}}]){
+    window.sessionStorage=storage;
+    const session=new PreviewSession('a');
+    session.opened();
+    window.requestIdleCallback=()=>assert.fail('unexpected idle request');
+    session.prefetchWhenIdle(['/worker.js'],()=>true);
+  }
 });

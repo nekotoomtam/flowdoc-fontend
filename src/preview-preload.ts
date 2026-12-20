@@ -98,6 +98,34 @@ export function watchPreviewIntent(toolbar:HTMLElement,button:HTMLButtonElement,
   button.addEventListener('focus',prepare);
 }
 
+// A tab remembers only a successful personal Preview, never the document.
+// This hint gates idle downloads only. Intent and explicit opens stay independent.
+export class PreviewSession {
+  private readonly key?:string;
+  private seen=false;
+
+  constructor(account?:string){
+    if(!account)return;
+    const key='flowdoc:preview-opened:'+account;
+    try{
+      this.seen=window.sessionStorage.getItem(key)==='1';
+      this.key=key;
+    }catch{/* Storage disabled. Skip speculative downloads. */}
+  }
+
+  opened(){
+    if(!this.key||this.seen)return;
+    try{
+      window.sessionStorage.setItem(this.key,'1');
+      this.seen=true;
+    }catch{/* Preview is still usable when the tab cannot store the hint. */}
+  }
+
+  prefetchWhenIdle(files:readonly string[],eligible:()=>boolean){
+    if(this.seen)prefetchPreviewWhenIdle(files,eligible);
+  }
+}
+
 // The browser owns the bytes. Don't import, parse or instantiate anything
 // before intent, and never hold the editor open waiting for an idle slot.
 export function prefetchPreviewWhenIdle(files:readonly string[],eligible:()=>boolean){

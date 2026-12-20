@@ -16,7 +16,7 @@ import {newTableWidth,paperTableMetrics,warmWindowFonts} from './editor-structur
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
 import previewWorkerUrl from './preview-layout-worker.mjs?worker&url';
 import {previewEngineFiles} from './preview-worker-assets.mjs';
-import {PreviewPreload,prepareOpeningWorker,watchPreviewIntent,prefetchPreviewWhenIdle} from './preview-preload';
+import {PreviewPreload,prepareOpeningWorker,watchPreviewIntent,PreviewSession} from './preview-preload';
 import {PagedTable,checkSlice,nextRows,type RowSlice} from './editor-paged-table';
 import {windowRowOrder,reorderWindowRow,editedWindowCell,registerWindowTable,resizeWindowPair,transferRootOrder,windowGrid,windowTextIndex} from './editor-window-divider';
 import {tableEdgesOnPaper,widthMenu} from './editor-table-controls';
@@ -282,6 +282,7 @@ let openingRows: {rows:number;total:number;draft:Draft}|undefined;
 let openingFailed=false;
 let paged:PagedTable<Draft>|undefined;
 const previewPreload=new PreviewPreload();
+const previewSession=new PreviewSession(personalPreview?editorAccount:undefined);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)previewPreload.clear();});
 window.addEventListener('pagehide',()=>previewPreload.clear());
 let trialBase:{previewId:string;trial:Trial;structure:number}|undefined;
@@ -6260,6 +6261,11 @@ function canOpenPreviewRows(session:PagedTable<Draft>){
   const {fingerprint,definition}=session.page.draft;
   return fingerprint.startsWith('rows-v1:')&&!requiresServiceFields(definition);
 }
+function schedulePreviewFiles(session:PagedTable<Draft>){
+  previewSession.prefetchWhenIdle([previewWorkerUrl,...previewEngineFiles],()=>
+    paged===session&&!isSaving&&!isLoading&&!showingPreview&&!editorSession&&!readLost&&!accessLost&&
+    !hasConflict&&!pendingSave&&!previewPreload.active&&canOpenPreviewRows(session));
+}
 function newOpeningWorker(){
   return new Worker(previewWorkerUrl,{type:'module'});
 }
@@ -6403,10 +6409,7 @@ async function load(forPreview=false) {
     if(readLost)return;
     if(paged&&!previous){
       renderSlice(paged);
-      const session=paged;
-      prefetchPreviewWhenIdle([previewWorkerUrl,...previewEngineFiles],()=>
-        paged===session&&!isSaving&&!isLoading&&!showingPreview&&!editorSession&&!readLost&&!accessLost&&
-        !hasConflict&&!pendingSave&&!previewPreload.active&&canOpenPreviewRows(session));
+      schedulePreviewFiles(paged);
       delete document.body.dataset.editorOpening;
       afterPaint('flowdoc:open-definition',started,{revision:data.revision});
       return;
@@ -7590,6 +7593,7 @@ function mountPreview(result:Preview,focusPage?:number){
     if(firstNew===0&&!fitShell)fitPaper();
     restorePreviewPosition();
   }
+  if(showingPreview&&!accessLost&&!readLost&&mountedPages.has(start))previewSession.opened();
 }
 function restorePreviewPosition(){
   if(pendingPaperAnchor&&restorePaperAnchor(previewPaper,pageSlots,pendingPaperAnchor))pendingPaperAnchor=undefined;
@@ -8849,7 +8853,10 @@ function changeMode(mode:'define'|'preview',startingRows=false) {
     const sheets=toPreview?previewSheets():buildSheets();
     if(restorePaperAnchor(target,sheets,pendingPaperAnchor))pendingPaperAnchor=undefined;
   }
-  if(!toPreview)clearDeferredProbe();
+  if(!toPreview){
+    clearDeferredProbe();
+    if(paged)schedulePreviewFiles(paged);
+  }
   if(!toPreview&&(pendingPreview||previewWorker)){
     cancelPreview();refreshPreview.disabled=false;
     if(!benchmark)previewStatus.textContent='กำลังรอเปิดกระดาษทดลอง';

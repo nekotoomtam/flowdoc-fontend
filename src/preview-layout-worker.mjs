@@ -7,6 +7,10 @@ import {createPreviewSession} from './preview-worker-session.mjs';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 
+import {combine,sharedRuntime} from './shared-text-runtime.mjs';
+import {sharedOpening} from './shared-opening.mjs';
+import {sharedDigest} from './shared-text-digest.mjs';
+
 const encoder=new TextEncoder();
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
   byte=>byte.toString(16).padStart(2,'0')).join('');
@@ -34,8 +38,14 @@ function loadModules(){
     }),
   ]);
 }
-async function loadAssets(fontBindings){
-  const modules=openingModules??loadModules();
+async function sharedModule(){
+  const url=new URL('./shared-text.wasm',import.meta.url);
+  const bytes=await fetchAsset(url).then(response=>response.arrayBuffer());
+  if(await digest(bytes)!==sharedDigest)throw Error('Unexpected shared module');
+  return (await WebAssembly.instantiate(bytes)).instance.exports;
+}
+async function loadAssets(fontBindings,shared=false){
+  const modules=shared?Promise.all([import(/* @vite-ignore */ previewEngineFiles[0]),sharedModule()]):openingModules??loadModules();
   openingModules=undefined;
   const [[core,wasm],files]=await Promise.all([
     modules,
@@ -50,7 +60,7 @@ async function loadAssets(fontBindings){
   const fonts=files.map(({binding:{id,sha256,key,selection},bytes})=>{
     return {id,key,sha256,selection,bytes:new Uint8Array(bytes)};
   });
-  return {core,fonts,outlines:createPreviewOutlines(fonts,loadOutline),compose:core.createBrowserComposer?.()??core.composeDocument,runtime:textRuntime({core,wasm,fonts})};
+  return {core,fonts,outlines:createPreviewOutlines(fonts,loadOutline),compose:core.createBrowserComposer?.()??core.composeDocument,runtime:shared?sharedRuntime(core,wasm,fonts):textRuntime({core,wasm,fonts})};
 }
 function textRuntime({core,wasm,fonts}){
   const runtime=new Map(fonts.map(font=>[font.id,new wasm.FontTextRuntime(font.bytes)]));
@@ -90,21 +100,7 @@ function textRuntime({core,wasm,fonts}){
         if(raw.glyphs.some(glyph=>glyph.glyphId===0))throw Error('FONT_GLYPH_MISSING');
         return core.decodeShape(raw,text,size);
       });
-      if(shapes.length===1)return shapes[0];
-      const combined={glyphs:[],ascentPt:0,descentPt:0,inkLeftPt:0,inkRightPt:0,glyphInkBoundsPt:[]};
-      let cursor=0;
-      for(const [index,shape] of shapes.entries()){
-        const start=spans[index].start;
-        combined.ascentPt=Math.max(combined.ascentPt,shape.ascentPt);
-        combined.descentPt=Math.max(combined.descentPt,shape.descentPt);
-        combined.inkLeftPt=Math.min(combined.inkLeftPt,cursor+shape.inkLeftPt);
-        combined.inkRightPt=Math.max(combined.inkRightPt,cursor+shape.inkRightPt);
-        for(const glyph of shape.glyphs)combined.glyphs.push({...glyph,
-          clusterStartOffset:glyph.clusterStartOffset+start,clusterEndOffset:glyph.clusterEndOffset+start});
-        combined.glyphInkBoundsPt.push(...shape.glyphInkBoundsPt);
-        cursor+=shape.glyphs.reduce((total,glyph)=>total+glyph.advancePt,0);
-      }
-      return combined;
+      return combine(spans,shapes);
     },
   };
 }
@@ -333,8 +329,12 @@ async function header({draft,revision,started,cache,editing,engineMs,pageIndex,p
     fieldPages:bindings.fieldPages,engineVersion:__FLOWDOC_WORKER_CORE_VERSION__+' / WASM',engineMs,renderMs:performance.now()-started};
 }
 
-let session;
+let session,draftText;
 self.onmessage=({data:message})=>{
+  if(message.kind==='shared-opening'||message.kind==='measure'){
+    draftText??=sharedOpening({load:fonts=>loadAssets(fonts,true),layout:visiblePage,hash,send:data=>self.postMessage(data)});
+    return draftText(message);
+  }
   if(message.kind==='prepare-visible'){
     // Start static bundle reads alongside the authorized window request.
     // Font data must still wait for the verified server bindings.

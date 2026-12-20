@@ -14,6 +14,7 @@ import {mountColumnEdges} from './editor-column-edges';
 import {pickTableSize} from './editor-table-picker';
 import {newTableWidth,paperTableMetrics,warmWindowFonts} from './editor-structure';
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
+import {DraftText,literalFont} from './shared-text-client.mjs';
 import previewWorkerUrl from './preview-layout-worker.mjs?worker&url';
 import {previewEngineFiles} from './preview-worker-assets.mjs';
 import {PreviewPreload,prepareOpeningWorker,watchPreviewIntent,PreviewSession} from './preview-preload';
@@ -282,6 +283,9 @@ let openingRows: {rows:number;total:number;draft:Draft}|undefined;
 let openingFailed=false;
 let paged:PagedTable<Draft>|undefined;
 const previewPreload=new PreviewPreload();
+let sharedFont:WorkerFont|undefined;
+const sharedText=personalPreview&&editorQuery.get('sharedText')==='1'?new DraftText(newOpeningWorker):undefined;
+window.addEventListener('pagehide',()=>sharedText?.close());
 const previewSession=new PreviewSession(personalPreview?editorAccount:undefined);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)previewPreload.clear();});
 window.addEventListener('pagehide',()=>previewPreload.clear());
@@ -4482,7 +4486,26 @@ const applyLiteral=button('ใช้ข้อความ',()=>finishPaperLitera
 applyLiteral.dataset.literalApply='';
 const cancelLiteral=button('ยกเลิก',()=>finishPaperLiteral(false,true));
 cancelLiteral.dataset.literalCancel='';
-literalActions.append(applyLiteral,cancelLiteral);
+const literalWidth=element('span');
+literalWidth.hidden=true;
+literalActions.append(applyLiteral,cancelLiteral,literalWidth);
+function showLiteralWidth(edit:PaperLiteralEdit){
+  literalWidth.hidden=true;
+  const session=paged,control=edit.control,text=control.textContent;
+  if(!sharedText||!sharedFont||!session||!canOpenPreviewRows(session)||!previewViewEnabled||edit.composing||
+    !text?.trim()||text.length>8192||!control.closest('tr[data-authored-row]'))return;
+  const {revision}=session.page.draft;
+  const current=()=>literalEdit===edit&&!edit.composing&&session===paged&&revision===session.page.draft.revision&&
+    text===control.textContent&&!accessLost&&!readLost&&!editorSession&&!hasConflict&&!showingPreview;
+  if(!current())return;
+  const binding=literalFont(edit.item.parent?.node,draft.definition.styles,sharedFont);
+  if(binding)sharedText.measure(session.page.draft,binding,text,(pt:number)=>{
+    if(!current())return;
+    literalWidth.textContent='กว้าง '+(pt*25.4/72).toFixed(1)+' มม.';
+    literalWidth.hidden=false;
+    positionLiteralActions();
+  });
+}
 literalActions.addEventListener('pointerdown',event=>event.preventDefault());
 q('editor-paper-panel').append(literalActions);
 function positionLiteralActions(){
@@ -4574,6 +4597,7 @@ function beginPaperLiteral(item:Outline,control:HTMLElement,point?:MouseEvent){
   control.setAttribute('role','textbox');
   control.setAttribute('aria-label','ข้อความบนกระดาษ');
   literalActions.hidden=false;
+  showLiteralWidth(edit);
   control.focus({preventScroll:true});
   const activeRange=cursor??document.createRange();
   if(!cursor){activeRange.selectNodeContents(control);activeRange.collapse(false);}
@@ -4582,9 +4606,9 @@ function beginPaperLiteral(item:Outline,control:HTMLElement,point?:MouseEvent){
   positionLiteralActions();
   window.addEventListener('beforeunload',confirmLiteralNavigation);
   control.addEventListener('input',positionLiteralActions,{signal});
-  if(paged)control.addEventListener('input',()=>{previewPreload.clear();refreshDraftControls();},{signal});
-  control.addEventListener('compositionstart',()=>{edit.composing=true;},{signal});
-  control.addEventListener('compositionend',()=>{edit.composing=false;positionLiteralActions();},{signal});
+  if(paged)control.addEventListener('input',()=>{previewPreload.clear();refreshDraftControls();showLiteralWidth(edit);},{signal});
+  control.addEventListener('compositionstart',()=>{edit.composing=true;literalWidth.hidden=true;},{signal});
+  control.addEventListener('compositionend',()=>{edit.composing=false;positionLiteralActions();showLiteralWidth(edit);},{signal});
   control.addEventListener('keydown',event=>{
     if(event.isComposing||edit.composing||event.keyCode===229)return;
     if(event.key==='Enter'||event.key==='Escape'){
@@ -4602,7 +4626,7 @@ function beginPaperLiteral(item:Outline,control:HTMLElement,point?:MouseEvent){
     if(!text)return;
     const node=document.createTextNode(text);
     range.deleteContents();range.insertNode(node);range.setStartAfter(node);range.collapse(true);
-    selection?.removeAllRanges();selection?.addRange(range);positionLiteralActions();
+    selection?.removeAllRanges();selection?.addRange(range);positionLiteralActions();showLiteralWidth(edit);
   },{signal});
   document.addEventListener('pointerdown',event=>{
     edit.pointerOutside=event.target instanceof Node&&!control.contains(event.target)&&!literalActions.contains(event.target);
@@ -5785,6 +5809,7 @@ function localLiteralInput(text:string|undefined){
   return (literalEdit?.typed??[]).filter(chunk=>text.includes(chunk.text)).map(chunk=>chunk.text);
 }
 function stopCompanyEditing(){
+  sharedText?.close();
   if(accessLost)return;
   const pending=pendingLiteralText();
   stoppedLiteralInput=localLiteralInput(pending);
@@ -5809,6 +5834,7 @@ q('copy-recovery').onclick=async()=>{
 };
 let readLost=false;
 function closeRevokedDraft(showUnsavedText=true){
+  sharedText?.close();
   if(readLost)return;
   previewPreload.clear();
   readLost=true;
@@ -5955,6 +5981,7 @@ function openSessionDialog(){
   sessionPassword.focus();
 }
 function resumeEditorSession(action:SessionAction,openDialog=true,returnAfterSave?:TrialReturn){
+  sharedText?.close();
   if(editorSession)return;
   if(!editorAccount||!editorLogin){
     status.textContent='เซสชันหมดอายุ กรุณาเปิดร่างจากคลังโครงเอกสาร';
@@ -6099,6 +6126,7 @@ async function saveStructure(returnAfterSave?:TrialReturn){
     }
     const result=await response.json() as ServiceReply;
     if(response.status===409&&result.issues?.[0]?.code==='STALE_CURRENT'){
+      sharedText?.close();
       hasConflict=true;conflict.hidden=false;q<HTMLDetailsElement>('advanced-details').open=true;status.textContent='มีฉบับใหม่กว่า · การแก้โครงในหน้านี้ยังอยู่';return;
     }
     const issue=result.issues?.[0];
@@ -6108,6 +6136,7 @@ async function saveStructure(returnAfterSave?:TrialReturn){
       return;
     }
     if(response.ok&&result.ok&&paged&&result.value&&!result.value.definition){
+      sharedText?.saved(paged.page.draft,paged.edits);
       paged.acknowledge(result.value);
       previewPreload.confirm(paged.page.draft);
       rowsSaved=true;
@@ -6125,6 +6154,7 @@ async function saveStructure(returnAfterSave?:TrialReturn){
     }
     const newer=!paged&&draftChangedAfterRequest(attempt,draft.definition);
     if(paged){
+      sharedText?.close();
       paged=undefined;
       delete document.body.dataset.rowStart;
     }
@@ -6170,7 +6200,8 @@ function firstTable(data:Draft){
 let previewRowsEnabled=false,previewViewEnabled=false;
 let notifyPreviewView:(()=>void)|undefined;
 async function readDraft(part?:string,cancel?:AbortSignal):Promise<Draft> {
-  const requestHeaders=part?{'X-FlowDoc-Draft-Open':part}:undefined;
+  const requestHeaders=part?{'X-FlowDoc-Draft-Open':part,
+    ...(sharedText&&part.startsWith('slice=0,')?{'X-FlowDoc-Shared-Text':'1'}:{})}:undefined;
   const timeout=AbortSignal.timeout(15000);
   const response=await editorFetch(paperVersion?endpoint+'/versions/'+encodeURIComponent(paperVersion):endpoint,{headers:{...sharedPreviewHeaders,...editorAccountHeaders,...requestHeaders},signal:cancel?AbortSignal.any([cancel,timeout]):timeout});
   if(cancel&&[401,403,404].includes(response.status)){
@@ -6189,6 +6220,9 @@ async function readDraft(part?:string,cancel?:AbortSignal):Promise<Draft> {
     const first=checkSlice(reply.slice,templateId,0,Number(part.slice(8)));
     previewRowsEnabled=(reply as {previewRowsEnabled?:boolean}).previewRowsEnabled===true;
     previewViewEnabled=previewRowsEnabled&&(reply as {previewViewEnabled?:boolean}).previewViewEnabled===true;
+    const fonts=(first as typeof first&{textBinding?:{engineVersion:string;workerFonts:WorkerFont[]}}).textBinding;
+    sharedFont=sharedText&&previewViewEnabled&&fonts?.engineVersion===__FLOWDOC_WORKER_CORE_VERSION__&&
+      fonts.workerFonts?.length===1&&browserFont(fonts.workerFonts[0])?.key==='400'?fonts.workerFonts[0]:undefined;
     paged=new PagedTable(first);
     return first.draft;
   }
@@ -6281,6 +6315,7 @@ function canOpenPreviewRows(session:PagedTable<Draft>){
   return fingerprint.startsWith('rows-v1:')&&!requiresServiceFields(definition);
 }
 function schedulePreviewFiles(session:PagedTable<Draft>){
+  if(sharedFont)return;
   previewSession.prefetchWhenIdle([previewWorkerUrl,...previewEngineFiles],()=>
     paged===session&&!isSaving&&!isLoading&&!showingPreview&&!editorSession&&!readLost&&!accessLost&&
     !hasConflict&&!pendingSave&&!previewPreload.active&&canOpenPreviewRows(session));
@@ -6293,8 +6328,10 @@ async function readPreviewRows(session:PagedTable<Draft>):Promise<RowOpening|und
   const {templateId:id,revision,fingerprint,definition}=session.page.draft;
   let worker:Worker|undefined;
   try{
-    worker=previewPreload.take(session.page.draft)??prepareOpeningWorker(newOpeningWorker());
-    worker.onerror=e=>e.preventDefault();
+    if(!sharedFont){
+      worker=previewPreload.take(session.page.draft)??prepareOpeningWorker(newOpeningWorker());
+      worker.onerror=e=>e.preventDefault();
+    }
     // The full-read handoff compares exactly 48 rows. Only negotiate a
     // longer prefix when this browser can also open a Service window.
     const pair=previewViewEnabled&&typeof crypto.randomUUID==='function';
@@ -6305,17 +6342,26 @@ async function readPreviewRows(session:PagedTable<Draft>):Promise<RowOpening|und
       readBackgroundAssets().then(()=>sectionBackgroundEnabled&&!Object.keys(sectionBackgrounds).length),
     ]);
     const prefix:PreviewRows=reply?.previewRows;
-    if(!backgrounds||!reply?.ok||!prefix||prefix.engineVersion!==__FLOWDOC_WORKER_CORE_VERSION__||
+    if(readLost||accessLost||editorSession||paged!==session||!backgrounds||!reply?.ok||!prefix||prefix.engineVersion!==__FLOWDOC_WORKER_CORE_VERSION__||
       !prefix.workerFonts?.length||!prefix.workerFonts.every(f=>browserFont(f))||
       prefix.total!==session.page.total||prefix.draft.revision!==revision||prefix.draft.fingerprint!==fingerprint||
       !sameOpeningSchema(definition,checkSlice(prefix,id,0,pair&&prefix.resume===true&&prefix.rows===64?64:48).draft.definition)||
-      !openingDraft(prefix,{sections:[{}]}))return;
+      !openingDraft(prefix,{sections:[{}]})){sharedText?.close();return;}
+    if(sharedText&&sharedFont&&prefix.rows===64&&prefix.workerFonts.length===1&&
+      browserFont(prefix.workerFonts[0])?.id===browserFont(sharedFont)?.id&&
+      !Object.hasOwn(prefix.workerFonts[0],'id')){
+      worker=sharedText.bind(prefix.draft,prefix.workerFonts[0]) as unknown as Worker;
+    }else if(!worker){
+      sharedText?.close();sharedFont=undefined;
+      worker=prepareOpeningWorker(newOpeningWorker());
+      worker.onerror=e=>e.preventDefault();
+    }
     let resolve!:(ok:boolean)=>void;
     const ready=new Promise<boolean>(done=>{resolve=done;});
     const opening={prefix,worker,request:new AbortController(),ready,resolve};
     worker=undefined;
     return opening;
-  }catch{return;}
+  }catch{sharedText?.close();return;}
   finally{worker?.terminate();}
 }
 
@@ -6376,7 +6422,7 @@ function endOpeningRows(confirmed:boolean){
 }
 
 async function load(forPreview=false) {
-  if(!forPreview)previewPreload.clear();
+  if(!forPreview){previewPreload.clear();sharedText?.close();}
   if(isLoading||readLost||paged&&(isSaving||pendingSave))return;
   const previous=paged;
   if(previous){
@@ -6484,6 +6530,7 @@ async function load(forPreview=false) {
     previewInputsPending=true;
     openingRows=undefined;openingFailed=false;
     if(previous){
+      sharedText?.close();
       paged=undefined;
       delete document.body.dataset.rowStart;
       keep=selection?.ref;
@@ -9010,6 +9057,7 @@ if(paperOnly&&company&&templateId&&window.top===window&&document.querySelector('
 q('retry-draft').onclick=()=>{q('retry-draft').hidden=true;showOpeningWorkspace();void load();};
 q('reload').addEventListener('click',()=>void load());
 watchPreviewIntent(workbar,previewTab,()=>{
+  if(sharedFont)return;
   const session=paged;
   if(!session||document.hidden||showingPreview||isLoading||hasConflict||editorSession||
     readLost||accessLost||previewInputsPending||invalidInspector||literalEdit)return;

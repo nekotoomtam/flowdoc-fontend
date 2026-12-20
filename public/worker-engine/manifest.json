@@ -1,6 +1,6 @@
 {
   "coreVersion": "0.6.1",
-  "coreCommit": "41beeddef9759c8f6c7059e44d4e0130291d55a5",
+  "coreCommit": "56859e066ced8e14383e830f538ed6d71aae9993",
   "sources": {
     "native/Cargo.lock": "21acfab734129b40a2dd1e3ffa9207fd9129e3bfe01ec2a2badc102ede9e5be8",
     "native/Cargo.toml": "e88bb89b65ddaf76d8efd4c82dc94c272badb185409ab881e5e279c6d5203a2c",
@@ -16,7 +16,7 @@
     "src/browser/tablePreview.ts": "167c91a41571e5176f8b31bc3cdc78f97cd067bac77fffbe242d2725971a8913",
     "src/composition/columnGeometry.ts": "1a1733d74717f14f9464fd03ec67d2dbc2f6e74f798f429e7051fd9a14cb3b72",
     "src/composition/columnRules.ts": "f3fd63072dded92debe2fd9891fb3d21252dbc001da99f43c5cc982caac03fcb",
-    "src/composition/composeDocument.ts": "2fa9072924b67f0475ebd575046dfe9428449a7360f1ac1dd74e381f44058251",
+    "src/composition/composeDocument.ts": "aaeb8960d8409794ccb0ce1c0851a812a4bf75bba468a9878c4d2dc77d08861d",
     "src/composition/composePageBand.ts": "2cbfbe2f93805eb1dd6187740307e936c81ac985423b99fafcbdf6eb8b4d5c81",
     "src/composition/composeSections.ts": "b5d6e5383cb0bda423676e707c15e3e4d5873f6bf9f47b2e590f3e60c6de88e8",
     "src/composition/contents.ts": "f1f49b19c75c1df31e328a0edc04919a868a58656a4f9f9f3d0634c6197a6e27",
@@ -30,7 +30,7 @@
     "src/composition/tableGrid.ts": "6a74968905644cbfbea93dd602a63f4ac4971f1e1de81c55a0f2f09c7e28d1b5",
     "src/composition/validateFormatInstances.ts": "0d67cae2ca2fdc5d295f840917d3924d2e8de9ac3ccf76e7c3a1a580f34c65b4",
     "src/composition/validatePreparedInput.ts": "85976eecc796cbb701c5c88edb2d6549fbf0b6d05a540934e602f509784d4d2b",
-    "src/composition/validateResolvedDocument.ts": "1e7ba0ce0d44f6025823b3b70464728eb486cf735ab33d07b17527f570984d3e",
+    "src/composition/validateResolvedDocument.ts": "1532949a9dd9cce09253b503f1893144159671ea404e875f028129c737a40ffc",
     "src/composition/validateRowGroupMetadata.ts": "ebaae7eb9aac46bfda1fea88c585e040714e252ba3e2ce41be2793e078014bad",
     "src/data/computedValues.ts": "7ba748c2c46c93219db910ed311b84268d272316a07baf05801b116b18f237e2",
     "src/data/dateValues.ts": "39e4d3d7e547e03d6f6463224ddd42f644a19949b82d970fe4fd4c8a6038cf61",
@@ -76,7 +76,7 @@
     "src/template/pageBands.ts": "ab7e3b25e284da598ff8a68734a5510fb5fb1f6ec50e624959d9e10422dbb4f0",
     "src/template/pageNumbering.ts": "4b701c446b4aab3315e3747302720978b3d12045eefb8862cb0427f6664407c6",
     "src/template/rowGroups.ts": "e46095470fd91c1ce10616abaec7fa848e7d532156d7dd68a7d0908200f6dde1",
-    "src/template/validateGraph.ts": "c07c4546459a177504ccf1c7f8bd7683276dfc5e8c13844f11c2ce93ecd44652",
+    "src/template/validateGraph.ts": "2be46052e83b17378dd5d05acfee7cdf19433181a7e9e78ebd89d735299e0e10",
     "src/template/validateSchemas.ts": "409b78e4bebd19bc34c6af80cb0c5e6768a8bb1e6dabed7cb7fa6a6731f22685"
   },
   "fonts": {
@@ -89,14 +89,14 @@
     "public/worker-engine/SARABUN-OFL.txt": "9f8ab1944680acbce79ca9abffa1be4ef3a89213ce84368971ae48706a88089d"
   },
   "artifacts": {
-    "core.mjs": "2564fc165a19facdcd2de402e83e316cb905d10f11214ff9a52e345100908406",
+    "core.mjs": "cd122db5542429a2fc34b17d1a1dd643d79eec1785c2060c91e44dd84ac4c961",
     "flowdoc_text_engine.js": "d7048638cd42a89b1f978f15e9f9007345298ca0b99f6b719b31938f6d07000c",
     "flowdoc_text_engine_bg.wasm": "51f079d375eda6cb4d7049ca8fde527efa64ae0d1255f203c7a99ee82594dd8e",
-    "THIRD-PARTY-NOTICES.txt": "d6f3e80dd05526bfe106c2580e6efd6a6574604448e9db79e965aa2f63f56b12",
     "outlines-300.json": "142bdeb1476a14edf2c17f03307ea05478ec863b93a97606f566ecc6ff83c292",
     "outlines-400.json": "4b5147968b5379180a58bd878b8594234472265a7064578712109d5399c8b8a8",
     "outlines-font-bold.json": "0557504d2fe2f454efc1c01f02cef96cd249e6f26c71e905656087f0796b3ff2",
     "outlines-font-italic.json": "a1faa32ac9b632e476a8dcd56f7c5ce9fb576d2319334a62540f8a848c816f40",
-    "outlines-font-bold-italic.json": "a375222d87068f3d69432bee355fa5d3d1c225a5ed7353b8080af7e490d139d1"
+    "outlines-font-bold-italic.json": "a375222d87068f3d69432bee355fa5d3d1c225a5ed7353b8080af7e490d139d1",
+    "THIRD-PARTY-NOTICES.txt": "d6f3e80dd05526bfe106c2580e6efd6a6574604448e9db79e965aa2f63f56b12"
   }
 }

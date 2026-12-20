@@ -984,11 +984,14 @@ function displayDate(date, display) {
 
 // src/template/validateGraph.ts
 function validateGraph(input, ctx, path = "fragment") {
+  return validateGraphWithIds(input, ctx, path).issues;
+}
+function validateGraphWithIds(input, ctx, path) {
   let currentNode;
   const issues = [], fail = (p, nodeId = currentNode) => issues.push({ ...issue("INVALID_TEMPLATE", p), ...nodeId === void 0 ? {} : { nodeId } });
   if (!object(input) || !keys(input, ["rootIds", "nodes"]) || !Array.isArray(input.rootIds) || !object(input.nodes)) {
     fail(path);
-    return issues;
+    return { issues };
   }
   const scopes = ctx.scopeSchemas ?? { global: ctx.globalSchema, local: ctx.localSchema };
   const scopeNames = [...Object.keys(scopes), "item", ...ctx.rowGroups ? ["group"] : []];
@@ -1305,7 +1308,7 @@ function validateGraph(input, ctx, path = "fragment") {
     fail(path + ".nodes." + id + ".orphan");
     visit(id);
   }
-  return issues;
+  return issues.length ? { issues } : { issues, ids };
 }
 
 // src/template/pageBands.ts
@@ -3550,6 +3553,16 @@ var name2 = (v) => typeof v === "string" && v.length > 0;
 function keys2(v, allowed) {
   return Object.keys(v).every((k) => allowed.includes(k));
 }
+function collectIdsAfterGraphError(nodes) {
+  const ids = new Set(Object.keys(nodes));
+  for (const n of Object.values(nodes))
+    if (object4(n) && n.type === "text-block" && Array.isArray(n.children)) {
+      for (const c of n.children)
+        if (object4(c) && typeof c.id === "string")
+          ids.add(c.id);
+    }
+  return ids;
+}
 function validateResolvedDocument(input) {
   const issues = [];
   const fail = (path, nodeId) => issues.push({ code: "LAYOUT_FAILED", path, message: "Invalid or unsupported resolved document value", ...nodeId ? { nodeId } : {} });
@@ -3574,14 +3587,9 @@ function validateResolvedDocument(input) {
     return issues;
   }
   const empty = { type: "object", fields: {} };
-  issues.push(...validateGraph({ rootIds: d.rootIds, nodes: d.nodes }, { bodyColumns: true, pageBreaks: true, allowEmptyRoots: true, heightModes: true, fixedRootIds: Array.isArray(d.sections) ? d.sections.filter((s) => s?.sourceKind === "authored").flatMap((s) => Array.isArray(s.rootIds) ? s.rootIds.filter((id) => d.sourceMap[id]?.origin === "authored") : []) : [], styles: d.styles, globalSchema: empty, localSchema: empty, repeats: [], resolved: true, rowGroups: true, images: true, merged: true, links: true, contents: true, scopedContents: true, cellContent: true }, "document").map((i) => ({ ...i, code: "LAYOUT_FAILED" })));
-  const ids = new Set(Object.keys(d.nodes));
-  for (const n of Object.values(d.nodes))
-    if (object4(n) && n.type === "text-block" && Array.isArray(n.children)) {
-      for (const c of n.children)
-        if (object4(c) && typeof c.id === "string")
-          ids.add(c.id);
-    }
+  const graph = validateGraphWithIds({ rootIds: d.rootIds, nodes: d.nodes }, { bodyColumns: true, pageBreaks: true, allowEmptyRoots: true, heightModes: true, fixedRootIds: Array.isArray(d.sections) ? d.sections.filter((s) => s?.sourceKind === "authored").flatMap((s) => Array.isArray(s.rootIds) ? s.rootIds.filter((id) => d.sourceMap[id]?.origin === "authored") : []) : [], styles: d.styles, globalSchema: empty, localSchema: empty, repeats: [], resolved: true, rowGroups: true, images: true, merged: true, links: true, contents: true, scopedContents: true, cellContent: true }, "document");
+  issues.push(...graph.issues.map((i) => ({ ...i, code: "LAYOUT_FAILED" })));
+  const ids = graph.ids ?? collectIdsAfterGraphError(d.nodes);
   for (const [id, s] of Object.entries(d.sourceMap)) {
     if (object4(s) && ["areaId", "areaEntryIndex", "areaFormatId"].some((k) => Object.hasOwn(s, k)) && (!name2(s.areaId) || s.areaId.includes("~") || !name2(s.areaFormatId) || s.areaFormatId.includes("~") || !Number.isSafeInteger(s.areaEntryIndex) || s.areaEntryIndex < 0))
       fail("sourceMap." + id);
@@ -4003,7 +4011,6 @@ function composeDocument(template, input) {
     throw error;
   }
   const issues = validateResolvedDocument(document);
-  if (!issues.length) issues.push(...validateDestinations(document));
   return issues.length ? { ok: false, issues: issues.map((i) => ({ ...i, code: "INVALID_DATA" })), warnings: checked.warnings } : { ok: true, value: document, warnings: checked.warnings };
 }
 

@@ -1,5 +1,5 @@
 import {previewEngineFiles,previewOutlineFile} from './preview-worker-assets.mjs';
-import {createPreviewOutlines} from './preview-outlines.mjs';
+import {createPreviewOutlines,openingOutlines} from './preview-outlines.mjs';
 import {matchesOpening,sealedPage,sealedRange,stageOpening,visibleDraft} from './preview-first-page.mjs';
 import {markBlankDates,markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview-bindings.mjs';
 import {previewCommandBindingIdentity,projectTrialPage,trialFocusPage} from '../scripts/trial-preview-projection.mjs';
@@ -215,9 +215,10 @@ async function visiblePage({clip,trial,asset,signal,revision,cache,range=false,s
   if(publish){
     // One composition and one live table flow. The earlier page stays in
     // draw for cross-page input offsets, but is never projected again.
-    return core.layoutBrowserOpening(document,runtime,signal,async(partial,step)=>{
+    const opening=openingOutlines(runtime,outlines,table,document.nodes);
+    return core.layoutBrowserOpening(document,opening.runtime,signal,async(partial,step)=>{
       const pageIndex=step.closedPages-1;
-      await outlines.ensure(new Set(partial.pages[pageIndex].commands.map(command=>command.fontId)));
+      await opening.ensure(new Set(partial.pages[pageIndex].commands.map(command=>command.fontId)));
       signal.throwIfAborted();
       publish({kind:'visible-range',revision,index:pageIndex,rows,following:pageIndex===0,
         measuredRows:step.measuredRows,retainedRows:step.retainedRows,pages:[localPage(project(partial),pageIndex)]});

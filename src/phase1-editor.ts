@@ -47,7 +47,7 @@ import {authoredTrialField,previewInput} from '../scripts/trial-preview-bindings
 import {probeTimeoutMs,tableProbeMode} from './preview-probe-policy.mjs';
 import {visibleDraft,openingDraft,sameOpeningRows,rangeDraft} from './preview-first-page.mjs';
 import {browserFont} from '../scripts/preview-worker-fonts.mjs';
-import type {Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
+import type {RetainedTrial,Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
 
 import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
 import {frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
@@ -5812,6 +5812,7 @@ function closeRevokedDraft(showUnsavedText=true){
   if(readLost)return;
   previewPreload.clear();
   readLost=true;
+  pausedTrial=undefined;
   const recovery=q('draft-recovery');
   const changed=[...stoppedLiteralInput,...localLiteralInput(pendingLiteralText())];
   finishPaperLiteral(false);stoppedLiteralInput=[];
@@ -6245,15 +6246,33 @@ function cancelPreview() {
 type PreviewRows=RowSlice<Draft>&{resume?:boolean;engineVersion:string;workerFonts:WorkerFont[]};
 type RowOpening={prefix:PreviewRows;worker:Worker;request:AbortController;ready:Promise<boolean>;resolve:(ok:boolean)=>void};
 let rowOpening:RowOpening|undefined;
-let sourceOpening:RowOpening|undefined;
+// Keep the paged-mode guard after handoff without retaining the 64-row
+// source, terminated Worker or its callbacks while the Service owns the view.
+let sourceOpening:RowOpening|'service'|undefined;
+function releaseSourceOpening(){
+  if(!sourceOpening||sourceOpening==='service')return;
+  const {worker}=sourceOpening;
+  sourceOpening='service';
+  worker.onmessage=worker.onerror=null;
+  worker.terminate();
+}
 function leaveSourcePreview(){
   if(!sourceOpening)return;
-  sourceOpening.worker.terminate();
+  releaseSourceOpening();
   sourceOpening=undefined;
   trialVersion='';
   printLayout.disabled=false;
   cancelPreview();
   pageIndex=0;
+  // cancelPreview flushes the last paper edit. Preserve the same input
+  // snapshot as a normal remount, without keeping the hidden form alive.
+  if(trialForm&&!accessLost&&!readLost&&trialTemplateId===templateId){
+    pausedTrial=trialForm.captureDraft();
+    trialForm.dispose();
+    trialForm=undefined;
+    trialDefinition=undefined;
+    q('trial-form').replaceChildren();
+  }
 }
 function canOpenPreviewRows(session:PagedTable<Draft>){
   if(!previewRowsEnabled||!personalPreview||benchmark||compactPreviewOnly()||fullTrialTransport||resumablePreview||
@@ -7513,6 +7532,11 @@ function mountPreview(result:Preview,focusPage?:number){
   for(const index of mountedPages){
     if(reusable(index)){
       if(edited?.has(index))mountTrialHits(pageSlots[index].querySelector('svg')!,ready.get(index)!,index);
+      else if(result.renderPath==='service-window'){
+        // Reused SVG must not pin the previous response's copy of this page.
+        const page=ready.get(index),sheet=pageSlots[index].querySelector('svg');
+        if(page&&sheet)markSources.set(sheet,page);
+      }
       continue;
     }
     const actual=ready.get(index)??(!result.paged?result.pages[index]:undefined);
@@ -8425,7 +8449,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
       setWaitingPaperField();
       authoritativePreview=undefined;authoritativeTrial=undefined;trialBase=undefined;
       renderedTrial=trial;previewHasBlankMarkers=!!trial.blanks.length&&!data.blankMarkersOmitted;
-      sourceOpening?.worker.terminate();
+      releaseSourceOpening();
       startServicePages(trial,data,pageRanges?.destination()??pageIndex,current);
       refreshPreviewTemplateCommand();
       return;
@@ -8495,6 +8519,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
   }
 }
 let trialDefinition:Definition|undefined;
+let pausedTrial:RetainedTrial|undefined;
 let trialTemplateId:string|null;
 let trialVersion='',issuePreviewId:string|undefined;
 let printAccurate=false,previewHasBlankMarkers=false;
@@ -8707,7 +8732,9 @@ function openPreview(){
   }
   if(reuseCurrentTrial){if((!preview||!issuePreviewId)&&!pendingPreview)trialForm?.refresh();return;}
   disposePreviewWorker();clearEditingPages();renderedTrial=undefined;trialStructureHasFormulas=requiresServiceFields(draft.definition);
-  const retained=!recoveryTrial&&trialDefinition&&trialTemplateId===templateId?trialForm?.captureDraft():undefined;
+  const retained=!recoveryTrial&&trialTemplateId===templateId
+    ?pausedTrial??(trialDefinition?trialForm?.captureDraft():undefined):undefined;
+  pausedTrial=undefined;
   trialVersion=version;trialDefinition=draft.definition;trialTemplateId=templateId;trialBase=undefined;
   formSelection=undefined;q('trial-location').textContent='';
   printAccurate=false;updatePreviewView(false);
@@ -8739,7 +8766,7 @@ function openPreview(){
     }
     previewStatus.textContent='กำลังอัปเดต…';
   },async(trial,current,usable,structure,fields,pendingTail)=>{
-    if(sourceOpening&&!preview&&current()&&usable())drawOpeningRows(sourceOpening,trial,current,usable);
+    if(sourceOpening&&sourceOpening!=='service'&&!preview&&current()&&usable())drawOpeningRows(sourceOpening,trial,current,usable);
     // Keep one form, including edits made on the tentative page. Its first
     // render waits here until the full read confirms the same source.
     if(opening){

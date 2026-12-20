@@ -14,7 +14,17 @@ type Control={element:HTMLElement;read:Read;fill:Fill;fixedLabel?:string};
 export type ImportedRecord={sectionKey:string;instanceKey:string;data:SampleData;header?:SampleData;footer?:SampleData};
 export type ImportImages=Record<string,string>;
 export type ImportedSample={data:SampleData;sections:ImportedRecord[]};
-type RetainedTrial=ImportedSample & {files:Map<string,File>;definition:Definition};
+// Restoring same-template values needs field identities, never paper fragments.
+export function trialInputs(definition:Definition){
+  return {
+    globalSchema:definition.globalSchema,
+    sections:definition.sections.map(({id,sectionKey,inputSchema,header,footer})=>({
+      id,sectionKey,inputSchema,header:header?.inputSchema,footer:footer?.inputSchema,
+    })),
+    formats:Object.values(definition.areaFormats??{}).map(({ownerAreaId,key,inputSchema})=>({ownerAreaId,key,inputSchema})),
+  };
+}
+export type RetainedTrial=ImportedSample & {files:Map<string,File>;inputs:ReturnType<typeof trialInputs>};
 const record=(value:unknown):SampleData=>value && typeof value==='object' && !Array.isArray(value)?value as SampleData:{};
 export type TrialFocus={key:string;occurrence:string;offset:number;pageIndex:number};
 export type Trial={data:SampleData;sections:SampleData[];images:Upload[];blanks:Path[];numberBlanks?:Path[];dateBlanks?:Path[];pageIndex?:number;focus?:TrialFocus};
@@ -76,7 +86,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       }else if(field.type==='area'&&prior.areaId===field.areaId&&Array.isArray(value)){
         result[key]=value.flatMap(item=>{
           const {format,data}=record(item);
-          const previousFormat=Object.values(retained?.definition.areaFormats??{}).find(f=>f.ownerAreaId===prior.areaId&&f.key===format);
+          const previousFormat=retained?.inputs.formats.find(f=>f.ownerAreaId===prior.areaId&&f.key===format);
           const nextFormat=Object.values(definition.areaFormats??{}).find(f=>f.ownerAreaId===field.areaId&&f.key===format);
           return previousFormat&&nextFormat?[{format,data:retainFields(previousFormat.inputSchema,nextFormat.inputSchema,record(data))}]:[];
         });
@@ -383,18 +393,18 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       return value;
     }};
   }
-  const globalSeed=retained?retainFields(retained.definition.globalSchema,definition.globalSchema,retained.data):initial?.data;
+  const globalSeed=retained?retainFields(retained.inputs.globalSchema,definition.globalSchema,retained.data):initial?.data;
   const global=fields(definition.globalSchema,'',undefined,globalSeed);
   const uses:{section:Definition['sections'][number];seed?:ImportedRecord}[]=[];
   if(retained){
     for(const seed of retained.sections){
       const section=definition.sections.find(item=>item.sectionKey===seed.sectionKey);
-      const previous=retained.definition.sections.find(item=>item.sectionKey===seed.sectionKey);
+      const previous=retained.inputs.sections.find(item=>item.sectionKey===seed.sectionKey);
       if(!section||!previous||section.id!==previous.id)continue;
       uses.push({section,seed:{...seed,
         data:retainFields(previous.inputSchema,section.inputSchema,seed.data),
-        header:retainFields(previous.header?.inputSchema,section.header?.inputSchema,seed.header??{}),
-        footer:retainFields(previous.footer?.inputSchema,section.footer?.inputSchema,seed.footer??{}),
+        header:retainFields(previous.header,section.header?.inputSchema,seed.header??{}),
+        footer:retainFields(previous.footer,section.footer?.inputSchema,seed.footer??{}),
       }});
     }
     for(const section of definition.sections){
@@ -624,7 +634,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       flushPaperValue();
       const files=new Map<string,File>();
       const values=readValues({files,fields:new Map(),blanks:[],retaining:true});
-      return {...values,files,definition};
+      return {...values,files,inputs:trialInputs(definition)};
     },
     setFormulaResults(results:{instanceKey:string;values:Record<string,number>}[]){
       const values=new Map(results.map(r=>[r.instanceKey,r.values]));
@@ -677,6 +687,9 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       form.removeEventListener('focusin',locateControl);form.removeEventListener('click',locateControl);
       form.removeEventListener('focusout',flushFormPreview);form.removeEventListener('compositionend',finishComposition);
       search.removeEventListener('input',filterFields);
+      // The form itself survives mode switches. Its properties otherwise
+      // keep the removed controls and the previous definition reachable.
+      form.oninput=null;form.onchange=null;form.onsubmit=null;
     },
   };
 }

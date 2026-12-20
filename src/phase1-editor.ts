@@ -14,6 +14,7 @@ import {mountColumnEdges} from './editor-column-edges';
 import {pickTableSize} from './editor-table-picker';
 import {newTableWidth,paperTableMetrics,warmWindowFonts} from './editor-structure';
 import {nodeAt,replaceWindowNode} from './editor-fragment-update';
+import {rowSaveTimings} from './row-save-timings.mjs';
 import {DraftText,literalFont} from './shared-text-client.mjs';
 import previewWorkerUrl from './preview-layout-worker.mjs?worker&url';
 import {previewEngineFiles} from './preview-worker-assets.mjs';
@@ -285,7 +286,8 @@ let paged:PagedTable<Draft>|undefined;
 const previewPreload=new PreviewPreload();
 let sharedFont:WorkerFont|undefined;
 const sharedText=personalPreview&&editorQuery.get('sharedText')==='1'?new DraftText(newOpeningWorker):undefined;
-window.addEventListener('pagehide',()=>sharedText?.close());
+const saveTimings=rowSaveTimings();
+window.addEventListener('pagehide',()=>{saveTimings.cancel();sharedText?.close();});
 const previewSession=new PreviewSession(personalPreview?editorAccount:undefined);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)previewPreload.clear();});
 window.addEventListener('pagehide',()=>previewPreload.clear());
@@ -389,8 +391,11 @@ const button = (label: string, run: () => void) => {
   item.addEventListener('click', run);
   return item;
 };
-function afterPaint(name: string, started: number, detail?: unknown) {
-  requestAnimationFrame(() => requestAnimationFrame(() => performance.measure(name, {start:started, detail})));
+function afterPaint(name: string, started: number, detail?: unknown, firstFrame?:()=>void) {
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => performance.measure(name, {start:started, detail}));
+    firstFrame?.();
+  });
 }
 function inlineText(inline:Inline){
   if(inline.type==='field-ref')return '{{'+inline.key+'}}';
@@ -6107,6 +6112,8 @@ async function saveStructure(returnAfterSave?:TrialReturn){
   }
   const started=performance.now(), keep=selection?.ref;
   previewPreload.clear();
+  saveTimings.cancel();
+  let stateReady:(()=>void)|undefined;
   let savedForReturn=false,rowsSaved=false;
   savingToPreview=Boolean(returnAfterSave);
   isSaving=true;refreshButtons();
@@ -6125,6 +6132,7 @@ async function saveStructure(returnAfterSave?:TrialReturn){
       stopCompanyEditing();return;
     }
     const result=await response.json() as ServiceReply;
+    const readAt=performance.now();
     if(response.status===409&&result.issues?.[0]?.code==='STALE_CURRENT'){
       sharedText?.close();
       hasConflict=true;conflict.hidden=false;q<HTMLDetailsElement>('advanced-details').open=true;status.textContent='มีฉบับใหม่กว่า · การแก้โครงในหน้านี้ยังอยู่';return;
@@ -6143,7 +6151,13 @@ async function saveStructure(returnAfterSave?:TrialReturn){
       pendingSave=undefined;
       document.body.dataset.revision=String(draft.revision);
       status.textContent='บันทึกข้อความแล้ว · ครั้งที่ '+draft.revision;
-      afterPaint('flowdoc:structure-save',started,{revision:draft.revision});
+      const revision=draft.revision;
+      const timing=saveTimings.start(readAt,revision);
+      stateReady=timing.state;
+      afterPaint('flowdoc:structure-save',started,{revision},()=>{
+        if(!readLost&&!accessLost&&!isSaving&&paged&&draft.revision===revision&&
+            saveDraft.disabled&&!previewTab.disabled)timing.frame();
+      });
       scheduleRows();
       return;
     }
@@ -6183,6 +6197,7 @@ async function saveStructure(returnAfterSave?:TrialReturn){
     savingToPreview=false;
     if(!readLost){
       refreshButtons();
+      if(stateReady&&!accessLost&&saveDraft.disabled&&!previewTab.disabled)stateReady();
       if(compactPreviewOnly())openCompactWorkspace();
       else if(savedForReturn&&!previewTab.disabled&&!showingPreview&&!editorSession&&!accessLost)changeMode('preview');
     }

@@ -17,9 +17,8 @@ export function sharedOpening({load,layout,hash,send}){
     const publish=data=>send({...data,ticket,revision,sourceFingerprint:fingerprint,
       sharedStats:{instance,layouts,...runtime.stats()}});
     if(m.kind==='measure'){
-      const shape=await runtime.shape(m.text,runtime.fontId(m.style),m.style.fontSize.value);
-      const advance=shape.glyphs.reduce((sum,g)=>sum+g.advancePt,0);
-      return publish({kind:'width',widthPt:Math.max(advance,shape.inkRightPt)-Math.min(0,shape.inkLeftPt)});
+      const widthPt=runtime.width(m.text,runtime.fontId(m.style),m.style.fontSize.value);
+      return publish({kind:'width',widthPt});
     }
     let clip=m.clip;
     if(!clip){

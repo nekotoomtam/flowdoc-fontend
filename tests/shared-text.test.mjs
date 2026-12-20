@@ -92,3 +92,43 @@ test('a verified delta replaces one literal, repeated openings reuse pages only 
     assert.equal(out.at(-1).kind,'unavailable');
   }
 });
+
+test('scalar width matches exact Preview glyph reduction and populates its cache',async()=>{
+  const {scriptSpans}=await import('../public/worker-engine/core.mjs');
+  const {instance}=await WebAssembly.instantiate(await readFile(new URL('../src/shared-text.wasm',import.meta.url)));
+  const face=await readFile(new URL('../public/font-400.ttf',import.meta.url));
+  const rt=sharedRuntime({scriptSpans},instance.exports,[{id:'body',bytes:face}]);
+  for(const size of [9,11.37,16,37.9]){
+    for(const text of ['ใบเสนอราคา','jfy','  ','กิ๊ง ๆ 123','ราคา 2,345.67 THB รวม VAT แล้ว','ABกขCDคง'.repeat(50)]){
+      const width=rt.width(text,'body',size);
+      const before=rt.stats();
+      const shape=await rt.shape(text,'body',size);
+      const advance=shape.glyphs.reduce((total,glyph)=>total+glyph.advancePt,0);
+      assert.equal(width,Math.max(advance,shape.inkRightPt)-Math.min(0,shape.inkLeftPt));
+      assert.equal(rt.stats().computed,before.computed);
+      assert.equal(rt.stats().hits-before.hits,scriptSpans(text).length);
+    }
+  }
+  const saved=rt.width('รายการ','body',12);
+  for(const text of ['','A'.repeat(8193),'\ud800','Thai ไทย 🌋']){
+    assert.throws(()=>rt.width(text,'body',12));
+    assert.equal(rt.width('รายการ','body',12),saved);
+  }
+  assert.throws(()=>rt.width('รายการ','other',12));
+  assert.throws(()=>rt.width('รายการ','body',NaN));
+  rt.dispose();
+  assert.equal(rt.stats().retained,0);
+});
+
+test('Editor width requests never unpack glyphs and fail closed on unsupported text',async()=>{
+  const messages=[];
+  const runtime={fontId:()=>font.faceId,stats:()=>({}),dispose(){},
+    width(text,id,size){assert.deepEqual([id,size],[font.faceId,12]);if(!text)throw Error('empty');return 42;}};
+  const queue=sharedOpening({send:m=>messages.push(m),load:async()=>({fonts:[browserFont(font)],runtime})});
+  const req={...draft,kind:'measure',ticket:1,style,fonts:[font]};
+  await queue({...req,text:'รายการ'});
+  assert.equal(messages[0].kind,'width');
+  assert.equal(messages[0].widthPt,42);
+  await queue({...req,ticket:2,text:''});
+  assert.deepEqual(messages[1],{ticket:2,kind:'unavailable'});
+});

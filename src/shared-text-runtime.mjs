@@ -32,6 +32,20 @@ export function sharedRuntime(core,e,fonts){
       if(!n)throw Error('unsupported breaks');
       return Array.from(new Uint32Array(e.memory.buffer,e.boundaries(),n));
     },
+    width(text,id,size){
+      if(id!==fonts[0].id)throw Error('unsupported font');
+      // Stay synchronous across script spans. Rust reuses the same shapes
+      // as Preview without constructing JS glyph arrays on each keystroke.
+      let first=true,width=NaN;
+      for(const part of core.scriptSpans(text)){
+        putText(e,part.text);
+        width=e.width(size,first);
+        if(!Number.isFinite(width))throw Error('unsupported shape');
+        first=false;
+      }
+      if(first)throw Error('missing text');
+      return width;
+    },
     async shape(text,id,size){
       if(id!==fonts[0].id)throw Error('unsupported font');
       const spans=core.scriptSpans(text);

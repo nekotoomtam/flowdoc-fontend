@@ -1,4 +1,5 @@
-import {previewEngineFiles} from './preview-worker-assets.mjs';
+import {previewEngineFiles,previewOutlineFile} from './preview-worker-assets.mjs';
+import {createPreviewOutlines} from './preview-outlines.mjs';
 import {matchesOpening,sealedPage,sealedRange,stageOpening,visibleDraft} from './preview-first-page.mjs';
 import {markBlankDates,markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview-bindings.mjs';
 import {previewCommandBindingIdentity,projectTrialPage,trialFocusPage} from '../scripts/trial-preview-projection.mjs';
@@ -15,9 +16,15 @@ async function fetchAsset(path){
   if(!response.ok)throw Error('Browser Engine asset unavailable');
   return response;
 }
+async function loadOutline(key){
+  const {url,sha256}=previewOutlineFile(key);
+  const bytes=await fetchAsset(url).then(r=>r.arrayBuffer());
+  if(await digest(bytes)!==sha256)throw Error('Browser outline digest mismatch');
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
 let openingModules;
 function loadModules(){
-  const [coreUrl,wasmUrl,binary,outlines]=previewEngineFiles;
+  const [coreUrl,wasmUrl,binary]=previewEngineFiles;
   // Fetch only verified bundle paths, in parallel with Core and WASM.
   return Promise.all([
     import(/* @vite-ignore */ coreUrl),
@@ -25,13 +32,12 @@ function loadModules(){
       await module.default({module_or_path:new URL(binary,self.location.origin)});
       return module;
     }),
-    fetchAsset(outlines).then(r=>r.json()),
   ]);
 }
 async function loadAssets(fontBindings){
   const modules=openingModules??loadModules();
   openingModules=undefined;
-  const [[core,wasm,outlines],files]=await Promise.all([
+  const [[core,wasm],files]=await Promise.all([
     modules,
     Promise.all(fontBindings.map(async face=>{
       const binding=browserFont(face);
@@ -42,10 +48,9 @@ async function loadAssets(fontBindings){
     })),
   ]);
   const fonts=files.map(({binding:{id,sha256,key,selection},bytes})=>{
-    if(!outlines[key])throw Error('Missing browser outlines');
-    return {id,sha256,selection,bytes:new Uint8Array(bytes),outline:outlines[key]};
+    return {id,key,sha256,selection,bytes:new Uint8Array(bytes)};
   });
-  return {core,fonts,compose:core.createBrowserComposer?.()??core.composeDocument,runtime:textRuntime({core,wasm,fonts})};
+  return {core,fonts,outlines:createPreviewOutlines(fonts,loadOutline),compose:core.createBrowserComposer?.()??core.composeDocument,runtime:textRuntime({core,wasm,fonts})};
 }
 function textRuntime({core,wasm,fonts}){
   const runtime=new Map(fonts.map(font=>[font.id,new wasm.FontTextRuntime(font.bytes)]));
@@ -179,6 +184,8 @@ function watchEditingPage(base,send,revision,trial,definition,document,sample,pa
         // while showing the newly closed body from this same Engine.
         const snapshot={...page,commands:[...page.commands,...footer],pageNumbering:previous.pageNumbering,
           countedPageNumber:previous.countedPageNumber};
+        // A newly introduced face must wait for the complete projection.
+        if(snapshot.commands.some(command=>!paths[command.fontId]))return;
         const projected=projectTrialPage({draw:{pages:[snapshot]},bindings,paths,fonts:Object.keys(paths)},0,pageIndex);
         pages.push([pageIndex,projected]);
       }
@@ -189,7 +196,7 @@ function watchEditingPage(base,send,revision,trial,definition,document,sample,pa
 }
 async function visiblePage({clip,trial,asset,signal,revision,cache,range=false,skip=0,limit=2,publish}){
   if(!clip)return;
-  const {core,runtime,fonts}=asset,{definition,index,rows}=clip;
+  const {core,runtime,outlines}=asset,{definition,index,rows}=clip;
   const sample={docKey:definition.docKey,version:definition.version,data:trial.data,sections:trial.sections};
   const {input,marks}=previewInput(sample,trial.blanks,definition);
   // Keep the sample outside the full composer and proof. Only exact
@@ -201,15 +208,17 @@ async function visiblePage({clip,trial,asset,signal,revision,cache,range=false,s
   if(!table)return;
   const project=draw=>{
     const bindings=trialBindings(definition,document,sample,draw);
-    const paths=Object.fromEntries(fonts.map(font=>[font.id,font.outline]));
+    const {paths}=outlines;
     const used=new Set(draw.pages.flatMap(page=>page.commands.map(command=>command.fontId)));
     return {draw,bindings,paths,fonts:Object.keys(paths).filter(id=>used.has(id))};
   };
   if(publish){
     // One composition and one live table flow. The earlier page stays in
     // draw for cross-page input offsets, but is never projected again.
-    return core.layoutBrowserOpening(document,runtime,signal,(partial,step)=>{
+    return core.layoutBrowserOpening(document,runtime,signal,async(partial,step)=>{
       const pageIndex=step.closedPages-1;
+      await outlines.ensure(new Set(partial.pages[pageIndex].commands.map(command=>command.fontId)));
+      signal.throwIfAborted();
       publish({kind:'visible-range',revision,index:pageIndex,rows,following:pageIndex===0,
         measuredRows:step.measuredRows,retainedRows:step.retainedRows,pages:[localPage(project(partial),pageIndex)]});
     });
@@ -217,8 +226,11 @@ async function visiblePage({clip,trial,asset,signal,revision,cache,range=false,s
   const draw=await core.layoutBrowserPreview(document,runtime,undefined,signal,cache);
   const indexes=range?sealedRange(draw,cache,table.id,clip):sealedPage(draw,cache,table.id,clip)?[index]:[];
   if(indexes.length<=skip)return;
+  const selected=range?indexes.slice(skip,skip+limit):[index];
+  await outlines.ensure(new Set(selected.flatMap(i=>draw.pages[i].commands.map(command=>command.fontId))));
+  signal.throwIfAborted();
   const projection=project(draw);
-  if(range)return {kind:'visible-range',revision,index:index+skip,rows,pages:indexes.slice(skip,skip+limit).map(i=>localPage(projection,i))};
+  if(range)return {kind:'visible-range',revision,index:index+skip,rows,pages:selected.map(i=>localPage(projection,i))};
   return {kind:'visible-page',revision,index,rows,page:localPage(projection,index)};
 }
 
@@ -287,7 +299,7 @@ async function compute({draft,revision,trial,asset,previous,layoutCache,signal,s
   const document=take(asset.compose(template,take(core.prepareGeneration(template,input)),reusable));
   markBlankRuns(document,marks);
   markBlankDates(definition,document,sample,trial.dateBlanks);
-  const paths=Object.fromEntries(fonts.map(font=>[font.id,font.outline]));
+  const {paths}=asset.outlines;
   const editing=watchEditingPage(previous,send,revision,trial,definition,document,sample,paths);
   const engineStart=performance.now();
   const draw=await core.layoutBrowserPreview(document,runtime,editing?.closed,signal,layoutCache);
@@ -295,6 +307,8 @@ async function compute({draft,revision,trial,asset,previous,layoutCache,signal,s
   if(draw.pages.length>2000)throw Error('Preview page limit exceeded');
   const bindings=trialBindings(definition,document,sample,draw);
   const used=new Set(draw.pages.flatMap(page=>page.commands.map(command=>command.fontId)));
+  await asset.outlines.ensure(used);
+  signal.throwIfAborted();
   const labels=new Map(definition.sections.map(section=>[section.sectionKey,section.label]));
   const sections=new Map(document.sections.map(section=>[section.sectionId,section.sectionKey]));
   const pageSizes=draw.pages.map(({widthPt,heightPt,sectionId})=>[widthPt,heightPt,labels.get(sections.get(sectionId))??'']);

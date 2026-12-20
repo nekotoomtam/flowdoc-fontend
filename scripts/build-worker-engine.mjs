@@ -10,7 +10,8 @@ import {browserFontAssets} from './preview-worker-fonts.mjs';
 const frontend=fileURLToPath(new URL('../',import.meta.url));
 const output=join(frontend,'public/worker-engine');
 const manifestFile=join(output,'manifest.json');
-const artifacts=['core.mjs','flowdoc_text_engine.js','flowdoc_text_engine_bg.wasm','outlines.json'];
+const outlineFiles=Object.keys(browserFontAssets).map(key=>'outlines-'+key+'.json');
+const artifacts=['core.mjs','flowdoc_text_engine.js','flowdoc_text_engine_bg.wasm',...outlineFiles];
 const notices='THIRD-PARTY-NOTICES.txt';
 const hash=file=>createHash('sha256').update(readFileSync(file)).digest('hex');
 const hashes=(root,files)=>Object.fromEntries(files.map(file=>[file,hash(join(root,file))]));
@@ -30,8 +31,11 @@ for key, asset in json.load(sys.stdin).items():
         result.append([key,path,list(range(len(font.getGlyphOrder())))])
 print(json.dumps(result))
 `],{cwd:frontend,input:JSON.stringify(browserFontAssets),encoding:'utf8'});
-  writeFileSync(join(output,'outlines.json'),execFileSync(python,['scripts/preview-glyph-paths.py'],{
+  const outlines=JSON.parse(execFileSync(python,['scripts/preview-glyph-paths.py'],{
     cwd:frontend,input:args,maxBuffer:8*1024*1024}));
+  for(const key of Object.keys(browserFontAssets)){
+    writeFileSync(join(output,'outlines-'+key+'.json'),JSON.stringify(outlines[key]));
+  }
 }
 function verifyBundle(){
   const manifest=JSON.parse(readFileSync(manifestFile,'utf8'));
@@ -45,7 +49,8 @@ if(process.argv[2]==='--check'){
 }else if(process.argv[2]==='--outlines-only'){
   const manifest=JSON.parse(readFileSync(manifestFile,'utf8'));
   buildOutlines();
-  manifest.artifacts['outlines.json']=hash(join(output,'outlines.json'));
+  delete manifest.artifacts['outlines.json'];
+  Object.assign(manifest.artifacts,hashes(output,outlineFiles));
   manifest.fonts=hashes(frontend,fonts);
   writeFileSync(manifestFile,JSON.stringify(manifest,null,2)+'\n');
 }else{

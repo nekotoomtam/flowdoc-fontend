@@ -48,10 +48,31 @@
   display:flex;align-items:center;gap:7px;min-width:0;padding:6px;border:1px solid transparent;
   text-align:left;font-size:13px;line-height:1.35;background:transparent;color:inherit;cursor:pointer
 }
-.paper-insert-menu button span{flex:none;display:grid;place-content:center;width:26px;height:26px;font:600 16px system-ui;
+.paper-insert-menu button>span:not(.column-diagram){flex:none;display:grid;place-content:center;width:26px;height:26px;font:600 16px system-ui;
   color:var(--pin);background:var(--tint);border-radius:6px}
 .paper-insert-points .paper-insert-menu button:is(:hover,:focus-visible){background:var(--tint);border-color:var(--selection-border)}
 .paper-insert-points button:focus-visible{outline:2px solid var(--pin);outline-offset:2px}
+/* Five tools and five layouts share the same order and hit areas on paper. */
+.paper-insert-points .paper-insert-menu:has(.paper-column-choices){
+  width:min(390px,calc(100% - 12px));grid-template-columns:minmax(0,1fr)
+}
+.paper-choice-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(66px,100%),1fr));gap:4px}
+.paper-insert-points .paper-insert-menu .paper-choice-row button{
+  flex-direction:column;justify-content:center;gap:5px;text-align:center;
+  padding:6px 3px;border-radius:7px;font-size:12px;overflow-wrap:anywhere
+}
+.paper-column-choices:not(:first-child){border-top:1px solid var(--line);margin-top:4px;padding-top:8px}
+.column-summary{display:flex;align-items:center;gap:12px;font-size:13px;margin:0 5px 6px}
+.column-diagram{display:grid;width:100%;height:25px;gap:3px;color:var(--action)}
+.column-diagram>span{
+  min-width:0;border-radius:3px;background:color-mix(in srgb,currentColor 19%,transparent);
+  box-shadow:inset 0 0 0 1px currentColor
+}
+.column-diagram.wide{height:28px;flex:1;min-width:0;color:var(--selection-text);font-size:12px}
+.column-diagram.wide>span{
+  display:grid;place-items:center;white-space:nowrap;background:var(--selection);box-shadow:none
+}
+.paper-column-choices [data-preview] .column-diagram>span{background:currentColor}
 /* Reuse the 32px reserved by the empty lane, without changing print layout. */
 .definition-viewport:has(>.paper-insert-points .local[data-empty]) #paper [data-body-column][data-empty]::after{
   color:transparent

@@ -22,12 +22,13 @@ type PlacementNotice = {
 type Hooks = {
   paperEnabled: () => boolean;
   layoutLabel?: () => string;
+  layoutPresets: () => HTMLSelectElement | undefined;
   enabled: () => boolean;
   start: () => boolean;
   textTarget: (key: string) => { ref: Ref; childIds: readonly string[] } | undefined;
   columnTarget: (key: string) => ColumnTarget;
   blockTarget: (key: string, tool: BlockTool|'text-block', position?: Position) => Ref | undefined;
-  placeBlock: (tool: BlockTool|'text-block', at: Ref, position?: Position) => void;
+  placeBlock: (tool: BlockTool|'text-block', at: Ref, position?: Position, weights?: number[]) => void;
   place: (change: Change) => void;
   feedback?: (tool?: Tool, at?: Ref, position?: Position['side'], anchor?: string, ownerKey?: string) => void;
 };
@@ -53,6 +54,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
   let point: { x: number; y: number } | undefined;
   const points=mountInsertPoints(paper,{
     enabled:hooks.paperEnabled,
+    layoutPresets:hooks.layoutPresets,
     label:tool=>tool==='two-columns'&&hooks.layoutLabel?hooks.layoutLabel():labels[tool],
     allowed({key,owner,position},tool){
       if(tool==='column')return 'at' in hooks.columnTarget(key);
@@ -64,7 +66,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
       }
       return !!hooks.blockTarget(key,tool==='text'?'text-block':tool,position);
     },
-    commit({owner,key,position,edge},tool,menu){
+    commit({owner,key,position,edge},tool,menu,weights){
       if(!hooks.paperEnabled()||!paper.contains(owner))return;
       if(menu&&!hooks.start())return;
       if(!menu&&(!hooks.enabled()||mode?.tool!==tool))return;
@@ -78,7 +80,7 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
       if(!at)return;
       setMode();
       viewport.focus({preventScroll:true});
-      hooks.placeBlock(type,at,position);
+      hooks.placeBlock(type,at,position,weights);
     }
   });
 
@@ -376,5 +378,5 @@ export function mountCellAdd(paper: HTMLElement, panel: HTMLElement, tiles: Reco
   const visibility = new MutationObserver(() => { if (mode && !hooks.enabled()) setMode(); else points.schedule(); });
   visibility.observe(paper, { attributeFilter: ['hidden'] });
   visibility.observe(panel, { attributeFilter: ['inert', 'hidden'] });
-  return { cancel: () => setMode(), refreshGuide, refreshPoints:points.schedule, refreshColumns:points.refreshColumns };
+  return { cancel: () => setMode(), refreshGuide, openLayouts:points.openLayouts, refreshPoints:points.schedule, refreshColumns:points.refreshColumns };
 }

@@ -1343,6 +1343,7 @@ body.paper-authoring #editor .definition-viewport{width:100%;box-sizing:border-b
 .cell-add-palette>button[draggable=false] .add-text-grip{touch-action:none}
 #body-column-options:not([hidden]){display:block;margin-bottom:5px;font-size:12px;color:var(--muted)}
 #body-column-options select{width:100%;margin-top:4px;padding:6px 8px;font:inherit;color:var(--ink);background:white;border:1px solid var(--line);border-radius:7px}
+#body-column-options .column-diagram{margin-top:4px}
 #paper [data-body-column]{position:relative;min-height:32px}
 #paper.show-guides [data-body-column]{outline:1px dashed var(--paper-guide);outline-offset:-1px}
 #paper [data-body-column][data-empty]::after{display:block;content:attr(data-empty);font:12px/32px system-ui;color:var(--muted);text-align:center;pointer-events:none;background:rgba(62,91,203,.04)}

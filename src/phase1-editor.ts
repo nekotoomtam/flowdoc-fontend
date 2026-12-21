@@ -3,6 +3,7 @@ import {installMeasuredPaper} from './editor-measured-paper';
 import {inTextRun,paperContainer,paperScopes} from './editor-paper-targets';
 import {windowedCellKeys} from './editor-cell-selection';
 import {mountCellAdd} from './editor-cell-add';
+import {columnDiagram,columnPreset} from './editor-column-choices';
 import {captureDockOrigin,paperToolFrame,resetDockOrigin} from './editor-paper-dock';
 import {copyableRowContent,canDuplicatePlainRow,plainBodyTable,cellTextChildIds,linkedColumnIssue,linkedGridFor,tableColumnInsertProblem} from './editor-structure';
 import {closeEditorEmbedSession,editorEmbedSession,fetchEditorEmbed} from './editor-embed-session';
@@ -1641,8 +1642,15 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   if(!formatWorkspace)body.dataset.addOwner=refKey(root.ref);
   if(root.sectionRef.current.source.kind==='blank'){
     const empty=element('div');empty.className='empty-authoring-paper';
-    const layoutButton=button('+ '+(nativeLayout(root.sectionRef.current)?layoutLabel():'ตารางไร้เส้น 50/50'),()=>tryStage(layoutChange(root)));
-    if(nativeLayout(root.sectionRef.current))layoutButton.dataset.addLayout='';
+    const native=nativeLayout(root.sectionRef.current);
+    const layoutButton=button('+ ตารางไร้เส้น 50/50',()=>{
+      if(native&&cellAdd&&!compactWorkbench.matches)cellAdd.openLayouts(layoutButton,body);
+      else tryStage(layoutChange(root));
+    });
+    if(native){
+      layoutButton.dataset.addLayout='';
+      updateLayoutShortcut(layoutButton);
+    }
     empty.append(element('strong','กระดาษเปล่า'),element('p','เริ่มจากข้อความ แบ่งหน้าซ้ายขวา หรือจัดข้อมูลเป็นตาราง'),
       button('+ เพิ่มข้อความ',()=>tryStage({kind:'node',at:root.ref,type:'text-block'})),
       layoutButton,
@@ -3106,14 +3114,30 @@ const bodyLane=(item:Outline)=>item.type==='column'&&!item.ref.band&&!item.ref.f
 function layoutLabel(){
   return bodyColumnsEnabled?bodyPreset.selectedOptions[0].textContent!:'ตารางไร้เส้น 50/50';
 }
-function layoutChange(owner:Outline,position?:{anchor:string;side:'before'|'after'}):Change {
+function layoutChange(owner:Outline,position?:{anchor:string;side:'before'|'after'},weights?:number[]):Change {
   return nativeLayout(owner.sectionRef.current)
-    ?{kind:'node',at:owner.ref,type:'columns',layoutWeights:bodyPreset.value.split(',').map(Number),position}
+    ?{kind:'node',at:owner.ref,type:'columns',layoutWeights:weights??columnPreset(bodyPreset.value).weights,position}
     :{kind:'node',at:owner.ref,type:'table',tablePreset:'two-columns',position};
+}
+function updateLayoutShortcut(quick=paper.querySelector<HTMLButtonElement>('[data-add-layout]')){
+  if(!quick)return;
+  if(cellAdd&&!compactWorkbench.matches){
+    quick.textContent='+ เลือกคอลัมน์ ▾';
+    quick.setAttribute('aria-expanded','false');
+  }else{
+    quick.textContent='+ '+layoutLabel();
+    quick.removeAttribute('aria-expanded');
+  }
+}
+compactWorkbench.addEventListener('change',()=>updateLayoutShortcut());
+function showColumnPreset(){
+  q('body-column-options').querySelector('.column-diagram')?.remove();
+  if(bodyColumnsEnabled)bodyPreset.after(columnDiagram(columnPreset(bodyPreset.value),true));
 }
 function showBodyColumns(enabled:boolean){
   bodyColumnsEnabled=enabled;
   q('body-column-options').hidden=!enabled;
+  showColumnPreset();
   const caption=q('add-two-columns').children[1];
   caption.replaceChildren(enabled?'เพิ่มคอลัมน์':'แบ่งสองฝั่ง',
     element('small',enabled?'วางเนื้อหาแยกกันในแต่ละคอลัมน์':'ตารางไร้เส้น 50/50'));
@@ -3122,9 +3146,9 @@ function showBodyColumns(enabled:boolean){
   for(const id of ['add-cell-text','add-image','add-line','add-two-columns'])q(id).draggable=!enabled;
 }
 bodyPreset.addEventListener('change',()=>{
+  showColumnPreset();
   cellAdd?.cancel();
-  const quick=paper.querySelector<HTMLElement>('[data-add-layout]');
-  if(quick)quick.textContent='+ '+layoutLabel();
+  updateLayoutShortcut();
 });
 let cellRulesEnabled=!!document.querySelector('meta[name="flowdoc-cell-rules"]');
 let workingPreviewEnabled=!!document.querySelector('meta[name="flowdoc-working-preview"]');
@@ -5042,6 +5066,7 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
     return true;
   },
   layoutLabel,
+  layoutPresets:()=>bodyColumnsEnabled?bodyPreset:undefined,
   textTarget(key){
     const item=outlines.get(key),ref=item?.ref;
     if(ref&&item&&bodyLane(item))return {ref,childIds:item.children.map(child=>child.id)};
@@ -5082,11 +5107,11 @@ cellAdd=paperAuthoring?mountCellAdd(paper,editorAddPanel,{
     }
     return owner.ref;
   },
-  placeBlock(type,at,position){
+  placeBlock(type,at,position,weights){
     const owner=outlines.get(refKey(at));
     if(!owner)return;
     if(type==='image')addNodeAt(owner,type,position);
-    else if(type==='two-columns')tryStage(layoutChange(owner,position));
+    else if(type==='two-columns')tryStage(layoutChange(owner,position,weights));
     else tryStage({kind:'node',at,type,position});
   },
   place:tryStage,

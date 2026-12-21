@@ -1,4 +1,5 @@
 import './editor-insert-points.css';
+import {columnChoices} from './editor-column-choices';
 import {mountTableInsert} from './editor-table-insert';
 
 export type Position={anchor:string;side:'before'|'after'};
@@ -8,7 +9,8 @@ type Mode={tool:InsertTool;method:'pick'|'drag'};
 type Hooks={
   enabled:()=>boolean;
   allowed:(spot:Spot,tool:InsertTool)=>boolean;
-  commit:(spot:Spot,tool:InsertTool,fromMenu:boolean)=>void;
+  commit:(spot:Spot,tool:InsertTool,fromMenu:boolean,weights?:number[])=>void;
+  layoutPresets:()=>HTMLSelectElement|undefined;
   label:(tool:InsertTool)=>string;
 };
 const choices:InsertTool[]=['text','image','line','two-columns','table','page-break'];
@@ -93,7 +95,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
   };
   let slots=new Map<string,Slot>(),resized:HTMLTableElement|undefined;
   let menuOwner:HTMLElement|undefined,deferred=false;
-  const inside=(node:EventTarget|null)=>node instanceof Node&&layer.contains(node);
+  const inside=(node:EventTarget|null)=>node instanceof Node&&(layer.contains(node)||trigger?.contains(node));
   function close(restore=false){
     const prior=trigger;trigger=undefined;
     menuOwner=undefined;
@@ -103,36 +105,60 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     if(menu.firstChild)menu.replaceChildren();
     if(restore&&prior?.isConnected)prior.focus({preventScroll:true});
   }
-  function open(button:HTMLButtonElement,spot:Spot,where:string,scope:string){
+  function openLayouts(button:HTMLButtonElement,owner:HTMLElement){
+    if(owner.dataset.addOwner)open(button,{owner,key:owner.dataset.addOwner},'ที่นี่','',true);
+  }
+  function open(button:HTMLButtonElement,spot:Spot,where:string,scope:string,layoutsOnly=false){
     if(trigger===button){close(true);return;}
     close();
     if(!spot.owner.isConnected||!hooks.enabled())return;
-    const options=localTools(scope,spot.owner.hasAttribute('data-body-column')).filter(k=>hooks.allowed(spot,k));
+    const tools:InsertTool[]=layoutsOnly?['two-columns']:localTools(scope,spot.owner.hasAttribute('data-body-column'));
+    const options=tools.filter(k=>hooks.allowed(spot,k));
     if(!options.length)return;
     trigger=button;menuOwner=spot.owner;button.setAttribute('aria-expanded','true');
-    const title=document.createElement('strong');title.textContent='เพิ่ม'+where;
-    menu.append(title);
+    if(!layoutsOnly){
+      const title=document.createElement('strong');title.textContent='เพิ่ม'+where;
+      menu.append(title);
+    }
+    const presets=options.includes('two-columns')&&hooks.layoutPresets();
+    const actions=presets&&!layoutsOnly?document.createElement('div'):menu;
+    if(actions!==menu){
+      actions.className='paper-choice-row';
+      menu.append(actions);
+    }
     for(const tool of options){
+      if(presets&&tool==='two-columns')continue;
       const entry=document.createElement('button');entry.type='button';
       const icon=document.createElement('span');icon.setAttribute('aria-hidden','true');icon.textContent=icons[tool];
       entry.append(icon,hooks.label(tool));
       entry.onclick=()=>{close();hooks.commit(spot,tool,true);};
-      menu.append(entry);
+      actions.append(entry);
     }
+    if(presets)menu.append(columnChoices(presets,weights=>{
+      close();hooks.commit(spot,'two-columns',true,weights);
+    }));
     menu.hidden=false;
     const rect=button.getBoundingClientRect(),base=layer.getBoundingClientRect();
     const pos=popupPosition({left:rect.left-base.left,top:rect.top-base.top,bottom:rect.bottom-base.top},
       menu.offsetWidth,menu.offsetHeight,base.width,base.height);
     menu.style.left=pos.left+'px';menu.style.top=pos.top+'px';
-    menu.querySelector('button')?.focus({preventScroll:true});
+    menu.querySelector<HTMLButtonElement>(layoutsOnly?'button[data-preview]':'button')?.focus({preventScroll:true});
   }
   menu.addEventListener('keydown',event=>{
     if(event.isComposing)return;
     const entries=Array.from(menu.querySelectorAll('button')),index=entries.indexOf(event.target as HTMLButtonElement);
-    const step=event.key==='ArrowDown'?2:event.key==='ArrowUp'?-2:event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
-    if(!step)return;
+    if(index<0||!['ArrowDown','ArrowUp','ArrowRight','ArrowLeft'].includes(event.key))return;
     event.preventDefault();event.stopPropagation();
-    entries[(index+entries.length+step)%entries.length]?.focus({preventScroll:true});
+    const forward=event.key==='ArrowDown'||event.key==='ArrowRight';
+    let step=forward?1:-1;
+    if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+      // Use the rendered track count so wrapping and compact nested menus work too.
+      const row=entries[index].parentElement!;
+      step*=getComputedStyle(row).gridTemplateColumns.split(' ').length;
+    }
+    const next=entries[(index+entries.length+step)%entries.length];
+    next.focus({preventScroll:true});
+    if(menu.scrollHeight>menu.clientHeight)next.scrollIntoView({block:'nearest'});
   });
   document.addEventListener('keydown',event=>{
     if(!trigger||event.key!=='Escape'||event.isComposing)return;
@@ -356,5 +382,5 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     }
   },true);
   viewport.addEventListener('pointerleave',()=>{showNear();tableInsert.clear();if(mode)highlight();});
-  return {inside,sync,schedule,clear,highlight,refreshColumns};
+  return {inside,sync,schedule,clear,highlight,refreshColumns,openLayouts};
 }

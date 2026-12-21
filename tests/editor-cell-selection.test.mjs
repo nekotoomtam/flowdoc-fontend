@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {build} from 'esbuild';
 const bundle=await build({stdin:{contents:[
-  "export {windowedCellKeys} from './src/editor-cell-selection.ts';",
+  "export {windowedCellKeys,adjacentCell} from './src/editor-cell-selection.ts';",
   "export {Schema} from 'prosemirror-model';",
   "export {EditorState,TextSelection} from 'prosemirror-state';"
 ].join('\n'),resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
-const {Schema,EditorState,TextSelection,windowedCellKeys}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+const {Schema,EditorState,TextSelection,windowedCellKeys,adjacentCell}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 const schema=new Schema({nodes:{doc:{content:'p'},p:{content:'inline*'},text:{group:'inline'},field:{inline:true,group:'inline'}},marks:{run:{attrs:{id:{}}}}});
 const text=schema.text('498',[schema.mark('run',{id:'price'})]);
 function viewFor(content){
@@ -37,4 +37,19 @@ test('leave composition, empty, read-only, field and mixed cells to the default 
     assert.equal(select(view,'a'),false);
     assert.equal(view.state,before);
   }
+});
+
+test('cell traversal wraps in both directions and stops at table boundaries',()=>{
+  const table={type:'table',children:[]};
+  const rows=[0,1].map(rowIndex=>({type:'table-row',parent:table,rowIndex,children:[]}));
+  table.children.push(...rows,{type:'repeat'});
+  for(const row of rows)row.children=[0,1].map(()=>({type:'table-cell',parent:row,children:[]}));
+  const [a,b,c,d]=rows.flatMap(r=>r.children);
+  assert.equal(adjacentCell(a,true),undefined);
+  assert.equal(adjacentCell(a,false),b);
+  assert.equal(adjacentCell(b,false),c);
+  assert.equal(adjacentCell(c,true),b);
+  assert.equal(adjacentCell(d,false),undefined);
+  table.children.reverse();
+  assert.equal(adjacentCell(d,false),a);
 });

@@ -810,6 +810,17 @@ body:not(.paper-authoring) #paper.show-guides .tag-slot.between-text{color:var(-
 #paper .tree-paper-line{--inline-pt:var(--sheet-pt);font-size:inherit!important;font-weight:inherit!important}
 #paper .tree-paper-line :is(.paper-paragraph-display,.ProseMirror){white-space:pre-wrap;overflow-wrap:break-word;min-height:1.4em;align-content:center}
 #paper .tree-paper-line p{font:inherit;color:inherit;line-height:inherit;margin:0;padding:0}
+/* A blank paragraph has only its caret break in both display and editing mode.
+   Keep hints outside document content, hit testing and line measurements. */
+@media screen{
+  body.paper-authoring #paper:not(.show-tag-values) .tree-paper-line:is(:hover,:focus-within) p:has(>br:only-child){
+    position:relative;cursor:text
+  }
+  body.paper-authoring #paper:not(.show-tag-values) .tree-paper-line:is(:hover,:focus-within) p:has(>br:only-child)::before{
+    content:"พิมพ์ข้อความ";position:absolute;inset-inline:0;pointer-events:none;user-select:none;
+    color:var(--muted);font-weight:400;font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+  }
+}
 #paper .definition-text>[hidden]{display:none!important}
 
 .node-tools.docked{position:relative;inset:auto!important;flex-wrap:wrap;max-width:100%;box-shadow:none}

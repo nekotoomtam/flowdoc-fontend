@@ -12,3 +12,18 @@ export const windowedCellKeys=keymap({
     return true;
   }
 });
+
+// Stay within the current table. At either end leave Tab to the browser.
+export function adjacentCell<T extends {type:string;children:T[];parent?:T;rowIndex?:number}>(cell:T,back:boolean):T|undefined{
+  const row=cell.parent,table=row?.parent;
+  if(cell.type!=='table-cell'||row?.type!=='table-row'||table?.type!=='table')return;
+  const col=row.children.indexOf(cell),step=back?-1:1;
+  if(col<0)return;
+  const sibling=row.children[col+step];
+  if(sibling?.type==='table-cell')return sibling;
+  const index=row.rowIndex!==undefined&&table.children[row.rowIndex]===row?row.rowIndex:table.children.indexOf(row);
+  if(index<0)return;
+  const next=table.children[index+step];
+  if(next?.type!=='table-row')return;
+  return back?next.children[next.children.length-1]:next.children.find(c=>c.type==='table-cell');
+}

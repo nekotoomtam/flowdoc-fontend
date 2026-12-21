@@ -177,7 +177,7 @@ function insertRoot(f:Fragment,id:string){
 }
 function text(def:Definition):DocNode{
   const textStyleId=Object.keys(def.styles)[0]??fail('เอกสารยังไม่มีสไตล์ข้อความ');
-  return {id:uid(),type:'text-block',role:{role:'paragraph'},props:{textStyleId},children:[{id:uid(),type:'text',text:'ข้อความใหม่'}]};
+  return {id:uid(),type:'text-block',role:{role:'paragraph'},props:{textStyleId},children:[]};
 }
 function makeFormat(def:Definition,areaId:string,name:string){
   const formats=def.areaFormats??={};
@@ -1646,7 +1646,7 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     const node:DocNode=change.type==='line'?{id:uid(),type:'line',props:{}}:text(def);
     if(change.type==='text-block'){
       if(!change.text?.trim())return fail('กรอกข้อความที่จะวาง');
-      node.children![0].text=change.text;
+      node.children=[{id:uid(),type:'text',text:change.text}];
     }
     fragment.nodes[node.id]=node;ids.push(node.id);
     selection={...change.at,nodeId:node.id,part:undefined};

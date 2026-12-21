@@ -1,7 +1,7 @@
 import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
 import {installMeasuredPaper} from './editor-measured-paper';
 import {inTextRun,paperContainer,paperScopes} from './editor-paper-targets';
-import {windowedCellKeys} from './editor-cell-selection';
+import {adjacentCell,windowedCellKeys} from './editor-cell-selection';
 import {mountCellAdd} from './editor-cell-add';
 import {propertyOrder,columnShares,type PropertyCommand} from './editor-property-actions';
 import {columnDiagram,columnPreset} from './editor-column-choices';
@@ -823,7 +823,16 @@ function activateParagraph(item:Outline,block:HTMLElement){
     const slant=inline.italic===undefined?(base?.font?.style??'normal'):inline.italic?'italic':'normal';
     return available.some(face=>face.weight===weight&&face.style===slant);
   },baseFamily:familyKey(item.node!.props?.textStyleId),baseColor:style?.color,baseUnderline:style?.underline},syncFieldSelection);
+  line.view.dom.setAttribute('aria-placeholder','พิมพ์ข้อความ');
   if(block.closest('table[data-windowed]'))line.view.setProps({plugins:[windowedCellKeys]});
+  if(paperAuthoring&&item.parent?.type==='table-cell')host.addEventListener('keydown',event=>{
+    if(event.key!=='Tab'||event.defaultPrevented||event.ctrlKey||event.altKey||event.metaKey||
+       event.isComposing||line.view.composing||!line.view.editable||liveLine!==line)return;
+    const cell=outlines.get(refKey(item.ref))?.parent;
+    if(!cell)return;
+    const next=adjacentCell(cell,event.shiftKey);
+    if(next&&focusPaperParagraph(singleParagraph(next)))event.preventDefault();
+  });
   liveLine=line;
   let stagedDoc=line.view.state.doc;
   // Keep the native composition range attached until the editor has received the committed word.
@@ -2661,6 +2670,7 @@ function stage(change:Change,recordUndo=true){
     if(recordUndo&&history.length)history[history.length-1].insertedTable=result.selection;
     focusTableStart(result.selection);
   }
+  if(change.kind==='node'&&change.type==='text-block')focusPaperParagraph(outlines.get(refKey(result.selection)));
   if(change.kind==='table-insert-column')focusPlacedCell();
   if(change.kind==='duplicate-row'&&selection){
     status.textContent='เพิ่มสำเนาใต้แถวเดิมแล้ว · เลือก '+selection.label+' · ย้อนกลับได้';
@@ -2673,17 +2683,20 @@ function focusTableStart(ref:Ref){
   const table=outlines.get(refKey(ref));
   const cell=table?.children.find(child=>child.type==='table-row')?.children.find(child=>child.type==='table-cell');
   const paragraph=cell?.children.find(child=>child.type==='text-block');
-  const literal=paragraph?.children.find(child=>child.inline?.type==='text');
-  const control=literal&&paperNodes.get(literal);
-  if(!paragraph||!literal||!control){focusPlacedCell();return;}
-  scrollWithin(paperViewport,control);
-  pickPaperItem(literal,control);
-  // Replace only the fresh cell's starter text. Selecting it is not an edit.
-  if(liveLine&&liveRef&&refKey(liveRef)===refKey(paragraph.ref)){
-    const {view}=liveLine;
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,1,view.state.doc.content.size-1)));
-    view.focus();
-  }else if(literalEdit?.control===control)window.getSelection()?.selectAllChildren(control);
+  if(!focusPaperParagraph(paragraph))focusPlacedCell();
+}
+function focusPaperParagraph(paragraph?:Outline){
+  if(!paragraph||!paperAuthoring||!canUsePaperCommands()||sampleView||!editableParagraph(paragraph))return false;
+  paperWindows?.ensure(paragraph);
+  const block=paperNodes.get(paragraph)?.closest<HTMLElement>('.definition-text');
+  if(!block?.isConnected||!block.querySelector('.paper-paragraph-display'))return false;
+  scrollWithin(paperViewport,block);
+  activateParagraph(paragraph,block);
+  const view=liveLine?.view;
+  if(!view||!block.contains(view.dom))return false;
+  view.focus();
+  view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
+  return true;
 }
 function focusPlacedCell(){
   const control=selection&&paperNodes.get(selection);
@@ -4290,6 +4303,8 @@ function showActions(item:Outline){
   if(item.type==='text-block'){
     const editable=item.children.filter(child=>child.inline?.type==='text');
     if(editable.length===1)add('แก้ข้อความ',()=>openInlineEditor(editable[0]),'edit','text');
+    else if(paperAuthoring&&!sampleView&&!item.children.length&&editableParagraph(item))
+      add('แก้ข้อความ',()=>focusPaperParagraph(item),'edit','text');
   }
   const plainRows=item.type==='table'&&(!!windowGrid(draft.definition,at)||canAddPlainRows(draft.definition,at));
   if(item.type==='table'&&!plainRows&&creationMode()&&at.formatId){
@@ -5207,18 +5222,10 @@ const laneScope=scopeButton('เลือกคอลัมน์'),groupScope=s
 function singleParagraph(item?:Outline){
   if(item?.type!=='table-cell'&&item?.type!=='column')return;
   const child=item.children.length===1?item.children[0]:undefined;
-  if(child?.type==='text-block'&&editableParagraph(child)&&child.children.some(p=>p.inline?.type==='text'))return child;
+  if(child?.type==='text-block'&&editableParagraph(child)&&(!child.children.length||child.children.some(p=>p.inline?.type==='text')))return child;
 }
 const editInside=button('แก้ข้อความ',()=>{
-  const paragraph=singleParagraph(selection);
-  const block=paragraph&&paperNodes.get(paragraph)?.closest<HTMLElement>('.definition-text');
-  if(!paragraph||!block||!canUsePaperCommands()||!finishPaperLiteral(true))return;
-  activateParagraph(paragraph,block);
-  const view=liveLine?.view;
-  if(view&&block.contains(view.dom)){
-    view.focus();
-    view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
-  }
+  if(finishPaperLiteral(true))focusPaperParagraph(singleParagraph(selection));
 });
 editInside.hidden=true;
 editInside.className='paper-edit-inside';
@@ -5508,7 +5515,8 @@ function editColumn(item:Outline){
   const weight=columns[index].weight??1;
   const addContent=(target:Ref,type:'text-block'|'line')=>{
     columnMenu.hidden=true;columnEdit.setAttribute('aria-expanded','false');
-    if(type==='line')tryStage({kind:'column-content',at:target,type});
+    if(!target.band)tryStage({kind:'node',at:target,type});
+    else if(type==='line')tryStage({kind:'column-content',at:target,type});
     else ask('ใส่ข้อความในคอลัมน์ '+(Number(target.part!.slice(7))+1),[{key:'text',label:'ข้อความ'}],
       values=>stage({kind:'column-content',at:target,type,text:values.text}));
   };

@@ -16,7 +16,7 @@ function grid(n=3){
   const {definition:def,selection:ref}=applyStructureChange(blank(),table(n,2));
   const {nodes}=def.sections[0].source.fragment,tab=nodes[ref.nodeId];
   const rows=tab.rowIds.map(id=>nodes[id].cellIds.map(cid=>nodes[cid]));
-  for(const cell of rows.flat())nodes[cell.childIds[0]].children[0].text='A';
+  for(const cell of rows.flat())nodes[cell.childIds[0]].children=[{id:cell.id+'-text',type:'text',text:'A'}];
   const run=(action,percent)=>applyStructureChange(def,{kind:'paper-table',action,at:ref,percent});
   const widths=result=>result.definition.sections[0].source.fragment.nodes[tab.id].columns.map(c=>lengthInPoints(c.width));
   return {def,ref,nodes,tab,rows,run,widths};

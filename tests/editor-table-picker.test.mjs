@@ -28,13 +28,17 @@ test('insertion is one immutable change with complete rows, equal widths and dis
     assert.deepEqual(start.definition,snapshot);
     const {nodes,rootIds}=result.definition.sections[0].source.fragment;
     assert.deepEqual(rootIds,[result.selection.nodeId,start.selection.nodeId]);
+    assert.deepEqual(nodes[start.selection.nodeId].children,[]);
     const node=nodes[rootIds[0]];
     assert.deepEqual(node.columns.map(c=>c.width),Array(columns).fill(pt(540/columns)));
     assert.equal(node.rowIds.length,rows);
     const cells=node.rowIds.flatMap(id=>nodes[id].cellIds);
     assert.equal(new Set(cells).size,columns*rows);
     assert.equal(new Set(cells.map(id=>nodes[id].childIds[0])).size,columns*rows);
-    cells.forEach((id,i)=>assert.equal(nodes[id].props.columnIndex,i%columns));
+    cells.forEach((id,i)=>{
+      assert.equal(nodes[id].props.columnIndex,i%columns);
+      assert.deepEqual(nodes[nodes[id].childIds[0]].children,[]);
+    });
   }
 });
 test('effective page layout, landscape and band offsets determine the available space',()=>{
@@ -54,4 +58,23 @@ test('reject invalid, too narrow or excessive dimensions before constructing any
   }
   assert.equal(tableSizeIssue({columns:5,rows:100},540),undefined);
   assert.ok(tableSizeIssue({columns:2,rows:2},16));
+});
+
+test('new paragraphs contain no hint and user literals survive further insertions',()=>{
+  const layout=applyStructureChange(blank(),{kind:'node',type:'columns',at,layoutWeights:[60,40]});
+  const left=layout.selection,right={...left,part:'column:1'};
+  const title=applyStructureChange(layout.definition,{kind:'column-content',at:left,type:'text-block',text:'ข้อความใหม่'});
+  const grid=applyStructureChange(title.definition,{...table(2,2),at:right});
+  const more=applyStructureChange(grid.definition,{kind:'node',at:grid.selection,type:'table-row'});
+  const {nodes}=more.definition.sections[0].source.fragment;
+  assert.equal(nodes[title.selection.nodeId].children[0].text,'ข้อความใหม่');
+  const lines=Object.values(nodes).filter(n=>n.type==='text-block'&&n.id!==title.selection.nodeId);
+  assert.equal(lines.length,6);
+  for(const p of lines)assert.deepEqual(p.children,[]);
+  const location={...at,nodeId:lines[0].id};
+  const parts=[{type:'text',id:'user-text',text:'พิมพ์ข้อความ'}];
+  const typed=applyStructureChange(more.definition,{kind:'paragraph-parts',at:location,parts});
+  const cleared=applyStructureChange(typed.definition,{kind:'paragraph-parts',at:location,parts:[]});
+  assert.deepEqual(typed.definition.sections[0].source.fragment.nodes[location.nodeId].children,parts);
+  assert.deepEqual(cleared.definition.sections[0].source.fragment.nodes[location.nodeId].children,[]);
 });

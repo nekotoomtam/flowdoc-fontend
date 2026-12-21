@@ -10,6 +10,8 @@ import {copyableRowContent,canDuplicatePlainRow,plainBodyTable,cellTextChildIds,
 import {closeEditorEmbedSession,editorEmbedSession,fetchEditorEmbed} from './editor-embed-session';
 import {reviewSubmissionStatus,type ReviewSubmission} from './editor-review-submissions';
 import {installInkPicker} from './ink-picker';
+import {checkFonts,faceLabel,fixRun,fixStyle,inlineFace,matchesFace,type FontOption,type FontReadiness} from './editor-font-preflight';
+import {explainWeight,fontNotice} from './font-notice';
 import {installTemplateStyles} from './template-styles';
 import {TextSelection} from 'prosemirror-state';
 import {displayParagraphPart,mountWordParagraph} from './editor-word-paragraph';
@@ -58,7 +60,7 @@ import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructur
 import {frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
-type Draft = {sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
+type Draft = {fontReadiness?:FontReadiness;sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;sectionRef:{current:Section;canEditContent:()=>boolean};format?:Format;children:Outline[];parent?:Outline;rowIndex?:number;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
 type DrawPage = {
@@ -754,10 +756,10 @@ function activateParagraph(item:Outline,block:HTMLElement){
   const mixed=new Option('ผสม','~mixed');mixed.disabled=mixed.hidden=true;family.add(mixed);
   for(const [id,name] of families)family.add(new Option(name,id));
   q('tag-family-label').hidden=families.size<2;
-  const faces=new Map<string,FontOption['faces']>();
+  const faces=new Map<string,FontOption>();
   if(families.size)void listFonts().then(fonts=>{
     for(const font of fonts){
-      faces.set(font.releaseId,font.faces);
+      faces.set(font.releaseId,font);
       fontNames.set(font.releaseId,font.familyName);
       const name='--release-'+CSS.escape(font.releaseId),family='"'+CSS.escape(font.familyName)+'"';
       if(document.documentElement.style.getPropertyValue(name)!==family){
@@ -772,7 +774,7 @@ function activateParagraph(item:Outline,block:HTMLElement){
     if(liveHost===host)liveLine?.sync();
   });
   q('tag-ink').hidden=underline.hidden=false;
-  restoreTools=()=>{bold.hidden=false;family.onchange=null;q('tag-family-label').hidden=true;q('tag-palette').hidePopover();q('tag-ink').hidden=underline.hidden=true;color.onchange=underline.onclick=underline.onmousedown=null;[bold.onclick,bold.onmousedown,tagSize.onchange,tagSize.onkeydown]=old;};
+  restoreTools=()=>{bold.hidden=false;bold.removeAttribute('data-face-missing');bold.title='ตัวหนา';family.onchange=null;q('tag-family-label').hidden=true;q('tag-palette').hidePopover();q('tag-ink').hidden=underline.hidden=true;color.onchange=underline.onclick=underline.onmousedown=null;[bold.onclick,bold.onmousedown,tagSize.onchange,tagSize.onkeydown]=old;};
   const style=draft.definition.styles[item.node!.props?.textStyleId??''] as {fontSize?:Length;font?:{weight:number};fontWeight?:string;color?:string;underline?:boolean}|undefined;
   const fields=variableScopes(item).flatMap(s=>Object.entries(s.schema.fields).filter(([,f])=>['number','string','date'].includes(f.type)).map(([key])=>({key,scope:s.scope})));
   if(creationMode()){
@@ -813,15 +815,16 @@ function activateParagraph(item:Outline,block:HTMLElement){
       window.getSelection()?.setBaseAndExtent(anchor.node,anchor.offset,head.node,head.offset);
     }
   }
+  const baseFace=(style as {font?:{weight:number;style:string}}|undefined)?.font??{weight:400,style:'normal'};
   const line=mountWordParagraph(host,bold,tagSize,item.node!.children!,fields,(style?.font?.weight??0)>=700||style?.fontWeight==='bold',style?.fontSize?lengthInPoints(style.fontSize):16,stageParagraph,{color,underline,family,supportsFace:(key,inline)=>{
     if(!key)return true;
     const release=(draft.definition.styles[key] as FamilyStyle|undefined)?.font?.releaseId;
     const available=release&&faces.get(release);
     if(!available)return false;
-    const base=style as {font?:{weight?:number;style?:string}}|undefined;
-    const weight=inline.bold===undefined?(base?.font?.weight??400):inline.bold?700:400;
-    const slant=inline.italic===undefined?(base?.font?.style??'normal'):inline.italic?'italic':'normal';
-    return available.some(face=>face.weight===weight&&face.style===slant);
+    return matchesFace(available.faces,inlineFace(baseFace,inline));
+  },explainFace:(key,inline)=>{
+    const release=(draft.definition.styles[key??''] as FamilyStyle|undefined)?.font?.releaseId;
+    explainWeight(release?faces.get(release):undefined,inlineFace(baseFace,inline));
   },baseFamily:familyKey(item.node!.props?.textStyleId),baseColor:style?.color,baseUnderline:style?.underline},syncFieldSelection);
   line.view.dom.setAttribute('aria-placeholder','พิมพ์ข้อความ');
   if(block.closest('table[data-windowed]'))line.view.setProps({plugins:[windowedCellKeys]});
@@ -3147,7 +3150,6 @@ const refreshStylePanel=installTemplateStyles({
   apply:styles=>{if(selection)stageDefinition(applyPart(draft.definition,selection.ref,'styles',styles),selection.ref,'shared-style');},
   fonts:()=>listFonts()
 });
-type FontOption={releaseId:string;familyName:string;version:number;faces:{weight:number;style:string}[]};
 let bodyColumnsEnabled=false,tablePositionEnabled=false,columnTablesEnabled=false;
 const bodyPreset=q<HTMLSelectElement>('body-column-preset');
 const nativeLayout=(section:Section)=>bodyColumnsEnabled&&section.role!=='cover';
@@ -3207,6 +3209,7 @@ function listFonts(){
       showBodyColumns(response.headers.get('X-FlowDoc-Body-Columns')==='1');
     }
     const body=await response.json();
+    if(!Array.isArray(body?.value?.releases))throw Error('เปิดคลังฟอนต์ไม่ได้');
     return body.value.releases as FontOption[];
   }).catch(()=>{fontCatalog=undefined;return [];});
 }
@@ -6388,9 +6391,9 @@ async function saveStructure(returnAfterSave?:TrialReturn){
     }
   }
 }
-saveDraft.addEventListener('click',()=>void saveStructure());
+saveDraft.addEventListener('click',()=>void checkPaperFonts(()=>void saveStructure(),true));
 saveAndReturnPreview.addEventListener('click',()=>{
-  if(!saveAndReturnPreview.disabled&&pendingTrialReturn?.destination)void saveStructure(pendingTrialReturn);
+  if(!saveAndReturnPreview.disabled&&pendingTrialReturn?.destination)void checkPaperFonts(()=>void saveStructure(pendingTrialReturn),true);
 });
 function firstTable(data:Draft){
   const fragment=data.definition.sections[0]?.source.fragment;
@@ -8679,7 +8682,7 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
           response.status===429?'Engine กำลังจัดหน้าอีกชุด ลองใหม่เมื่อพร้อม':
           data.error==='invalid_image'?'เปิดภาพไม่ได้ กรุณาเลือกไฟล์ PNG หรือ JPEG ที่ถูกต้อง':
           data.error==='resume_preview_disabled'?'แล็บนี้ยังไม่ได้เปิดการจัดหน้าต่อจากจุดพัก':
-          data.error==='font_not_ready'?'ฟอนต์ของโครงยังใช้จัดหน้าไม่ได้':
+          data.error==='font_not_ready'?'ยังโหลดฟอนต์สำหรับจัดหน้าไม่ได้ · กลับไปแก้โครงแล้วตรวจฟอนต์ในสไตล์ หากยังพบปัญหาให้ผู้ดูแลตรวจไฟล์ฟอนต์':
           readerPreview&&response.status>=500?'ระบบจัดหน้า Preview ยังไม่พร้อม กรุณาลองจัดหน้าใหม่':
           knownBandOverflow?previewOverflowMessage:
           layoutIssue?.reason==='group-label-does-not-fit'?'ป้ายหัวกลุ่มข้อมูลวางในพื้นที่ที่กำหนดไม่พอ · ตรวจขนาดป้ายและพื้นที่ของกลุ่ม':
@@ -9268,7 +9271,59 @@ watchPreviewIntent(workbar,previewTab,()=>{
   previewPreload.onIntent(()=>canOpenPreviewRows(session)?newOpeningWorker():undefined,
     isSaving?undefined:session.page.draft);
 });
-previewTab.addEventListener('click',()=>changeMode('preview'));
+// Only check a complete editable draft on an explicit action. Never inspect row placeholders.
+async function checkPaperFonts(next:()=>void,saving=false){
+  if(!draft||!paperAuthoring||showingPreview||draft.readOnly||paged||pendingSave||compactPreviewOnly()||
+    !Object.values(draft.definition.styles).some(style=>(style as FamilyStyle).font)){
+    next();return;
+  }
+  if(!finishPaperLiteral(true)||liveLine?.view.composing)return;
+  const source=draft.definition;
+  const current=()=>draft.definition===source&&canUsePaperCommands()&&!readLost&&!isLoading&&!pendingSave&&
+    !compactPreviewOnly()&&!editorSession&&!paged&&!(saving?saveDraft:previewTab).disabled;
+  // A catalog outage must never prevent saving a work in progress.
+  if(saving&&!fontCatalog){next();return;}
+  const fonts=await listFonts();
+  if(!current()||document.querySelector('dialog[open]'))return;
+  const problem=fonts.length?checkFonts(source.styles,outlines.values(),fonts,source===savedDefinition?draft.fontReadiness:undefined):undefined;
+  const unavailable=source===savedDefinition&&draft.fontReadiness?.status==='incomplete';
+  if(!problem&&(saving||fonts.length&&!unavailable)){next();return;}
+  const first=problem?.first;
+  const item=first&&outlines.get(refKey(first.at));
+  const snippet=item&&(first?.index===undefined?item.label:item.children[first.index]?.label);
+  const visit=()=>{
+    if(!item||!current())return;
+    closePaperParagraph();
+    select(item,true);
+    if(!focusPaperParagraph(item)||!liveLine)return;
+    const view=liveLine.view,index=first?.index;
+    const from=index===undefined?1:paragraphPartPosition(item,index,0);
+    const to=index===undefined?view.state.doc.content.size-1:paragraphPartPosition(item,index+1,0);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,from,to)).scrollIntoView());
+  };
+  fontNotice({
+    fonts,problem,unavailable,location:item?.parent&&outlinePath(item.parent),
+    sample:snippet&&snippet.slice(0,80)+(snippet.length>80?'…':''),
+    visit:item?visit:undefined,
+    retry:()=>{if(current()){fontCatalog=undefined;void checkPaperFonts(next,saving);}},
+    save:saving?()=>{if(current())void saveStructure();}:undefined,
+    proceed:!saving&&(!problem||problem.uncertain)?()=>{if(current())next();}:undefined,
+    repair:(font,face)=>{
+      if(!problem||!current())return;
+      closePaperParagraph();
+      const at=item?.ref??selection?.ref??roots[0]?.ref;
+      if(!at)return;
+      if(problem.styleId){
+        const styles=fixStyle(source.styles,problem.styleId,font,face);
+        stageDefinition(applyPart(source,at,'styles',styles),at,'shared-style');
+      }else if(first?.index!==undefined&&item?.node?.children){
+        stage({kind:'paragraph-parts',at,parts:fixRun(item.node.children,first.index,face)});
+      }else return;
+      status.textContent='เปลี่ยนเป็น '+font.familyName+' '+faceLabel(face)+' แล้ว · '+(workingPreview()?'กด Preview เพื่อตรวจอีกครั้ง':'กดบันทึกร่างแล้วเปิด Preview อีกครั้ง');
+    }
+  });
+}
+previewTab.addEventListener('click',()=>void checkPaperFonts(()=>changeMode('preview')));
 defineTab.addEventListener('click',()=>changeMode('define'));
 previous.addEventListener('click',()=>void goPage(pageIndex-1));
 next.addEventListener('click',()=>void goPage(pageIndex+1));

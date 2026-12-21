@@ -196,7 +196,8 @@ async function mountCatalog(){
     const response=await fetch('/api/workspaces');
     if(response.status===401){location.replace('/');return;}
     if(!response.ok)throw Error('Workspaces unavailable');
-    const {items:spaces}=await response.json();
+    const workspaceData=await response.json();
+    const {items:spaces}=workspaceData;
     const company=workspaceKey();
     if(company&&!spaces.some(item=>item.company===company)){
       workspaceReceipt(user.login,null,'unavailable');
@@ -207,7 +208,7 @@ async function mountCatalog(){
     const start=document.querySelector('#catalog-start');
     if(new URLSearchParams(location.search).has('manage')){
       if(start)start.querySelector('p').textContent='กำลังเปิดหน้าพื้นที่ทำงาน…';
-      await mountInvitations(spaces,settings,user.login);
+      await mountInvitations(workspaceData,settings,user.login);
       start?.remove();
       document.querySelector('#workspace-view-title')?.focus({preventScroll:true});
     }else{
@@ -215,13 +216,13 @@ async function mountCatalog(){
         start.querySelector('p').textContent='กำลังเปิดรายละเอียดโครงเอกสาร…';
         window.addEventListener('flowdoc:library-route-ready',()=>start.remove(),{once:true});
       }else start?.remove();
-      await mountInvitations(spaces,settings,user.login);
+      await mountInvitations(workspaceData,settings,user.login);
     }
   }
 }
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 
-async function mountInvitations(spaces,settings,login){
+async function mountInvitations({items:spaces,assignedTagsCustomer},settings,login){
   const header=document.querySelector('.topbar');
   const picker=document.querySelector('.current-workspace');
   const dialog=document.createElement('dialog');
@@ -431,17 +432,12 @@ async function mountInvitations(spaces,settings,login){
       title.textContent=label;content.replaceChildren();status.textContent='';
     }
     const send=(control,url,method,body,onConflict)=>sendRequest(control,url,method,body,status,onConflict);
-    {
-      const delegated=await fetch('/management/assigned-tags').catch(()=>null);
-      if(delegated?.ok){
-        const {customer}=await delegated.json();
-        if(customer===company||!company){
-          addView('team','แท็กที่ทีมมอบ',async()=>{
-            const {showTeamTags}=await import('/team-tag-removal.js');
-            await showTeamTags({open,content,status,button,displayName:workspaceLabel(spaces,customer)});
-          });
-        }
-      }
+    if(typeof assignedTagsCustomer==='string' && assignedTagsCustomer && (!company||company===assignedTagsCustomer)){
+      addView('team','แท็กที่ทีมมอบ',async()=>{
+        const {showTeamTags}=await import('/team-tag-removal.js');
+        await showTeamTags({open,content,status,button,expectedCustomer:assignedTagsCustomer,
+          displayName:workspaceLabel(spaces,assignedTagsCustomer)});
+      });
     }
     const label='สมาชิกและคำเชิญ';
     let workspaceActive=true;
@@ -1434,7 +1430,7 @@ async function mountInvitations(spaces,settings,login){
     }
   }
   await showNavigation();
-  const initialAccess=JSON.stringify([spaces,management]);
+  const initialAccess=JSON.stringify([spaces,management,assignedTagsCustomer]);
   let checkingAccess=false;
   async function refreshAccess(){
     if(document.hidden||checkingAccess)return;
@@ -1446,7 +1442,7 @@ async function mountInvitations(spaces,settings,login){
       ]);
       if(spacesReply.status===401||managementReply.status===401){location.replace('/');return;}
       if(!spacesReply.ok||!managementReply.ok)return;
-      const [{items:freshSpaces},{items:freshManagement}]=await Promise.all([spacesReply.json(),managementReply.json()]);
+      const [{items:freshSpaces,assignedTagsCustomer:freshCustomer},{items:freshManagement}]=await Promise.all([spacesReply.json(),managementReply.json()]);
       const company=workspaceKey();
       if(company&&!freshSpaces.some(item=>item.company===company)){
         workspaceReceipt(login,null,'unavailable');
@@ -1454,7 +1450,7 @@ async function mountInvitations(spaces,settings,login){
         return;
       }
       const busy=document.querySelector('dialog[open],.workspace-view-content form');
-      if(JSON.stringify([freshSpaces,freshManagement])!==initialAccess&&!busy){location.reload();return;}
+      if(JSON.stringify([freshSpaces,freshManagement,freshCustomer])!==initialAccess&&!busy){location.reload();return;}
       if(!requested&&!busy)document.querySelector('#refresh')?.click();
     }catch{/* A network failure cannot confirm a change in access. */}
     finally{checkingAccess=false;}

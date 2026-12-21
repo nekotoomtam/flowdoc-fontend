@@ -1,12 +1,13 @@
 const labels={list:'เห็นในคลัง',read:'เปิดอ่าน',edit:'แก้ร่าง',versions:'ดูรุ่น',review:'ตรวจร่าง',publish:'เผยแพร่',pin:'เลือกรุ่นให้ API'};
 
-export async function showTeamTags({open,content,status,button,displayName}){
+export async function showTeamTags({open,content,status,button,displayName,expectedCustomer}){
   open('แท็กที่ทีมมอบ');
   async function roster(message=''){
     content.replaceChildren();
     const r=await fetch('/management/assigned-tags');
     if(!r.ok){status.textContent='คุณไม่มีสิทธิ์จัดการแท็กของทีมแล้ว';return;}
     const {provider,customer,items}=await r.json();
+    if(customer!==expectedCustomer){status.textContent='พื้นที่ทำงานเปลี่ยนไป กรุณาเปิดหน้านี้ใหม่';return;}
     status.textContent=message;
     const heading=document.createElement('h3');heading.textContent='ทีม '+provider+' · '+(displayName||customer);
     content.append(heading);

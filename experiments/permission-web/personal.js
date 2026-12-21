@@ -448,7 +448,6 @@ async function mountInvitations({items:spaces,assignedTagsCustomer},settings,log
       settings.setWorkspace(null);
       if(requested)location.replace(libraryUrl(company));
     });
-        const tagName=tag=>({reviewer:'ผู้ตรวจ',viewer:'ดูอย่างเดียว'})[tag]??tag;
     const heading=(text)=>{const el=document.createElement('h3');el.textContent=text;return el;};
     function capabilityPreview(){
       const preview=document.createElement('figure');
@@ -1051,12 +1050,23 @@ async function mountInvitations({items:spaces,assignedTagsCustomer},settings,log
     if(space&&(space.tags.length||space.canCreateTag))addView('tags','แท็กและสิทธิ์',async()=>{
       const opening=new URLSearchParams(location.search);
       const accessRecipient=opening.get('newTag')==='1'?opening.get('memberId'):null;
-      async function list(recipient=null){
+      async function list(recipient=null,expandTag=null,notice=''){
         const r=await fetch('/api/company-management').catch(()=>null);
         const fresh=r?.ok?(await r.json()).items.find(x=>x.company===company):null;
         content.replaceChildren();
         if(!fresh){status.textContent='โหลดแท็กไม่ได้';content.append(button('ลองอีกครั้ง',()=>list(recipient)));return;}
         title.textContent='แท็กและสิทธิ์';
+        const manageKeys=fresh.isOwner&&context.isOwner&&workspace?.workspaceId;
+        let keyData;
+        if(manageKeys){
+          const res=await fetch(keyApiPath(workspace.workspaceId),{cache:'no-store'}).catch(()=>null);
+          if(res?.ok)keyData=await res.json().catch(()=>null);
+          if(!keyData?.tagRevision){
+            status.textContent='อ่านสมาชิกระบบไม่ได้ กรุณาโหลดใหม่เพื่อตรวจผลก่อนลบแท็ก';
+            content.append(button('โหลดข้อมูลล่าสุด',()=>list()));keyData=null;
+          }
+        }
+        if(notice&&keyData)status.textContent=notice;
         async function editTag(tag,member=null){
           let scoped;
           if(fresh.documentScopes){
@@ -1094,6 +1104,7 @@ async function mountInvitations({items:spaces,assignedTagsCustomer},settings,log
             row.onpointerenter=inspect;row.onclick=inspect;box.onfocus=inspect;
           }
           const selectors=[],applyRules=[];
+          const workspaceApiActions=new Set(apiKeyPermissions.map(([key])=>key));
           const legacyApiActions=new Set(['list','read','edit','versions','schema','render']);
           function scopedAction(parent,key,name){
             const items=branch(parent,name),saved=scoped.rules.find(r=>r.action===key);
@@ -1107,7 +1118,7 @@ async function mountInvitations({items:spaces,assignedTagsCustomer},settings,log
             };
             const all=checkbox('ทุกโครง รวมโครงใหม่',Boolean(saved?.all));
             const docs=scoped.docs.map(doc=>({doc,box:checkbox(doc.name,all.checked||Boolean(saved?.docs.includes(doc.id)))}));
-            const canRegrant=scoped.legacyApi===true&&legacyApiActions.has(key);
+            const canRegrant=(scoped.legacyApi&&legacyApiActions.has(key))||(scoped.workspaceApi&&workspaceApiActions.has(key));
             const restored=canRegrant?docs.filter(({doc})=>doc.apiRegrantRequired===true):[];
             let apiGroup;
             if(restored.length){
@@ -1163,10 +1174,11 @@ async function mountInvitations({items:spaces,assignedTagsCustomer},settings,log
           if(scoped?.actions?.includes('edit'))scopedAction(editorPage,'edit','แก้และบันทึกร่าง');
           if(scoped?.actions?.includes('versions'))scopedAction(libraryPage,'versions','ดูรุ่นที่เผยแพร่');
           if(scoped?.actions?.includes('publish'))scopedAction(libraryPage,'publish','เผยแพร่รุ่นเอกสาร');
-          if(scoped?.legacyApi){
-            const apiPage=branch(groups,'API แบบเดิม');
+          if(scoped?.actions.includes('schema')){
+            const apiPage=branch(groups,'การเชื่อมต่อ API');
+            apiPage.append(node('p','กุญแจ API ใช้สิทธิ์ดูรายการ เปิดอ่าน และดูรุ่นจากคลังร่วมกับสิทธิ์ที่เลือกด้านล่าง','muted'));
             scopedAction(apiPage,'schema','อ่านโครงสร้างข้อมูลผ่าน API');
-            scopedAction(apiPage,'render','สร้าง PDF ผ่าน API');
+            if(scoped.legacyApi)scopedAction(apiPage,'render','สร้าง PDF ผ่าน API');
           }
           const dependency=document.createElement('small');
           dependency.textContent='การตรวจร่างต้องมีสิทธิ์เปิดโครงด้วย ซึ่งรับจากแท็กอื่นได้';editorPage.append(dependency);
@@ -1290,7 +1302,15 @@ async function mountInvitations({items:spaces,assignedTagsCustomer},settings,log
           const row=document.createElement('div'),name=document.createElement('strong'),actions=document.createElement('small');
           row.className='member-row workspace-tag-row';name.textContent=tagName(tag);actions.textContent=(fresh.tagActions[tag]??[]).map(permissionName).join(' · ');
           if(!actions.textContent)actions.textContent='ยังไม่มีสิทธิ์';
-          row.append(name,actions);if(fresh.documentScopes&&fresh.canCreateTag){
+          const apiTag=keyData?.tags.find(t=>t.name===tag);
+          const summary=node('div','','tag-permission-summary');summary.append(actions);
+          if(apiTag){
+            const members=tagKeyMembers({node,button,data:keyData,tag:apiTag,workspaceId:workspace.workspaceId,
+              company,reload:(name,note)=>list(null,name,note)});
+            summary.append(members);
+            if(expandTag===tag){members.open=true;requestAnimationFrame(()=>members.querySelector('summary').focus());}
+          }
+          row.append(name,summary);if(fresh.documentScopes&&fresh.canCreateTag){
             const controls=document.createElement('div');controls.className='tag-row-controls';
             const edit=button('แก้สิทธิ์',()=>editTag(tag));
             edit.setAttribute('aria-label','แก้สิทธิ์ของแท็ก '+tagName(tag));
@@ -1303,7 +1323,8 @@ async function mountInvitations({items:spaces,assignedTagsCustomer},settings,log
               const cancel=button('ยกเลิก',()=>modal.close());
               const confirm=button('ยืนยันลบแท็ก',async()=>{
                 confirm.disabled=cancel.disabled=true;
-                const r=await fetch(base+'/tag-scopes/'+encodeURIComponent(tag),{method:'DELETE'}).catch(()=>null);
+                const headers=apiTag?{'If-Match':'"'+keyData.tagRevision+'"'}:{};
+                const r=await fetch(base+'/tag-scopes/'+encodeURIComponent(tag),{method:'DELETE',headers}).catch(()=>null);
                 if(!r?.ok){
                   const {code}=r?.status===409?await r.json().catch(()=>({})):{};
                   error.textContent=r?.status===409?conflictMessage(code):'ลบแท็กไม่สำเร็จ กรุณาตรวจข้อมูลอีกครั้ง';
@@ -1314,9 +1335,19 @@ async function mountInvitations({items:spaces,assignedTagsCustomer},settings,log
               modal.oncancel=e=>{if(confirm.disabled)e.preventDefault();};
               modal.onclose=()=>modal.remove();
               const footer=document.createElement('footer');footer.append(cancel,confirm);
-              modal.append(heading,message,error,footer);document.body.append(modal);modal.showModal();cancel.focus();
+              modal.append(heading,message);
+              if(apiTag){
+                const systemMembers=apiMemberKeys(keyData).filter(item=>item.tagIds.includes(apiTag.id));
+                modal.classList.add('api-impact');
+                modal.append(node('strong','กระทบกุญแจ API '+systemMembers.length+' รายการ'));
+                for(const item of systemMembers){
+                  modal.append(node('h3',shortKey(item)),apiTagScope(node,keyData,item.tagIds.filter(id=>id!==apiTag.id),item.tagIds));
+                }
+              }
+              modal.append(error,footer);document.body.append(modal);modal.showModal();cancel.focus();
             });
             remove.setAttribute('aria-label','ลบแท็ก '+tagName(tag));
+            if(manageKeys&&!apiTag)remove.disabled=true;
             controls.append(edit,remove);row.append(controls);
           }content.append(row);
         }
@@ -1328,7 +1359,7 @@ async function mountInvitations({items:spaces,assignedTagsCustomer},settings,log
       const guide=destination(undefined,'เปิดคู่มือ API','link');
       guide.href='/guide.html?'+new URLSearchParams({company});guide.classList.add('workspace-related-link');
       const intro=node('section','','integration-intro');
-      if(context.isOwner&&workspace?.workspaceId)mountWorkspaceApiKeys(content,workspace.workspaceId,node,guide);
+      if(context.isOwner&&workspace?.workspaceId)mountWorkspaceApiKeys(content,workspace.workspaceId,node,guide,company);
       else intro.append(guide);
       intro.append(heading('โครงเอกสารที่เผยแพร่'));
       content.append(intro);
@@ -1459,22 +1490,141 @@ async function mountInvitations({items:spaces,assignedTagsCustomer},settings,log
   document.addEventListener('visibilitychange',()=>void refreshAccess());
 }
 
-function mountWorkspaceApiKeys(content,workspaceId,node,guide){
-  const base='/api/workspaces/'+encodeURIComponent(workspaceId)+'/api-keys';
+function tagName(tag){
+  return tag==='reviewer'?'ผู้ตรวจ':tag==='viewer'?'ดูอย่างเดียว':tag;
+}
+const apiKeyPermissions=[
+  ['list','ดูรายการและสรุปคลัง'],['read','ดูรายละเอียดโครง'],
+  ['versions','ดูรุ่นที่เผยแพร่'],['schema','อ่านโครงสร้างข้อมูล']
+];
+const keyApiPath=id=>'/api/workspaces/'+encodeURIComponent(id)+'/api-keys';
+const apiTagsFor=(tags,ids)=>tags.filter(tag=>ids.includes(tag.id));
+const apiMemberKeys=data=>data.items.filter(item=>item.mode==='tag'&&!item.revokedAt);
+const shortKey=item=>item.name+' · '+item.keyPrefix+'••••';
+
+// Combine grants by document, without ever applying one document's actions to another.
+function apiAccess(tags,ids){
+  const byDoc=new Map();
+  for(const tag of apiTagsFor(tags,ids)){
+    for(const [id,actions] of Object.entries(tag.grants)){
+      if(!byDoc.has(id))byDoc.set(id,new Map());
+      const grants=byDoc.get(id);
+      for(const action of actions){
+        if(!grants.has(action))grants.set(action,[]);
+        grants.get(action).push(tagName(tag.name));
+      }
+    }
+  }
+  return byDoc;
+}
+function apiTagScope(node,data,ids,previous=[]){
+  const granted=apiAccess(data.tags,ids),before=apiAccess(data.tags,previous);
+  const selected=apiTagsFor(data.tags,ids);
+  const box=node('section','','tag-key-scope');
+  const names=selected.map(tag=>tagName(tag.name)).join(' · ');
+  box.append(node('strong',names?'แท็กที่ให้สิทธิ์ · '+names:'ไม่ได้เลือกแท็ก'));
+  if(!granted.size)box.append(node('p','ยังเข้าถึงโครงเอกสารผ่าน API ไม่ได้','muted'));
+  for(const tag of selected){
+    const all=apiKeyPermissions.filter(([key])=>tag.allActions.includes(key)).map(([,name])=>name);
+    if(all.length)box.append(node('small',tagName(tag.name)+' รวมโครงที่เผยแพร่ใหม่ด้วย · '+all.join(' · '),'muted'));
+  }
+  const changed=apiTagsFor(data.tags,previous).filter(tag=>!ids.includes(tag.id));
+  if(changed.length)box.append(node('p','ถอนแท็ก '+changed.map(tag=>tagName(tag.name)).join(' · ')+
+    (ids.length?'':' · กุญแจยังเปิดอยู่ แต่จะเข้าถึงเอกสารไม่ได้'),'key-loss'));
+  const namesSeen=new Set(),duplicates=new Set();
+  for(const doc of data.documents){
+    if(namesSeen.has(doc.name))duplicates.add(doc.name);
+    namesSeen.add(doc.name);
+  }
+  for(const doc of data.documents){
+    const actions=granted.get(doc.id),old=before.get(doc.id);
+    if(!actions&&!old)continue;
+    const article=node('div','','tag-key-doc');
+    const duplicate=duplicates.has(doc.name);
+    article.append(node('strong',doc.name+(duplicate?' · '+doc.id.slice(0,8):'')));
+    for(const [key,label] of apiKeyPermissions){
+      if(actions?.has(key)){
+        const line=node('div',label);
+        line.append(node('small','จาก '+actions.get(key).join(' · '),'muted'));article.append(line);
+      }else if(old?.has(key))article.append(node('div','เสียสิทธิ์ · '+label,'key-loss'));
+    }
+    box.append(article);
+  }
+  return box;
+}
+
+function tagKeyMembers({node,button,data,tag,workspaceId,company,reload}){
+  const group=node('details','','tag-key-members');
+  const eligible=apiMemberKeys(data);
+  const members=new Set(tag.keyIds);
+  const summary=node('summary','สมาชิกระบบ · '+members.size+' กุญแจ API');
+  group.append(summary);
+  const ordered=eligible.sort((a,b)=>Number(members.has(b.id))-Number(members.has(a.id)));
+  if(!eligible.length){
+    const link=node('a','สร้างกุญแจ API ด้วยแท็กนี้','workspace-related-link');
+    link.href=workspaceRoute(company,'integration',{assignTag:tag.id});group.append(link);
+  }
+  function review(item,assigned,trigger){
+    const ids=assigned?item.tagIds.filter(id=>id!==tag.id):[...item.tagIds,tag.id];
+    const modal=node('dialog','','workspace-key-dialog');
+    const title=node('h2',(assigned?'ถอนแท็ก ':'มอบแท็ก ')+tagName(tag.name));
+    title.id='api-membership-title';modal.setAttribute('aria-labelledby',title.id);
+    const body=node('div','','key-dialog-body');
+    const error=node('p','','key-feedback');error.setAttribute('role','status');
+    body.append(node('strong',shortKey(item)),apiTagScope(node,data,ids,item.tagIds),error);
+    const cancel=button('ยกเลิก',()=>modal.close());
+    const confirm=button(assigned?'ยืนยันถอนแท็ก':'ยืนยันมอบแท็ก',async()=>{
+      confirm.disabled=cancel.disabled=true;
+      const response=await fetch(keyApiPath(workspaceId)+'/'+encodeURIComponent(item.id),{
+        method:'PATCH',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),
+        body:JSON.stringify({mode:'tag',name:item.name,tagIds:ids,expectedRevision:item.revision,expectedTagRevision:data.tagRevision})
+      }).catch(()=>null);
+      if(!response?.ok){
+        cancel.disabled=false;
+        error.textContent=response?.status===403?'บัญชีนี้ไม่มีสิทธิ์แล้ว':'รายการอาจเปลี่ยนไป กรุณาโหลดข้อมูลล่าสุดก่อนลองอีกครั้ง';
+        confirm.textContent='โหลดข้อมูลล่าสุด';confirm.disabled=false;confirm.onclick=()=>{modal.close();void reload();};return;
+      }
+      modal.close();await reload(tag.name,assigned?'ถอนแท็กแล้ว':'มอบแท็กแล้ว');
+    });
+    confirm.className=assigned?'workspace-danger':'primary';
+    const footer=node('footer');footer.append(cancel,confirm);
+    modal.oncancel=e=>{if(cancel.disabled)e.preventDefault();};
+    modal.onclose=()=>{modal.remove();if(trigger.isConnected)trigger.focus();};
+    modal.append(title,body,footer);document.body.append(modal);modal.showModal();cancel.focus();
+  }
+  group.addEventListener('toggle',()=>{
+    if(!group.open||group.querySelector('.tag-key-member'))return;
+    for(const item of ordered){
+      const row=node('div','','tag-key-member'),assigned=members.has(item.id);
+      const change=button(assigned?'ถอนแท็ก':'มอบแท็ก',()=>review(item,assigned,change));
+      change.setAttribute('aria-label',change.textContent+' '+tagName(tag.name)+' · '+shortKey(item));
+      const identity=node('div');
+      identity.append(node('strong',shortKey(item)),node('small',assigned?'เป็นสมาชิก':'ยังไม่ได้รับแท็กนี้','muted'));
+      row.append(identity,change);group.append(row);
+    }
+  });
+  return group;
+}
+
+
+function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
+  const base=keyApiPath(workspaceId);
   const keyLabel='กุญแจ API ของพื้นที่ทำงาน (Workspace API Key)';
-  const permissions=[
-    ['list','ดูรายการและสรุปคลัง'],
-    ['read','ดูรายละเอียดโครง'],
-    ['versions','ดูรุ่นที่เผยแพร่'],
-    ['schema','อ่านโครงสร้างข้อมูล']
-  ];
+  const permissions=apiKeyPermissions;
   const actionsById=new Map(permissions);
   const section=node('section','','workspace-keys'),list=node('div','','key-list'),feedback=node('p','','key-feedback');
   const dialog=node('dialog','','workspace-key-dialog');
   dialog.setAttribute('aria-labelledby','workspace-key-title');
   feedback.setAttribute('role','status');
   content.append(section);document.body.append(dialog);
-  let items=[],documents=[],opener,receiptKey,working=false;
+  let items=[],documents=[],tags=[],tagRevision,opener,receiptKey,working=false;
+  let requestedTag=new URLSearchParams(location.search).get('assignTag');
+  function scopeFor(item){
+    if(item.mode!=='tag')return item;
+    const grants=apiAccess(tags,item.tagIds);
+    const actions=permissions.map(([id])=>id).filter(action=>Array.from(grants.values()).some(row=>row.has(action)));
+    return {...item,grants,templateIds:[...grants.keys()],actions};
+  }
 
   function action(label,run,className=''){
     const control=node('button',label,className);control.type='button';control.onclick=run;return control;
@@ -1592,6 +1742,8 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
   function configure(item){
     const selected=new URLSearchParams(location.search).get('documentId');
     const draft={
+      mode:item?(item.mode??'direct'):(tagRevision&&tags.length&&!selected?'tag':'direct'),
+      tagIds:item?.tagIds??(requestedTag?[requestedTag]:[]),
       name:item?.name??'EzySuite',
       templateIds:item?.templateIds??(documents.some(doc=>doc.id===selected)?[selected]:[]),
       actions:item?.actions??['list']
@@ -1620,10 +1772,53 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
       count.setAttribute('role','status');
       const updateCount=()=>{count.textContent='เลือก '+values(docs).length+' โครง · '+values(grants).length+' สิทธิ์';};
       columns.addEventListener('change',updateCount);updateCount();
-      body.append(field,node('p','ทุกโครงที่เลือกใช้สิทธิ์ชุดเดียวกัน','key-scope-hint'),columns,count,status);
+      const hint=node('p','ทุกโครงที่เลือกใช้สิทธิ์ชุดเดียวกัน','key-scope-hint');
+      const modes=node('fieldset','','key-choices key-modes');
+      modes.append(node('legend','วิธีให้สิทธิ์'));
+      const tagChoices=node('fieldset','','key-choices key-doc-options');
+      tagChoices.append(node('legend','เลือกแท็กให้กุญแจ API'));
+      for(const tag of tags){
+        const total=Object.keys(tag.grants).length;
+        const description=(total?total+' โครง':'ยังไม่มีสิทธิ์ใช้โครงที่เผยแพร่')+
+          (tag.allActions.length?' · ครอบคลุมโครงใหม่ด้วย':'');
+        tagChoices.append(checkOption(tag.id,tagName(tag.name),draft.tagIds.includes(tag.id),description));
+      }
+      if(!tags.length){
+        const link=node('a','ไปสร้างแท็กในหน้าแท็กและสิทธิ์','workspace-related-link');
+        link.href=workspaceRoute(company,'tags');tagChoices.append(link);
+      }
+      const preview=node('div');
+      function showMode(){
+        const tagged=draft.mode==='tag';
+        hint.hidden=columns.hidden=tagged;
+        tagChoices.hidden=preview.hidden=!tagged;
+        if(tagged){
+          const ids=values(tagChoices);
+          count.textContent='เลือก '+ids.length+' แท็ก · ใช้ได้ '+apiAccess(tags,ids).size+' โครง';
+          preview.replaceChildren(apiTagScope(node,{tags,documents},ids,item?.tagIds));
+        }else updateCount();
+      }
+      if(!item&&tagRevision){
+        for(const [mode,text,explanation] of [
+          ['tag','ผ่านแท็ก','สิทธิ์เปลี่ยนตามแท็กที่มอบให้'],
+          ['direct','กำหนดเอง','เลือกโครงและสิทธิ์โดยตรง']
+        ]){
+          const label=checkOption(mode,text,mode===draft.mode,explanation),radio=label.querySelector('input');
+          radio.type='radio';radio.name='key-mode';
+          radio.onchange=()=>{draft.mode=mode;showMode();};
+          modes.append(label);
+        }
+      }else modes.hidden=true;
+      tagChoices.onchange=showMode;
+      body.append(field,modes,hint,columns,tagChoices,count,preview,status);
+      showMode();
       const review=action(item?'ตรวจสิทธิ์ก่อนบันทึก':'ตรวจสิทธิ์ก่อนสร้าง',()=>{
         draft.name=name.value.trim();draft.templateIds=values(docs);draft.actions=values(grants);
-        if(!draft.name||!draft.templateIds.length||!draft.actions.length){
+        draft.tagIds=values(tagChoices);
+        if(draft.mode==='tag'){
+          if(!draft.name){status.textContent='กรอกชื่อการเชื่อมต่อ';name.focus();return;}
+          if(!item&&!draft.tagIds.length){status.textContent='เลือกแท็กอย่างน้อยหนึ่งแท็กก่อนสร้างกุญแจ';return;}
+        }else if(!draft.name||!draft.templateIds.length||!draft.actions.length){
           status.textContent='กรอกชื่อ แล้วเลือกอย่างน้อยหนึ่งโครงและหนึ่งสิทธิ์';return;
         }
         confirm();
@@ -1635,8 +1830,12 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
       const scope=node('section','','key-review-scope');
       const heading=node('div','','key-scope-heading');
       heading.append(node('small','ชื่อการเชื่อมต่อ'),node('strong',draft.name));
-      scope.append(heading,describeKeyScope(draft.templateIds,draft.actions));
-      body.append(scope,node('p','สิทธิ์ที่เลือกใช้กับทุกโครงในรายการนี้','key-scope-hint'),status);
+      const tagged=draft.mode==='tag';
+      const selection=tagged?{mode:'tag',name:draft.name,tagIds:draft.tagIds,expectedTagRevision:tagRevision}
+        :{name:draft.name,templateIds:draft.templateIds,actions:draft.actions};
+      scope.append(heading,tagged?apiTagScope(node,{tags,documents},draft.tagIds,item?.tagIds)
+        :describeKeyScope(draft.templateIds,draft.actions));
+      body.append(scope,node('p',tagged?'เมื่อเปลี่ยนสิทธิ์ของแท็ก กุญแจนี้จะเปลี่ยนตามทันที':'สิทธิ์ที่เลือกใช้กับทุกโครงในรายการนี้','key-scope-hint'),status);
       function verifyCreatedKey(){
         status.textContent='ยังยืนยันการสร้างกุญแจไม่ได้ ตรวจรายการกุญแจก่อนสร้างอีกครั้ง';
         const back=action('กลับไปตรวจรายการกุญแจ',()=>{close();void load();},'primary');
@@ -1648,11 +1847,14 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
         try{
           const response=await fetch(url,{
             method:item?'PATCH':'POST',headers:{'Content-Type':'application/json'},
-            body:JSON.stringify(item?{...draft,expectedRevision:item.revision}:draft),signal:AbortSignal.timeout(15000)
+            body:JSON.stringify(item?{...selection,expectedRevision:item.revision}:selection),signal:AbortSignal.timeout(15000)
           });
           if(!response.ok){
             if(!item&&response.status>=500)verifyCreatedKey();
-            else status.textContent=apiError(response.status);
+            else if(response.status===409||(tagged&&response.status===400)){
+              status.textContent='ข้อมูลสิทธิ์อาจเปลี่ยนไป กรุณาโหลดรายการล่าสุดแล้วตรวจอีกครั้ง';
+              submit.parentElement.replaceChildren(action('โหลดรายการล่าสุด',()=>{close();void load();},'primary'));
+            }else status.textContent=apiError(response.status);
             return;
           }
           result=await response.json();
@@ -1663,6 +1865,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
           return;
         }
         remember(result.item);
+        if(tagged)void load(false);
         if(item){close();feedback.textContent='บันทึกสิทธิ์แล้ว';}
         else{receiptKey=result.key;receipt(result.item);}
       }),'primary');
@@ -1676,11 +1879,13 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
     body.append(displayField(keyLabel,receiptKey,status));
     body.append(node('p','ส่งกุญแจในส่วนหัว Authorization ในรูปแบบ Bearer <API_KEY>','muted'),status);
     present('ตั้งค่าการเชื่อมต่อ API',body,[
-      action('ทดสอบการเชื่อมต่อ',()=>test(item,true)),
+      ...(scopeFor(item).actions.length?[action('ทดสอบการเชื่อมต่อ',()=>test(item,true))]:[]),
       action('เสร็จแล้ว',close,'primary')
     ],'ขั้น 3 จาก 3 · คัดลอกค่า');
   }
-  function test(item,fromReceipt=false){
+  function test(original,fromReceipt=false){
+    const item=scopeFor(original);
+    const listed=item.grants?item.templateIds.filter(id=>item.grants.get(id).has('list')):item.templateIds;
     const {body,status}=bodyWithStatus();
     body.classList.add('key-test-body');
     const input=node('input');
@@ -1697,11 +1902,12 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
       {id:'schema',access:'schema',title:'อ่านโครงสร้างข้อมูล',suffix:'/schema'}
     ].filter(option=>item.actions.includes(option.access));
     for(const entry of requests)choices.append(checkOption(entry.id,entry.title,true));
-    const testDocuments=documents.filter(doc=>item.templateIds.includes(doc.id));
+    const testDocuments=documents.filter(doc=>item.templateIds.includes(doc.id)&&
+      (!item.grants||requests.some(op=>op.suffix!==undefined&&item.grants.get(doc.id).has(op.access))));
     const target=node('label','โครงที่จะทดสอบ','key-value key-test-document');
     const select=node('select');select.setAttribute('aria-label','โครงที่จะทดสอบ');
-    if(testDocuments.length!==1)select.add(new Option('เลือกโครงเอกสาร',''));
-    for(const doc of testDocuments)select.add(new Option(doc.name,doc.id));
+    if(!item.grants&&testDocuments.length!==1)select.add(new Option('เลือกโครงเอกสาร',''));
+    for(const doc of testDocuments)select.add(new Option(documentName(doc.id),doc.id));
     const version=node('small','','muted');target.append(select,version);
     const results=node('ul','','key-test-results');results.setAttribute('aria-live','polite');
     const prompt=node('div','','key-test-context');
@@ -1711,7 +1917,15 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
     body.append(choices,target,status,results);
     const checked=()=>new Set(Array.from(choices.querySelectorAll('input:checked'),choice=>choice.value));
     function sync(){
-      const selected=checked(),needsDocument=requests.some(entry=>entry.suffix!==undefined&&selected.has(entry.id));
+      if(item.grants){
+        for(const entry of requests.filter(op=>op.suffix!==undefined)){
+          const input=choices.querySelector('input[value="'+entry.id+'"]');
+          const allowed=item.grants.get(select.value)?.has(entry.access)??false;
+          if(input.disabled===allowed)input.checked=allowed;
+          input.disabled=!allowed;input.closest('label').hidden=!allowed;
+        }
+      }
+      const selected=checked(),needsDocument=item.grants?testDocuments.length>0:requests.some(entry=>entry.suffix!==undefined&&selected.has(entry.id));
       target.hidden=!needsDocument;
       const doc=testDocuments.find(candidate=>candidate.id===select.value);
       version.textContent=doc?documentDetails(doc):'';
@@ -1735,7 +1949,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
           return {message:'ข้อมูลรายการตอบกลับไม่ตรงกับที่คาดไว้'};
         }
         if(!data.items.length)return {message:'กุญแจใช้ได้ · ยังไม่พบโครงในขอบเขตที่ตั้งไว้'};
-        if(data.items.some(row=>!item.templateIds.includes(row?.templateId)))return {message:'รายการที่ได้ต่างจากขอบเขตที่เปิดอยู่ กรุณาโหลดหน้ากุญแจใหม่'};
+        if(data.items.some(row=>!listed.includes(row?.templateId)))return {message:'รายการที่ได้ต่างจากขอบเขตที่เปิดอยู่ กรุณาโหลดหน้ากุญแจใหม่'};
         return {passed:true,message:'พบ '+data.items.length+' โครงในหน้านี้'+(data.nextCursor?' · มีหน้าถัดไป':'')};
       }
       if(entry.id==='summary'){
@@ -1745,8 +1959,8 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
           published+unpublished!==total){
           return {message:'ข้อมูลภาพรวมตอบกลับไม่ตรงกับที่คาดไว้'};
         }
-        if(total!==item.templateIds.length){
-          return {message:'ผลรวมพบ '+total+' โครง · ขอบเขตที่เปิดอยู่มี '+item.templateIds.length+' โครง'};
+        if(total!==listed.length){
+          return {message:'ผลรวมพบ '+total+' โครง · ขอบเขตที่เปิดอยู่มี '+listed.length+' โครง'};
         }
         return {passed:true,message:'โครงทั้งหมด '+total+' · เผยแพร่แล้ว '+published+
           ' · ยังไม่เผยแพร่ '+unpublished};
@@ -1843,10 +2057,10 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
   }
   function listHeader(){
     const header=node('div','','key-list-header');
-    const text=node('div');text.append(node('h3',keyLabel),node('p','เลือกโครง ให้สิทธิ์ แล้วทดสอบการเชื่อมต่อ','muted'));
+    const text=node('div');text.append(node('h3',keyLabel),node('p','ให้สิทธิ์ผ่านแท็กหรือกำหนดเอง แล้วทดสอบการเชื่อมต่อ','muted'));
     const actions=node('div','','key-list-actions');
     actions.append(guide);
-    if(documents.length)actions.append(action(`สร้าง ${keyLabel}`,()=>configure(),'primary'));
+    if(documents.length||tags.length)actions.append(action('สร้างกุญแจ API',()=>configure(),'primary'));
     header.append(text,actions);
     return header;
   }
@@ -1857,7 +2071,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
     const revoked=items.filter(item=>item.revokedAt);
     if(!active.length){
       const empty=node('div','','key-empty');
-      empty.append(node('strong',revoked.length?'ไม่มีกุญแจที่เปิดใช้งาน':'ยังไม่มีกุญแจ'),node('p',documents.length?'เลือกโครงและสิทธิ์เพื่อเริ่มเชื่อมต่อ EzySuite':'เผยแพร่โครงเอกสารอย่างน้อยหนึ่งรุ่นเพื่อเริ่มเชื่อมต่อ','muted'));
+      empty.append(node('strong',revoked.length?'ไม่มีกุญแจที่เปิดใช้งาน':'ยังไม่มีกุญแจ'),node('p',documents.length?'เลือกแท็กหรือกำหนดสิทธิ์ให้ระบบที่ต้องการเชื่อมต่อ':'เผยแพร่โครงเอกสารอย่างน้อยหนึ่งรุ่นเพื่อเริ่มเชื่อมต่อ','muted'));
       list.append(empty);
     }
     for(const [keys,label,isRevoked] of [[active,'กุญแจที่เปิดใช้งาน',false],[revoked,'กุญแจที่เพิกถอน',true]]){
@@ -1865,7 +2079,8 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
       const group=node(isRevoked?'details':'section','','key-group');
       const groupTitle=node(isRevoked?'summary':'div','','key-group-title');
       groupTitle.append(node(isRevoked?'strong':'h4',label),node('span',String(keys.length),'key-group-count'));group.append(groupTitle);
-      for(const item of keys){
+      for(const original of keys){
+        const item=scopeFor(original);
         const supportedActions=item.actions.filter(id=>actionsById.has(id));
         const hasScope=Boolean(item.templateIds.length&&supportedActions.length);
         const card=node('article','','key-card');
@@ -1874,10 +2089,12 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
         const state=isRevoked?'เพิกถอนแล้ว':hasScope?'เปิดใช้งาน':'รอกำหนดสิทธิ์';
         const badge=node('span',state,isRevoked?'key-pill key-off':hasScope?'key-pill':'key-pill key-attention');
         title.append(node('h5',item.name),badge);
+        title.append(node('span',item.mode==='tag'?'ผ่านแท็ก':'กำหนดเอง','key-source'));
+        if(item.mode==='tag'&&!isRevoked)identity.append(node('small',apiTagsFor(tags,item.tagIds).map(t=>tagName(t.name)).join(' · ')||'ยังไม่มีแท็ก','muted'));
         const meta=node('p','','key-card-meta');
         meta.append(node('code',(item.keyPrefix||'')+'••••••••'));
         if(!isRevoked)meta.append(node('span',hasScope?item.templateIds.length+' โครง · '+supportedActions.length+' สิทธิ์':'เพิ่มโครงและสิทธิ์เพื่อเริ่มใช้งาน'));
-        identity.append(title,meta);
+        identity.prepend(title,meta);
         if(!isRevoked&&hasScope){
           const used=node('ul','','key-card-documents');
           used.setAttribute('aria-label','โครงที่อนุญาต');
@@ -1888,15 +2105,21 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
         row.append(identity);card.append(row);
         if(!isRevoked){
           const tools=node('div','','key-card-actions');
-          const edit=action('แก้สิทธิ์',()=>configure(item),hasScope?'':'primary');
-          const check=action('ทดสอบการเชื่อมต่อ',()=>test(item),hasScope?'primary':'');
-          tools.append(check,edit);row.append(tools);
+          const edit=action(item.mode==='tag'?'จัดการแท็ก':'แก้สิทธิ์',()=>configure(original),hasScope?'':'primary');
+          const check=action('ทดสอบการเชื่อมต่อ',()=>test(original),hasScope?'primary':'');
+          if(hasScope)tools.append(check);tools.append(edit);row.append(tools);
         }
         const details=node('details','','key-card-details');
         const detailBody=node('div','','key-details-body');
         details.append(node('summary',isRevoked?'ขอบเขตสิทธิ์เดิม':'ขอบเขตและการจัดการ'),detailBody);
-        detailBody.append(describeKeyScope(item.templateIds,supportedActions));
-        if(hasScope&&!isRevoked)detailBody.append(node('p','ใช้สิทธิ์ชุดนี้กับทุกโครงที่แสดง','key-scope-hint'));
+        if(item.mode==='tag'){
+          details.addEventListener('toggle',()=>{
+            if(!details.open||detailBody.childElementCount)return;
+            detailBody.append(isRevoked?node('p','เพิกถอนแล้ว ไม่มีสิทธิ์ใช้งาน'):apiTagScope(node,{tags,documents},item.tagIds));
+          });
+        }
+        else detailBody.append(describeKeyScope(item.templateIds,supportedActions));
+        if(item.mode!=='tag'&&hasScope&&!isRevoked)detailBody.append(node('p','ใช้สิทธิ์ชุดนี้กับทุกโครงที่แสดง','key-scope-hint'));
         const manage=node('div','','key-card-manage');
         manage.append(details);
         if(!isRevoked)manage.append(action('เพิกถอน',()=>revoke(item),'key-remove'));
@@ -1911,7 +2134,12 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide){
       const response=await fetch(base,{cache:'no-store'});
       if(!response.ok)throw Error();
       const data=await response.json();
-      items=data.items;documents=data.documents;renderList();
+      items=data.items;documents=data.documents;tags=data.tags??[];tagRevision=data.tagRevision;renderList();
+      if(requestedTag){
+        if(tags.some(t=>t.id===requestedTag))configure();
+        requestedTag=null;
+        const url=new URL(location.href);url.searchParams.delete('assignTag');history.replaceState(history.state,'',url);
+      }
     }catch{
       if(initial)section.replaceChildren(listHeader(),node('p','โหลดรายการกุญแจไม่ได้','muted'),action('ลองโหลดอีกครั้ง',()=>void load()));
     }
@@ -2982,6 +3210,25 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .workspace-key-dialog footer{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding-top:12px;border-top:1px solid var(--line)}
     .workspace-key-dialog button{min-height:40px;padding:7px 12px}
     .workspace-key-dialog button.primary{background:var(--ui-primary-bg);color:var(--ui-primary-ink)}
+    .workspace-key-dialog [hidden]{display:none!important}
+    .workspace-key-dialog :is(h2,strong,small),.tag-key-members,.tag-permission-summary,.tag-key-scope{overflow-wrap:anywhere;min-width:0}
+    .key-modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:6px}
+    .workspace-key-dialog .key-check{cursor:pointer;border:1px solid transparent;border-radius:8px;padding:8px}
+    .key-check:has(input:checked){color:var(--selection-text);background:var(--selection);border-color:var(--action)}
+    .key-source{color:var(--muted);font-size:13px}
+    .tag-key-scope{display:grid;gap:6px;margin:10px 0}
+    .tag-key-doc{padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+    .tag-key-doc>div,.tag-key-member{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:4px 14px;padding:5px 0}
+    .tag-key-doc>div{font-size:14px}
+    .tag-key-doc small,.tag-key-member small{display:block;font-size:13px}
+    .workspace-key-dialog .key-loss,.api-impact .key-loss{color:var(--error);background:var(--error-bg);border-radius:6px;padding:4px 8px}
+    .tag-key-members{margin:6px 0 0;font-size:14px}
+    .tag-key-members summary{cursor:pointer;color:var(--action);font-weight:600;padding:6px 0}
+    .tag-key-member{border-top:1px solid var(--line);padding:10px 0}
+    .tag-key-member>div{flex:1;min-width:min(150px,100%)}
+    .tag-key-member button{flex:none}
+    .tag-delete-confirm.api-impact{width:min(580px,calc(100% - 24px));overflow-wrap:anywhere}
+    .api-impact footer{position:sticky;bottom:0;background:var(--ui-panel);padding:8px 0}
     .key-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
     .key-choices{min-width:0;margin:8px 0 0;padding:9px;border:1px solid var(--line);border-radius:10px}
     .key-choices legend{padding:0 5px;font-weight:650}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 
 const built=await build({entryPoints:['src/editor-structure.ts'],bundle:true,format:'esm',platform:'node',write:false});
-const {applyStructureChange,cellTextChildIds}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
+const {applyStructureChange,cellTextChildIds,newTableWidth,paperTableMetrics}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 const empty=()=>({type:'object',fields:{}});
 const section={sectionId:'s'};
 function blank(){
@@ -130,4 +130,29 @@ test('rejects native body columns in cover sections and invalid presets',()=>{
   for(const weights of [[],[0,1],[Infinity,1],[-1,2],[1,1,1,1]]){
     assert.throws(()=>applyStructureChange(blank(),{kind:'node',at:section,type:'columns',layoutWeights:weights}));
   }
+});
+
+test('a grid inserted in the 40% lane follows its width and retains manual proportions',()=>{
+  const split=applyStructureChange(blank(),{kind:'node',at:section,type:'columns',layoutWeights:[60,40]});
+  const at={...split.selection,part:'column:1'},available=newTableWidth(split.definition,at);
+  const close=(a,b)=>assert.ok(Math.abs(a-b)<.0001,a+' vs '+b);
+  close(available,(newTableWidth(split.definition,section)-12)*.4);
+  const grid=applyStructureChange(split.definition,{kind:'node',at,type:'table',tableSize:{rows:3,columns:2}});
+  const tab=grid.selection,metrics=d=>paperTableMetrics(d,tab);
+  const f=grid.definition.sections[0].source.fragment;
+  assert.deepEqual(f.rootIds,[at.nodeId]);
+  assert.deepEqual(f.nodes[at.nodeId].columns.map(c=>c.childIds),[[],[tab.nodeId]]);
+  close(metrics(grid.definition).total,available);
+  const before=structuredClone(grid.definition);
+  const resize=(d,fraction)=>applyStructureChange(d,{kind:'column-boundary',at,left:0,fraction,frameOwner:true}).definition;
+  const wider=resize(grid.definition,.5);
+  close(metrics(wider).total,available*1.25);
+  assert.deepEqual(grid.definition,before);
+  const reduced=applyStructureChange(wider,{kind:'paper-table',action:'resize',at:tab,percent:80,edge:'right'}).definition;
+  const narrow=resize(reduced,.65);
+  close(metrics(narrow).total,available*.35/.4*.8);
+  close(metrics(narrow).widths[0],metrics(narrow).widths[1]);
+  assert.throws(()=>resize(narrow,.99));
+  const cell=f.nodes[f.nodes[tab.nodeId].rowIds[0]].cellIds[0];
+  assert.throws(()=>applyStructureChange(grid.definition,{kind:'node',at:{...section,nodeId:cell},type:'table',tableSize:{rows:2,columns:2}}));
 });

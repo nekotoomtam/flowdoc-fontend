@@ -37,8 +37,9 @@ export function insideLocal(x:number,y:number,box:{left:number;top:number;right:
   return x>=box.left&&x<box.right&&y>=box.top&&y<box.bottom;
 }
 const content:InsertTool[]=['text','image','line'];
-export function localTools(scope:string){
-  return scope?content:choices;
+const laneContent:InsertTool[]=[...content,'table'];
+export function localTools(scope:string,bodyColumn=false){
+  return bodyColumn?laneContent:scope?content:choices;
 }
 
 // Remove stale siblings first so a missing target never moves the other
@@ -106,7 +107,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
     if(trigger===button){close(true);return;}
     close();
     if(!spot.owner.isConnected||!hooks.enabled())return;
-    const options=localTools(scope).filter(k=>hooks.allowed(spot,k));
+    const options=localTools(scope,spot.owner.hasAttribute('data-body-column')).filter(k=>hooks.allowed(spot,k));
     if(!options.length)return;
     trigger=button;menuOwner=spot.owner;button.setAttribute('aria-expanded','true');
     const title=document.createElement('strong');title.textContent='เพิ่ม'+where;
@@ -215,7 +216,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
           old.row.classList.contains('inset')===insetSlot&&old.button.classList.contains('with-caption')===!!target?.caption;
         const unchangedCell=same&&local&&table?.contains(owner);
         if(!unchangedCell){
-          const allowed=active?hooks.allowed(spot,active.tool):localTools(scope).some(k=>hooks.allowed(spot,k));
+          const allowed=active?hooks.allowed(spot,active.tool):localTools(scope,owner.hasAttribute('data-body-column')).some(k=>hooks.allowed(spot,k));
           if(!allowed)continue;
         }
         if(beforeTable)insets.push([children[i],insetSlot]);

@@ -54,6 +54,7 @@ test('a shared edge targets just one cell even on adjacent rows',()=>{
 });
 test('inside menus cannot create page layouts while the page still can',()=>{
   for(const scope of ['คอลัมน์ 1','แถว 1 เซลล์ 2'])assert.deepEqual(localTools(scope),['text','image','line']);
+  assert.deepEqual(localTools('คอลัมน์ 2',true),['text','image','line','table']);
   assert.deepEqual(localTools(''),['text','image','line','two-columns','table','page-break']);
 });
 

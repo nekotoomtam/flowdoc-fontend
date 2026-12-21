@@ -1176,7 +1176,10 @@ function validateGraphWithIds(input, ctx, path) {
         }
         total += c.weight;
         for (const cid of refs(c.childIds, at + ".childIds")) {
-          if (!own(nodes, cid) || !["text-block", "image", "line"].includes(nodes[cid]?.type)) fail(at + ".childIds");
+          const child = own(nodes, cid) ? nodes[cid] : void 0;
+          if (child?.type === "table" && !ctx.bandText) {
+            if (child.props?.extendVerticalBordersToBodyEnd || child.rowGroups?.length) fail(at + ".childIds");
+          } else if (!["text-block", "image", "line"].includes(child?.type)) fail(at + ".childIds");
           children.push(cid);
         }
       }
@@ -1186,7 +1189,7 @@ function validateGraphWithIds(input, ctx, path) {
         fail(p);
         continue;
       }
-      if (own(n.props, "tableOffsetRatio") && (!validTableOffset(n.props.tableOffsetRatio) || !input.rootIds.includes(id) || n.props.extendVerticalBordersToBodyEnd)) fail(p + ".props.tableOffsetRatio");
+      if (own(n.props, "tableOffsetRatio") && (!validTableOffset(n.props.tableOffsetRatio) || n.props.extendVerticalBordersToBodyEnd)) fail(p + ".props.tableOffsetRatio");
       if (own(n.props, "extendVerticalBordersToBodyEnd") && typeof n.props.extendVerticalBordersToBodyEnd !== "boolean") fail(p + ".props.extendVerticalBordersToBodyEnd");
       for (const key of tableStrokeErrors(n.props)) fail(p + ".props." + key);
       for (const k of ["headerFillColor", "borderColor"]) if (own(n.props, k) && (typeof n.props[k] !== "string" || !/^([0-9a-fA-F]{6})$/.test(n.props[k]))) fail(p + ".props." + k);
@@ -1708,6 +1711,9 @@ function nativeTableProbe(tableId, cell, runtime) {
 // src/layout/cellTableFlow.ts
 var eps = 1e-6;
 async function cellTableFlow(d, t, runtime, s) {
+  for await (const _ of tablePages(d, t, runtime, s)) s.nextPage();
+}
+async function* tablePages(d, t, runtime, s) {
   const pass = s.pass?.table === t ? s.pass : void 0;
   const grid = pass?.cells ? void 0 : resolveTableGrid(t, d.nodes);
   const widths = t.columns.map((c) => toPt(c.width));
@@ -1966,7 +1972,7 @@ async function cellTableFlow(d, t, runtime, s) {
   };
   for (const c of body) if (!s.bounded && c.padding.top + c.padding.bottom > fullBodyHeight + eps) throw new LayoutError(c.id, "Cell padding exceeds printable page");
   if (!pause && (!rowIds.length || geometry().ys.at(-1) <= eps)) {
-    if (s.y + headerHeight > s.bottom + eps) s.nextPage();
+    if (s.y + headerHeight > s.bottom + eps) yield;
     if (headerCount) drawHeader();
     return;
   }
@@ -2100,7 +2106,7 @@ async function cellTableFlow(d, t, runtime, s) {
       first = false;
       cuts.push(saved);
       planCache.stats.replayedCuts++;
-      s.nextPage();
+      yield;
       continue;
     }
     canReplay = false;
@@ -2233,7 +2239,7 @@ async function cellTableFlow(d, t, runtime, s) {
         return r?.type === "table-row" && !r.props.allowBreak && g.ys[i] <= from + eps && g.ys[i + 1] > from + eps;
       }) ? "unbreakable-item-does-not-fit" : "height-limit");
       if (s.y > s.top + eps || (s.nextCapacity ?? 0) > s.bottom - s.top + eps) {
-        s.nextPage();
+        yield;
         continue;
       }
       throw new LayoutError(t.id, "Merged row made no progress");
@@ -2287,7 +2293,7 @@ async function cellTableFlow(d, t, runtime, s) {
         const lines = cellsByRow.get(row).map((c) => c.lines.map((l) => [l.offset, l.drawn]));
         s.source.save({ row: (s.source.start?.row ?? 0) + row, rowY: g.ys[row], from, lines });
       }
-      s.nextPage();
+      yield;
       if (pause) {
         const before = released;
         while (released < rowIds.length && g.ys[released + 1] <= from && cellsByRow.get(released).every((c) => c.lines.every((l) => l.drawn))) {
@@ -2479,34 +2485,69 @@ async function flowBodyColumns(d, block, runtime, flow) {
   let x = flow.left;
   const stacks = block.columns.map(({ childIds }, i) => {
     const width = geometry.widths[i];
-    const stack = { childIds, x, width, child: 0, items: [], index: 0 };
+    const stack = { childIds, x, width, child: 0, items: [], index: 0, y: flow.y, grid: void 0 };
     x += width + geometry.gap;
     return stack;
   });
   for (; ; ) {
     let end = flow.y, more = false;
     for (const s of stacks) {
-      let at = flow.y;
+      s.y = flow.y;
       for (; ; ) {
         flow.signal?.throwIfAborted();
+        if (s.grid) {
+          if (!(await s.grid.next()).done) {
+            more = true;
+            break;
+          }
+          s.grid = void 0;
+          continue;
+        }
         if (s.index === s.items.length) {
           if (s.child === s.childIds.length) break;
           const id = s.childIds[s.child++];
+          const node = d.nodes[id];
+          if (node?.type === "table") {
+            if (!node.rowIds.length) continue;
+            const width = node.columns.reduce((n, c) => n + toPt(c.width), 0);
+            const offset = Math.max(0, s.width - width) * (node.props.tableOffsetRatio ?? 0);
+            s.grid = tablePages(d, node, runtime, {
+              ...flow.tablePaint(node),
+              left: s.x + offset,
+              availableWidth: s.width,
+              get y() {
+                return s.y;
+              },
+              set y(value) {
+                s.y = value;
+              },
+              get top() {
+                return flow.top;
+              },
+              get bottom() {
+                return flow.bottom;
+              },
+              get nextCapacity() {
+                return flow.nextCapacity;
+              }
+            });
+            continue;
+          }
           s.items = await measureCellContent(d, [id], s.width, runtime);
           s.index = 0;
           continue;
         }
         const item = s.items[s.index];
-        if (at + item.heightPt > flow.bottom + 1e-6) {
+        if (s.y + item.heightPt > flow.bottom + 1e-6) {
           if (item.heightPt > flow.nextCapacity + 1e-6) throw new LayoutError(item.nodeId, "Column item exceeds page content height");
           more = true;
           break;
         }
-        flow.emit(item, s.x, at, s.width);
-        at += item.heightPt;
+        flow.emit(item, s.x, s.y, s.width);
+        s.y += item.heightPt;
         s.index++;
       }
-      end = Math.max(end, at);
+      end = Math.max(end, s.y);
     }
     if (!more) {
       flow.y = end;
@@ -2731,6 +2772,29 @@ async function documentFlow(d, runtime, images = {}, bounds) {
       const frameLeft = x + (item.align === "right" ? width - fw : item.align === "center" ? (width - fw) / 2 : 0);
       addImage({ nodeId: item.nodeId, resourceId: item.resourceId, xPt: frameLeft + (fw - iw) / 2, yPt: at + (fh - ih) / 2, widthPt: iw, heightPt: ih });
     };
+    const tablePaint = (t, bounded) => ({
+      fill(xPt, yPt, widthPt3, heightPt2, color, nodeId) {
+        current.fills ??= [];
+        current.fills.push({ xPt, yPt, widthPt: widthPt3, heightPt: heightPt2, color, nodeId });
+      },
+      emitItem,
+      border(x1Pt, y1Pt, x2Pt, y2Pt, nodeId, stroke = resolveTableStroke(t, "insideHorizontal")) {
+        if (!legacyTableStrokeGeometry(t)) {
+          const half = tableStrokeEnvelope(t) / 2, minX = bounded ? left : 0, maxX = bounded ? left + available : current.widthPt, minY = bounded ? fixed.start : 0, maxY = bounded ? limit() : current.heightPt;
+          if (maxX - minX < half * 2 || maxY - minY < half * 2) throw new LayoutError(nodeId, "Stroke exceeds available frame");
+          x1Pt = Math.max(minX + half, Math.min(maxX - half, x1Pt));
+          x2Pt = Math.max(minX + half, Math.min(maxX - half, x2Pt));
+          y1Pt = Math.max(minY + half, Math.min(maxY - half, y1Pt));
+          y2Pt = Math.max(minY + half, Math.min(maxY - half, y2Pt));
+          if (Math.hypot(x2Pt - x1Pt, y2Pt - y1Pt) <= epsilon) throw new LayoutError(nodeId, "Styled stroke does not fit available frame");
+        } else if (bounded) {
+          x1Pt = Math.max(left + 0.25, Math.min(left + available - 0.25, x1Pt));
+          x2Pt = Math.max(left + 0.25, Math.min(left + available - 0.25, x2Pt));
+        }
+        current.borders ??= [];
+        current.borders.push({ x1Pt, y1Pt, x2Pt, y2Pt, nodeId, ...strokePaintProps(stroke) });
+      }
+    });
     const table = async (t) => {
       const bounded = !!fixed;
       if (bounded) y += 0.25;
@@ -2788,27 +2852,7 @@ async function documentFlow(d, runtime, images = {}, bounds) {
             y = v;
           },
           nextPage,
-          fill(xPt, yPt, widthPt3, heightPt2, color, nodeId) {
-            current.fills ??= [];
-            current.fills.push({ xPt, yPt, widthPt: widthPt3, heightPt: heightPt2, color, nodeId });
-          },
-          emitItem,
-          border(x1Pt, y1Pt, x2Pt, y2Pt, nodeId, stroke = resolveTableStroke(t, "insideHorizontal")) {
-            if (!legacyTableStrokeGeometry(t)) {
-              const half = tableStrokeEnvelope(t) / 2, minX = bounded ? left : 0, maxX = bounded ? left + available : current.widthPt, minY = bounded ? fixed.start : 0, maxY = bounded ? limit() : current.heightPt;
-              if (maxX - minX < half * 2 || maxY - minY < half * 2) throw new LayoutError(nodeId, "Stroke exceeds available frame");
-              x1Pt = Math.max(minX + half, Math.min(maxX - half, x1Pt));
-              x2Pt = Math.max(minX + half, Math.min(maxX - half, x2Pt));
-              y1Pt = Math.max(minY + half, Math.min(maxY - half, y1Pt));
-              y2Pt = Math.max(minY + half, Math.min(maxY - half, y2Pt));
-              if (Math.hypot(x2Pt - x1Pt, y2Pt - y1Pt) <= epsilon) throw new LayoutError(nodeId, "Styled stroke does not fit available frame");
-            } else if (bounded) {
-              x1Pt = Math.max(left + 0.25, Math.min(left + available - 0.25, x1Pt));
-              x2Pt = Math.max(left + 0.25, Math.min(left + available - 0.25, x2Pt));
-            }
-            current.borders ??= [];
-            current.borders.push({ x1Pt, y1Pt, x2Pt, y2Pt, nodeId, ...strokePaintProps(stroke) });
-          }
+          ...tablePaint(t, bounded)
         });
         if (bounded) y += 0.25;
         return;
@@ -2911,6 +2955,10 @@ async function documentFlow(d, runtime, images = {}, bounds) {
             signal: bounds?.signal,
             nextPage,
             emit: emitItem,
+            get top() {
+              return top;
+            },
+            tablePaint: (t) => tablePaint(t, false),
             get y() {
               return y;
             },

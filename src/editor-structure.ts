@@ -288,13 +288,22 @@ export function canAppendColumn(def:Definition,at:Ref){
       });
     });
 }
-// Direct paper actions apply to independent body tables only. Linked formats,
-// nested grids and templates with repeated or spanning cells have other owners.
+// Only the section or one of its direct body lanes can own a paper grid.
+// Search roots, never the row/cell graph, when resolving its containing block.
+function tableLane(f:Fragment,id:string){
+  if(f.rootIds.includes(id))return;
+  for(const root of f.rootIds){
+    const group=f.nodes[root];
+    if(group?.type!=='columns')continue;
+    const column=group.columns?.find(c=>c.childIds?.includes(id));
+    if(column)return {group,column};
+  }
+}
 export function plainBodyTable(def:Definition,at:Ref){
   if(at.part||at.band||at.formatId||!at.nodeId)return;
   const host=def.sections.find(s=>s.id===at.sectionId)?.source;
   const fragment=host?.fragment,table=fragment?.nodes[at.nodeId];
-  if(!host||!fragment||table?.type!=='table'||!fragment.rootIds.includes(table.id)||
+  if(!host||!fragment||table?.type!=='table'||(!fragment.rootIds.includes(table.id)&&!tableLane(fragment,table.id))||
     !canAppendColumn(def,at)||!plainTable(host,fragment,table)||linkedGridFor(def,at))return;
   return {fragment,table};
 }
@@ -487,14 +496,25 @@ export function tableSizeIssue(size:TableSize,available:number){
   if(available/columns<minimum)return 'พื้นที่นี้วางได้ไม่เกิน '+Math.floor(available/minimum)+' คอลัมน์ · ลดจำนวนคอลัมน์';
 }
 export function newTableWidth(def:Definition,at:Ref){
-  const {section}=resolve(def,at);
+  const {section,node,fragment}=resolve(def,at);
   const band=at.band&&section[at.band];
   const page=def.pageLayouts?.[section.pageLayoutId??def.book.defaultPageLayoutId]?.page;
   const size=paperSizes[page?.size??'A4'];
   if(!size)return fail('ไม่พบขนาดกระดาษสำหรับตาราง');
-  return size[page?.orientation==='landscape'?1:0]
+  const available=size[page?.orientation==='landscape'?1:0]
     -widthPoints(band?.placement?.left??page?.margin?.left,0)
     -widthPoints(band?.placement?.right??page?.margin?.right,0);
+  if(!band&&!at.formatId&&fragment&&node){
+    const owner=node.type==='columns'&&at.part?.startsWith('column:')
+      ?{group:node,column:node.columns?.[layoutColumn(def,at).index]}
+      :node.type==='table'?tableLane(fragment,node.id):undefined;
+    if(owner?.column){
+      const columns=owner.group.columns!;
+      const usable=available-widthPoints(owner.group.props?.gap,0)*(columns.length-1);
+      return usable*(owner.column.weight??1)/columns.reduce((n,c)=>n+(c.weight??1),0);
+    }
+  }
+  return available;
 }
 function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:string},pageField?:'current'|'total'|'sectionTotal',position?:{anchor:string;side:'before'|'after'},tablePreset?:'two-columns',layoutWeights?:number[],tableSize?:TableSize):Ref {
   const {section,host,node,fragment,format}=resolve(def,at);
@@ -509,7 +529,7 @@ function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:str
   if(type==='columns'&&(node||at.band||format||section.role==='cover'||!layoutWeights||
      layoutWeights.length<1||layoutWeights.length>3||!layoutWeights.every(w=>Number.isFinite(w)&&w>0)||
      !Number.isFinite(layoutWeights.reduce((a,b)=>a+b,0))))return fail('เลือกคอลัมน์ 1–3 ช่องในเนื้อหาเอกสาร');
-  const allowed=cell||lane?['text-block','image','line']:at.band?['text-block','line','image','page-field','table']:[...rootTypes,'image','table-of-contents','columns'];
+  const allowed=lane?['text-block','image','line','table']:cell?['text-block','image','line']:at.band?['text-block','line','image','page-field','table']:[...rootTypes,'image','table-of-contents','columns'];
   if(!allowed.includes(type))fail('ชนิด node นี้วางในตำแหน่งที่เลือกไม่ได้');
   const f=fragment??authored(section);
   const next:DocNode=type==='text-block'||type==='page-field'?text(def):{id:uid(),type,...(type==='line'?{props:{}}:{})};
@@ -530,9 +550,10 @@ function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:str
   if(type==='table-of-contents')next.props={textStyleId:Object.keys(def.styles)[0],scope:{kind:'section'}} as DocNode['props'];
   if(type==='table'){
     const {columns=2,rows=1}=tableSize??{};
+    if(lane&&!tableSize)return fail('เลือกขนาดตารางสำหรับคอลัมน์');
     let width=90;
     if(tableSize){
-      if(tablePreset||node)return fail('ตำแหน่งนี้ไม่รองรับการสร้างตารางตามขนาด');
+      if(tablePreset||(node&&!lane))return fail('ตำแหน่งนี้ไม่รองรับการสร้างตารางตามขนาด');
       const available=newTableWidth(def,at);
       const problem=tableSizeIssue(tableSize,available);
       if(problem)return fail(problem);
@@ -1072,7 +1093,12 @@ function contentMinimum(fragment:Fragment,ids:string[],existingWidth:number,ctx?
     if(!child)return;
     const props=child.props;
     let required:number,label:string;
-    if(child.type==='frame'){
+    if(child.type==='table'&&ctx&&ctx.at.part?.startsWith('column:')&&!ctx.at.band){
+      const grid=paperTableMetrics(ctx.definition,{...ctx.at,nodeId:id,part:undefined});
+      if(!grid||grid.total>existingWidth+1e-6)return;
+      required=grid.minTotal*existingWidth/grid.total;
+      label='ตารางและเนื้อหาในเซลล์';
+    }else if(child.type==='frame'){
       const border=widthPoints(props?.border?.width,.5);
       const inset=2*border+widthPoints(props?.padding?.left,0)+widthPoints(props?.padding?.right,0);
       const text=ctx?frameContentWidth(ctx.definition,{...ctx.at,nodeId:id,part:undefined}):0;
@@ -1352,6 +1378,30 @@ export function* tableDividerSteps(table:DocNode,fragment:Fragment,left:number,c
   return {min:Math.min(widths[left],minWidth)/pair,max:1-Math.min(widths[left+1],rightMinWidth)/pair,minReason,maxReason};
 }
 
+// Keep both the table's share of its lane and the track proportions. Capture
+// absolute sizes before the weights, gap count or lane indices change.
+function captureLaneTables(def:Definition,at:Ref){
+  if(at.band)return ()=>{};
+  const {columns,fragment}=layoutColumn(def,at);
+  const tables=columns.flatMap(c=>(c.childIds??[]).flatMap(id=>{
+    const table=fragment.nodes[id];
+    if(table?.type!=='table')return [];
+    const ref={...at,nodeId:id,part:undefined},metrics=paperTableMetrics(def,ref);
+    if(!metrics)return fail('ตารางในคอลัมน์นี้ยังปรับขนาดไม่ได้');
+    return [{table,ref,metrics}];
+  }));
+  return ()=>{
+    for(const {table,ref,metrics} of tables){
+      if(!fragment.nodes[table.id])continue;
+      const available=newTableWidth(def,ref);
+      if(Math.abs(available-metrics.available)<1e-7)continue;
+      const scale=available/metrics.available;
+      if(!Number.isFinite(scale)||metrics.total*scale<metrics.minTotal-1e-7)
+        fail('พื้นที่คอลัมน์ไม่พอสำหรับตารางและเนื้อหาในเซลล์');
+      table.columns!.forEach((track,i)=>{track.width=pt(metrics.widths[i]*scale);});
+    }
+  };
+}
 export function layoutDividerLimits(def:Definition,at:Ref,left:number):DividerLimits|undefined{
   const {node,fragment,section}=resolve(def,at);
   const band=at.band&&section[at.band],columns=node?.columns;
@@ -1569,11 +1619,14 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     if(!Number.isInteger(left)||!(left===index||left===index-1)||!columns[left]||!columns[left+1]||!(fraction>0&&fraction<1))
       return fail('เลือกขอบร่วมระหว่างสองคอลัมน์');
     if(change.frameOwner)checkDividerLimits(layoutDividerLimits(def,change.at,left),fraction);
+    const resize=captureLaneTables(def,change.at);
     const total=(columns[left].weight??1)+(columns[left+1].weight??1);
     columns[left].weight=total*fraction;columns[left+1].weight=total*(1-fraction);
+    resize();
     selection=change.at;
   }else if(change.kind==='layout-column'){
     const {columns,index,ids}=layoutColumn(def,change.at);
+    const resize=captureLaneTables(def,change.at);
     let next=index;
     if(change.action==='weight'){
       if(!Number.isFinite(change.weight)||!(change.weight!>0))return fail('สัดส่วนต้องมากกว่า 0');
@@ -1586,6 +1639,7 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
       next=index+(change.action==='add-after'?1:0);
       columns.splice(next,0,{weight:columns[index].weight??1,childIds:[]});
     }
+    resize();
     selection={...change.at,part:'column:'+next};
   }else if(change.kind==='column-content'){
     const {fragment,ids}=layoutColumn(def,change.at);

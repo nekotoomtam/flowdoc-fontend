@@ -1110,13 +1110,22 @@ function tableGeometry(node:DocNode){
   const widths=(node.columns??[]).map(column=>points(column.width));
   return {widths,total:widths.reduce((sum,width)=>sum+width,0)};
 }
-function sizePaperTable(block:HTMLElement,table:HTMLTableElement,columns:HTMLTableColElement,node:DocNode){
+function sizePaperTable(block:HTMLElement,table:HTMLTableElement,columns:HTMLTableColElement,node:DocNode,item:Outline){
   const {widths,total}=tableGeometry(node);
   widths.forEach((width,index)=>{
     const col=columns.children[index] as HTMLTableColElement;
     col.style.width=total?(width/total*100)+'%':'';
   });
   table.style.width=total?'min(100%, '+unit(total)+')':'';
+  // The flex lane changes on every pointer move. CSS scales its child
+  // without staging a definition or measuring the cells until release.
+  if(item.parent&&bodyLane(item.parent)){
+    const available=newTableWidth(draft.definition,item.ref);
+    const percent=Math.min(100,100*total/available);
+    table.style.width=percent+'%';
+    block.style.setProperty('--table-start',((100-percent)*(node.props?.tableOffsetRatio??0))+'%');
+    return {widths,total};
+  }
   // Keep the wrapper at body width for insertion points and pointer deltas.
   const offset=node.props?.tableOffsetRatio;
   if(offset)block.style.setProperty('--table-start','max(0px, calc((100% - '+unit(total)+') * '+offset+'))');
@@ -1219,7 +1228,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     }else if(item.type==='table'){
       const table=element('table'), body=element('tbody'), columns=element('colgroup');
       for(const _ of item.node!.columns??[])columns.append(element('col'));
-      const geometry=sizePaperTable(block,table,columns,item.node!);
+      const geometry=sizePaperTable(block,table,columns,item.node!,item);
       const tableHandle=choose(item,'ตาราง','definition-control definition-table-handle');
       const tableNumber=(item.parent?.children.filter(child=>child.type==='table').indexOf(item)??0)+1;
       tableHandle.title='เลือกตาราง '+tableNumber;
@@ -2828,7 +2837,7 @@ function tableProjection(section:Section,selected:Outline,action:string,moved?:R
     item.node=node;
     if(project)project();
     else{
-      const geometry=sizePaperTable(block,table,columns,node);
+      const geometry=sizePaperTable(block,table,columns,node,item);
       edges.replaceWith(paperTableControls(block,table,item,geometry));
       if(action==='table-divider')cellAdd?.refreshColumns(table);
     }
@@ -3048,7 +3057,7 @@ const refreshStylePanel=installTemplateStyles({
   fonts:()=>listFonts()
 });
 type FontOption={releaseId:string;familyName:string;version:number;faces:{weight:number;style:string}[]};
-let bodyColumnsEnabled=false,tablePositionEnabled=false;
+let bodyColumnsEnabled=false,tablePositionEnabled=false,columnTablesEnabled=false;
 const bodyPreset=q<HTMLSelectElement>('body-column-preset');
 const nativeLayout=(section:Section)=>bodyColumnsEnabled&&section.role!=='cover';
 const bodyLane=(item:Outline)=>item.type==='column'&&!item.ref.band&&!item.ref.formatId&&nativeLayout(item.sectionRef.current);
@@ -3087,6 +3096,7 @@ function listFonts(){
       workingPreviewEnabled=response.headers.get('X-FlowDoc-Working-Preview')==='1';
       cellRulesEnabled=response.headers.get('X-FlowDoc-Cell-Rules')==='1';
       tablePositionEnabled=response.headers.get('X-FlowDoc-Table-Position')==='1';
+      columnTablesEnabled=response.headers.get('X-FlowDoc-Column-Tables')==='1';
       showBodyColumns(response.headers.get('X-FlowDoc-Body-Columns')==='1');
     }
     const body=await response.json();
@@ -3147,7 +3157,11 @@ function bandSettings(item:Outline){
 }
 function nodeOptions(item:Outline):[string,string][]{
   const tableName=paperAuthoring?'ตาราง…':'ตาราง 2 คอลัมน์';
-  if(bodyLane(item))return [['text-block','ข้อความ'],['image','ภาพ'],['line','เส้น']];
+  if(bodyLane(item)){
+    const options:[string,string][]=[['text-block','ข้อความ'],['image','ภาพ'],['line','เส้น']];
+    if(columnTablesEnabled&&paperAuthoring)options.push(['table',tableName]);
+    return options;
+  }
   if(item.type==='table-cell'){
     const options:[string,string][]=[['text-block','ข้อความ'],['image','ภาพ']];
     if(cellRulesEnabled)options.push(['line','เส้น']);return options;
@@ -6228,6 +6242,7 @@ async function readDraft(part?:string,cancel?:AbortSignal):Promise<Draft> {
   workingPreviewEnabled=!embedded&&response.headers.get('X-FlowDoc-Working-Preview')==='1';
   cellRulesEnabled=response.headers.get('X-FlowDoc-Cell-Rules')==='1';
   tablePositionEnabled=!embedded&&!company&&response.headers.get('X-FlowDoc-Table-Position')==='1';
+  columnTablesEnabled=!embedded&&!company&&response.headers.get('X-FlowDoc-Column-Tables')==='1';
   showBodyColumns(!embedded&&!company&&response.headers.get('X-FlowDoc-Body-Columns')==='1');
   if(sharedPreview&&response.status===410)throw Error(shareUnavailable);
   const reply=await response.json() as ServiceReply & {opening?:NonNullable<typeof openingRows>;slice?:RowSlice<Draft>};

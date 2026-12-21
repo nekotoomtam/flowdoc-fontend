@@ -252,6 +252,47 @@ body:not(.paper-authoring) #paper .definition-area:hover, body:not(.paper-author
 #paper-order p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #paper-actions>.paper-remove:not(:disabled){color:var(--error);border-color:var(--error-edge)}
 #paper-actions>.paper-remove:disabled{opacity:.55;cursor:default}
+/* Each command has one place in the inspector. Keep expanded controls
+   in the scrolling column so they cannot cover the paper or the next field. */
+.selection-inspector #property-tools{padding:10px 12px}
+#property-tools:not(:has(#paper-actions>*,#paper-paint>*,#paper-order>*,#selected-table-size:not([hidden]))){display:none}
+.selection-inspector #paper-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px}
+#paper-actions .paper-quick-action{
+  grid-column:1/-1;display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))
+}
+#paper-actions .paper-quick-action button{
+  font-weight:500;line-height:1.45;white-space:normal;overflow-wrap:anywhere;
+  padding:6px 7px;min-height:34px
+}
+#paper-actions .paper-quick-action button:first-child,
+#paper-actions .paper-quick-action button:last-child:nth-child(even){grid-column:1/-1}
+#paper-actions .paper-quick-action button:not(:first-child){
+  color:var(--selection-text);border-color:var(--selection-border);background:var(--surface)
+}
+#paper-actions .paper-quick-action:has(.choose-lane) button.choose-lane{
+  grid-column:auto;background:var(--selection);color:var(--selection-text);border-color:var(--selection-border)
+}
+#paper-actions .paper-quick-action:has(.choose-lane) button:not(.choose-lane),
+#paper-actions .paper-quick-action button.choose-lane:nth-last-child(2):nth-child(odd){grid-column:1/-1}
+.selection-inspector #paper-selection{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+#paper-actions .paper-quick-action button:not(:disabled):hover{filter:brightness(.95)}
+#paper-actions>.paper-remove{grid-column:2;align-self:start}
+#paper-actions>details:only-child,#paper-actions>details:last-child{grid-column:1/-1}
+#editor #paper-actions>details>summary{display:flex;justify-content:space-between}
+.selection-inspector #paper-actions .paper-command-list{
+  position:static;max-height:none;max-width:none;min-width:0;box-shadow:none;
+  border:0;padding:3px 0;margin-top:4px
+}
+#paper-paint:not(:empty){margin-top:10px}
+#actions,#actions>div{display:grid;gap:5px;min-width:0;align-items:stretch}
+#actions:empty{display:none}
+#actions>div+div{border-top:1px solid var(--line);padding-top:6px}
+#actions button,#paper-actions .paper-command-list button{
+  text-align:start;white-space:normal;overflow-wrap:anywhere;line-height:1.5;padding:6px 8px
+}
+#actions button:not(:disabled):hover{background:var(--selection)}
+#advanced-details :is(#selection,#path,#selection-detail){font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#advanced-details #selection{margin-top:10px}
 #paper button.definition-inline[aria-current=true]{background:var(--paper-field-active)}
 .paper-edit-tools{position:sticky;top:var(--editor-title-height,0px);z-index:3}
 body:not(.paper-authoring) #paper .definition-text:has(> .definition-marker[aria-current=true]), body:not(.paper-authoring) #paper td:has(> .definition-cell-control[aria-current=true]){box-shadow:inset 0 0 0 2px var(--paper-field-edge)}

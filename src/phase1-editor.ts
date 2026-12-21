@@ -3,6 +3,7 @@ import {installMeasuredPaper} from './editor-measured-paper';
 import {inTextRun,paperContainer,paperScopes} from './editor-paper-targets';
 import {windowedCellKeys} from './editor-cell-selection';
 import {mountCellAdd} from './editor-cell-add';
+import {propertyOrder,columnShares,type PropertyCommand} from './editor-property-actions';
 import {columnDiagram,columnPreset} from './editor-column-choices';
 import {captureDockOrigin,paperToolFrame,resetDockOrigin} from './editor-paper-dock';
 import {copyableRowContent,canDuplicatePlainRow,plainBodyTable,cellTextChildIds,linkedColumnIssue,linkedGridFor,tableColumnInsertProblem} from './editor-structure';
@@ -635,8 +636,11 @@ let liveParagraphCopies:Outline[]|undefined;
 const liveTextControls=new Map<Outline,HTMLElement[]>();
 const typedAriaLabels=new Map<HTMLElement,string>(),typedTitles=new Map<HTMLElement,string>();
 let typedLabelTimer:number|undefined;
+let editedCaption:Outline|undefined;
 function flushTypedLabels(){
   clearTimeout(typedLabelTimer);
+  if(editedCaption&&editedCaption===selection)showInspectorCaption(editedCaption);
+  editedCaption=undefined;
   for(const [el,label] of typedAriaLabels)if(el.isConnected&&el.getAttribute('aria-label')!==label)el.setAttribute('aria-label',label);
   for(const [el,title] of typedTitles)if(el.isConnected&&el.title!==title)el.title=title;
   typedAriaLabels.clear();typedTitles.clear();
@@ -2785,6 +2789,7 @@ function stageTypedRuns(ref:Ref,parts:Inline[]){
     for(let item:Outline|undefined=copy;item;item=item.parent)updateTextCaption(item);
   }
   if(selection&&(selection===paragraph||selection.parent===paragraph)){
+    editedCaption=selection;
     updatePlainText(q('selection'),selection.label);
     updatePlainText(q('path'),outlinePath(selection));
   }
@@ -3845,8 +3850,9 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
     if(summary.hidden){summary.textContent=label+' · '+value;summary.hidden=false;}
   };
   const navigate=(label:string,target:Outline)=>panel.append(button(label,()=>select(target,true)));
-  const edit=(label:string,run:()=>void)=>{
+  const edit=(command:PropertyCommand,label:string,run:()=>void)=>{
     const control=button(label,run);control.disabled=isSaving||hasConflict||draft.readOnly===true;
+    control.dataset.propertyCommand=command;
     if(!draft.readOnly)actions.append(control);
     return control;
   };
@@ -3874,7 +3880,7 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
       actions.append(element('strong','แก้ตาราง'));
       {
         const available=table.children.filter(child=>child.type==='table-row'&&child.children.some(cell=>cell.type==='table-cell'));
-        if(available.length){const adjust=edit('ปรับระยะใต้ข้อความทั้งแถว',()=>ask('ระยะใต้ข้อความในทุกเซลล์ของแถว',[
+        if(available.length){const adjust=edit('row-space','ปรับระยะใต้ข้อความทั้งแถว',()=>ask('ระยะใต้ข้อความในทุกเซลล์ของแถว',[
           {key:'row',label:'แถวในแม่แบบ',value:(row??available[0]).id,options:available.map((entry,index)=>[entry.id,String(index+1)])},
           {key:'padding',label:'ระยะใต้ข้อความ (มม.)',numeric:true}
         ],values=>{
@@ -3906,13 +3912,13 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
         q<HTMLButtonElement>('row-measure-edit').onclick=()=>adjust.click();
         }
       }
-      const editRow=edit('การแบ่งหน้าแถว',()=>editTableRow(table,row));
+      const editRow=edit('row-break','การแบ่งหน้าแถว',()=>editTableRow(table,row));
       if(rows<=(table.node?.props?.headerRowCount??0)){
         editRow.disabled=true;editRow.title='ตารางนี้มีเฉพาะหัวตาราง';
       }
       const widthLabel=linkedGridFor(draft.definition,table.ref)?linkedColumnLabel:'ความกว้างคอลัมน์';
-      edit(widthLabel,()=>editTableColumn(table,Math.max(0,column-1)));
-      edit('ระยะขอบในเซลล์',()=>editTableCell(table,cell));
+      edit('width',widthLabel,()=>editTableColumn(table,Math.max(0,column-1)));
+      edit('cell-padding','ระยะขอบในเซลล์',()=>editTableCell(table,cell));
     }
     if(row)note('การแบ่งหน้า',
       rowNumber<=(table.node?.props?.headerRowCount??0)?'หัวตารางอยู่ด้วยกัน':
@@ -3933,7 +3939,7 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
   if(item.type==='text-block'&&!item.node?.children?.length&&props?.heightMode==='fixed'&&props.height){
     const prior=props.height;
     note('ความสูงบล็อกเว้นระยะ',displayLength(prior));
-    edit('ปรับความสูง',()=>ask('ปรับความสูงบล็อกเว้นระยะ',[
+    edit('height','ปรับความสูง',()=>ask('ปรับความสูงบล็อกเว้นระยะ',[
       {key:'height',label:'ความสูง ('+prior.unit+')',numeric:true,value:String(prior.value)},
     ],values=>{
       const value=Number(values.height);
@@ -3941,13 +3947,13 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
     }));
   }
   if(item.type==='line'){
-    edit('ความยาวและความหนาเส้น',()=>ask('ความยาวและความหนาเส้น',[
+    edit('stroke','ความยาวและความหนาเส้น',()=>ask('ความยาวและความหนาเส้น',[
       {key:'width',label:'ความยาว (pt)',numeric:true,value:props?.width?String(lengthInPoints(props.width)):''},
       {key:'thickness',label:'ความหนา (pt)',numeric:true,value:props?.thickness?String(lengthInPoints(props.thickness)):'0.5'},
       {key:'align',label:'จัดแนว',value:props?.align??'left',options:[['left','ชิดซ้าย'],['center','กึ่งกลาง'],['right','ชิดขวา']]}
     ],v=>stage({kind:'rule-geometry',at:item.ref,width:{unit:'pt',value:Number(v.width)},thickness:{unit:'pt',value:Number(v.thickness)},align:v.align as 'left'|'center'|'right'})));
-    edit('ปรับระยะก่อนเส้น',()=>editLineSpacing(item,'before'));
-    edit('ปรับระยะหลังเส้น',()=>editLineSpacing(item,'after'));
+    edit('before','ปรับระยะก่อนเส้น',()=>editLineSpacing(item,'before'));
+    edit('after','ปรับระยะหลังเส้น',()=>editLineSpacing(item,'after'));
     const lengths=[props?.spaceBefore&&'ก่อนเส้น '+displayLength(props.spaceBefore),
       props?.spaceAfter&&'หลังเส้น '+displayLength(props.spaceAfter)].filter(Boolean);
     const chosen=spacing==='before'?props?.spaceBefore:spacing==='after'?props?.spaceAfter:undefined;
@@ -4011,6 +4017,16 @@ paperPathDetails.addEventListener('keydown',event=>{
   paperPathDetails.open=false;
   paperPathSummary.focus({preventScroll:true});
 });
+function showInspectorCaption(item:Outline){
+  const selected=q('paper-selection');
+  const type=itemType(item);
+  const hasType=item.label===type||item.label.startsWith(type+' ');
+  selected.replaceChildren(element('span',hasType?item.label:type));
+  if(!hasType)selected.append(document.createTextNode(item.label));
+  selected.title=outlinePath(item);
+  const current=q('paper-path-list').querySelector('[aria-current]');
+  if(current)updatePlainText(current,hasType?item.label:type+' '+item.label);
+}
 function showPaperLocation(item:Outline){
   const path=q('paper-path'),near=q('paper-path-near'),full=q('paper-path-list'),order=q('paper-order');
   const selected=q('paper-selection');
@@ -4045,11 +4061,7 @@ function showPaperLocation(item:Outline){
     current.setAttribute('aria-current','location');
     entry.append(current);full.append(entry);
   }
-  const type=itemType(item);
-  const hasType=item.label===type||item.label.startsWith(type+' ');
-  selected.replaceChildren(element('span',hasType?item.label:type));
-  if(!hasType)selected.append(document.createTextNode(item.label));
-  selected.title=outlinePath(item);
+  showInspectorCaption(item);
   if(draft.readOnly){
     order.append(element('p','ดูโครงต้นฉบับ · เปิดฉบับแก้ไขเพื่อเปลี่ยนโครง'));
     return;
@@ -4127,7 +4139,16 @@ function showColumnInsertActions(item:Outline){
     };
   }
 }
+let inspectorKey:string|undefined;
+let selectionCanCopyRow=false;
 function showActions(item:Outline){
+  const key=refKey(item.ref);
+  if(key!==inspectorKey){
+    inspectorKey=key;
+    const panel=q('editor-properties-panel');
+    if(panel.hasAttribute('data-drawer-open'))panel.querySelector('.inspector-scroll')!.scrollTop=0;
+    if(!hasConflict)q<HTMLDetailsElement>('advanced-details').open=false;
+  }
   showColumnInsertActions(item);
   if(caret?.item!==item)caret=undefined;
   updateTagTools(item);
@@ -4136,128 +4157,108 @@ function showActions(item:Outline){
   showPaperLocation(item);
   showFrameInspector(item);
   showCellInspector(item);
+  selectionCanCopyRow=false;
   if(draft.readOnly)return;
   const quick=element('div');
   quick.className='paper-quick-action';
-  paperActions.append(quick);
-  const directLabels=new Map([
-    ['แก้ข้อความ','แก้ข้อความ'],['เปลี่ยนตัวแปรที่ผูก','เปลี่ยนตัวแปร'],
-    ['แก้รูปแบบรายการนี้','แก้รูปแบบ'],['ขนาดกระดาษและระยะขอบ','ตั้งกระดาษ'],
-    ['จัดเนื้อหา ตัวแปร และการวนแถว','แก้ Format'],
-    ['ขนาดและระยะของแถบ','ขนาดและระยะ'],
-    ['จัดเนื้อหาและรูปแบบหัว–ท้าย','แก้รูปแบบ'],['+ เพิ่ม Format','+ เพิ่ม Format'],
-  ]);
-  const groups={
-    add:element('details'),edit:element('details'),more:element('details'),
-  };
-  const labels={add:'+ เพิ่ม',edit:'แก้ไข',more:'เพิ่มเติม'};
-  for(const key of ['add','edit','more'] as const){
-    const menu=groups[key];
-    const label=element('summary',labels[key]);
-    const commands=element('div');commands.className='paper-command-list';
-    menu.append(label,commands);paperActions.append(menu);
-    menu.addEventListener('toggle',()=>{
-      if(menu.open)for(const other of Object.values(groups))if(other!==menu)other.open=false;
+  const additions=element('details');
+  const list=element('div');list.className='paper-command-list';
+  additions.append(element('summary','+ เพิ่ม'),list);
+  const edits=element('div'),management=element('div');
+  const priority=propertyOrder(item.type,draft.tableMeasurement);
+  const primary:HTMLButtonElement[][]=priority.map(()=>[]);
+  const add=(name:string,run:()=>void,kind:'add'|'edit'|'more'='edit',command?:PropertyCommand,short=name)=>{
+    const rank=command?priority.indexOf(command):-1;
+    const control=button(rank>=0?short:name.replace('เพิ่ม node','เพิ่มองค์ประกอบ'),()=>{
+      additions.open=false;
+      run();
     });
-  }
+    if(rank>=0&&name!==short)control.title=name;
+    if(command==='choose-column')control.className='choose-lane';
+    control.disabled=isSaving||hasConflict;
+    if(rank>=0)primary[rank].push(control);
+    else (kind==='add'?list:kind==='edit'?edits:management).append(control);
+    return control;
+  };
   if(creationMode()){
     const part:Part=item.ref.formatId?'format-schema':item.ref.band?'band-schema':'section-schema';
     const owner=item.format?.label??item.format?.key??(item.ref.band?(item.ref.band==='header'?'หัวกระดาษ':'ท้ายกระดาษ'):item.sectionRef.current.label);
-    const control=button('นิยามตัวแปร',()=>{groups.more.open=false;void editPart(item.ref,part,'ตัวแปร · '+owner);});
-    control.disabled=isSaving||hasConflict;groups.more.lastElementChild!.append(control);
+    add('นิยามตัวแปร',()=>void editPart(item.ref,part,'ตัวแปร · '+owner),'more');
   }
-  const add=(name:string,run:()=>void,kind:keyof typeof groups='edit',sidebar=true)=>{
-    const invoke=()=>{groups[kind].open=false;run();};
-    for(const target of [groups[kind].lastElementChild!,...(sidebar?[actions]:[])]){
-      const label=target===actions?name:name.replace('เพิ่ม node','เพิ่มองค์ประกอบ');
-      const control=button(label,invoke);
-      control.disabled=isSaving||hasConflict;target.append(control);
-    }
-    const direct=directLabels.get(name);
-    const tableStructure=['table','table-row','table-cell'].includes(item.type);
-    if(direct&&!quick.childElementCount&&!(tableStructure&&name==='แก้รูปแบบรายการนี้')){
-      const control=button(direct,invoke);
-      control.title=name;
-      control.disabled=isSaving||hasConflict;quick.append(control);
-    }
-  };
   function finish(){
-    const layoutControls=Array.from(q('paper-layout-actions').querySelectorAll<HTMLButtonElement>('button'));
-    const primary=layoutControls.filter(control=>
-      (item.type==='line'&&['ปรับระยะก่อนเส้น','ปรับระยะหลังเส้น'].includes(control.textContent??''))||
-      (item.type==='table'&&draft.tableMeasurement&&['ปรับระยะใต้ข้อความทั้งแถว','ความกว้างคอลัมน์',linkedColumnLabel].includes(control.textContent??''))||
-      control.textContent==='ปรับความสูง');
-    if(primary.length)quick.replaceChildren(...primary.map(control=>{
-      const shortcut=button(control.textContent??'',()=>control.click());
-      shortcut.disabled=control.disabled;
-      return shortcut;
-    }));
-    if(!quick.childElementCount){
-      const wanted=item.type==='table'?(linkedGridFor(draft.definition,item.ref)?linkedColumnLabel:'ความกว้างคอลัมน์'):undefined;
-      const layoutAction=layoutControls.find(control=>!control.disabled&&(!wanted||control.textContent===wanted));
-      if(layoutAction){
-        const control=button(layoutAction.textContent??'',()=>layoutAction.click());
-        control.title=layoutAction.textContent??'';
-        quick.append(control);
-      }
+    for(const layout of q('paper-layout-actions').querySelectorAll<HTMLButtonElement>('button')){
+      const control=add(layout.textContent??'',()=>layout.click(),'edit',layout.dataset.propertyCommand as PropertyCommand);
+      control.disabled||=layout.disabled;
+      control.title=layout.title;
     }
     if(item.node&&item.parent?.type==='section'&&item.sectionRef.current.source.fragment?.rootIds.includes(item.id)&&
       item.node.props?.verticalAlign!=='bottom'){
-      const twoColumns=button(nativeLayout(item.sectionRef.current)?'เพิ่มคอลัมน์ด้านล่าง':'เพิ่มตารางไร้เส้น 50/50 ด้านล่าง',
-        ()=>tryStage(layoutChange(item.parent!,{anchor:item.id,side:'after'})));
-      twoColumns.disabled=isSaving||hasConflict;
-      quick.append(twoColumns);
+      add(nativeLayout(item.sectionRef.current)?'เพิ่มคอลัมน์ด้านล่าง':'เพิ่มตารางไร้เส้น 50/50 ด้านล่าง',
+        ()=>tryStage(layoutChange(item.parent!,{anchor:item.id,side:'after'})),'add');
     }
-    for(const layout of layoutControls){
-      const control=button(layout.textContent??'',()=>{groups.edit.open=false;layout.click();});
-      control.disabled=layout.disabled||isSaving||hasConflict;
-      control.title=layout.title;
-      groups.edit.lastElementChild!.append(control);
-    }
-    const empty={add:'เพิ่มรายการใหม่ในส่วนที่ครอบรายการนี้',edit:'เลือกรายการที่มีรายละเอียดให้แก้',more:''};
-    for(const key of ['add','edit','more'] as const){
-      const menu=groups[key],commands=menu.lastElementChild!;
-      if(!commands.childElementCount){
-        if(key==='more'){menu.hidden=true;continue;}
-        commands.append(element('p',empty[key]));
-        if(key==='add'){
-          let parent=item.parent;
-          while(parent&&!['section','area','format','header','footer','table','table-cell'].includes(parent.type))parent=parent.parent;
-          if(parent){
-            const destination=parent;
-            commands.append(button('ไปที่ '+itemType(destination)+' เพื่อเพิ่ม',()=>select(destination,true)));
-          }
-        }
+    if(!list.childElementCount&&item.parent){
+      let destination:Outline|undefined=item.parent;
+      while(destination&&!['section','area','format','header','footer','table','table-cell'].includes(destination.type))destination=destination.parent;
+      if(destination){
+        const parent=destination;
+        add('ไปที่ '+itemType(parent)+' เพื่อเพิ่ม',()=>select(parent,true),'more');
       }
     }
+    quick.append(...primary.flat());
+    if(quick.childElementCount)paperActions.prepend(quick);
+    if(list.childElementCount)paperActions.insertBefore(additions,paperActions.querySelector('.paper-remove'));
+    if(edits.childElementCount){edits.className='property-edits';actions.append(edits);}
+    if(management.childElementCount){management.className='property-management';actions.append(management);}
   }
   function addInlineContentEditor(){
     if(!creationMode()||!item.parent||(!item.ref.formatId&&!item.ref.band))return;
     const parent=item.parent;
     const {sectionId,formatId,band}=item.ref;
     add('เพิ่มหรือลบส่วนของข้อความ',()=>editPart({sectionId,formatId,band},
-      band?'band':'format','แก้เนื้อหา · '+parent.label,parent.id),'edit',false);
+      band?'band':'format','แก้เนื้อหา · '+parent.label,parent.id));
   }
   if(item.inline?.type==='text'){
-    add('แก้ข้อความ',()=>openInlineEditor(item));
+    add('แก้ข้อความ',()=>openInlineEditor(item),'edit','text');
     addInlineContentEditor();
     finish();return;
   }
   if(item.inline?.type==='field-ref'&&(paperAuthoring||creationMode())){
-    add('เปลี่ยนตัวแปรที่ผูก',()=>askBinding(item));
+    add('เปลี่ยนตัวแปรที่ผูก',()=>askBinding(item),'edit','binding','เปลี่ยนตัวแปร');
     add('ลบแท็กนี้',()=>stage({kind:'remove-tag',at:item.ref}),'more');
     addInlineContentEditor();
     finish();return;
   }
+  if(paperAuthoring&&!compactWorkbench.matches&&!sampleView&&(item.type==='table-cell'||bodyLane(item))&&singleParagraph(item)){
+    add('แก้ข้อความ',()=>{if(!editInside.hidden)editInside.click();},'edit','text');
+  }
+  if(item.type==='column'&&(item.ref.band||bodyLane(item))){
+    const at=item.ref;
+    const weights=item.parent!.node!.columns!.map(column=>column.weight??1);
+    const index=Number(at.part!.slice(7));
+    add('ปรับสัดส่วน · '+columnShares(weights)[index],()=>askColumnWeight(item),'edit','resize-column');
+    add('+ คอลัมน์ซ้าย',()=>tryStage({kind:'layout-column',at,action:'add-before'}),'add');
+    add('+ คอลัมน์ขวา',()=>tryStage({kind:'layout-column',at,action:'add-after'}),'add');
+  }
+  if(item.type==='columns'&&item.node?.columns){
+    const shares=columnShares(item.node.columns.map(column=>column.weight??1));
+    for(const lane of item.children)if(lane.type==='column'){
+      const index=Number(lane.ref.part!.slice(7));
+      add(lane.label+' · '+shares[index],()=>select(lane,true),'edit','choose-column');
+    }
+  }
+  if(item.type==='table-row'&&paperAuthoring&&canCopyPaperRow(item)){
+    selectionCanCopyRow=true;
+    add('ทำสำเนาทั้งแถว',()=>tryStage({kind:'duplicate-row',at:item.ref}),'edit','copy-row');
+  }
   if(item.ref.part){finish();return;}
   const at=item.ref;
-  if(item.type==='section')add('+ เพิ่ม Section',addSection,'add',false);
+  if(item.type==='section')add('+ เพิ่ม Section',addSection,'add');
   if(item.type==='section'||(item.type==='table-cell'&&!at.formatId&&!at.band)){
     add('+ เพิ่ม Area',()=>askArea(at),'add');
   }
   if(item.type==='section'){
     add(item.sectionRef.current.bodySideBorders?'เอากรอบข้างเนื้อหาออก':'ตีกรอบข้างเนื้อหาทุกหน้า',()=>stage({kind:'side-frame',at,enabled:!item.sectionRef.current.bodySideBorders}));
-    add('ขนาดกระดาษและระยะขอบ',()=>paperSettings(item));
+    add('ขนาดกระดาษและระยะขอบ',()=>paperSettings(item),'edit','paper','ตั้งกระดาษ');
     for(const band of ['header','footer'] as const)if(!item.sectionRef.current[band])add(band==='header'?'+ เพิ่มหัวกระดาษ':'+ เพิ่มท้ายกระดาษ',()=>stageDefinition(addBand(draft.definition,at,band),{sectionId:at.sectionId,band},'band'),'add');
   }
   if(!at.band&&!at.formatId&&item.node&&['area','text-block','line','image'].includes(item.type)&&item.sectionRef.current.source.fragment?.rootIds.includes(item.node.id)){
@@ -4267,7 +4268,7 @@ function showActions(item:Outline){
     add('แบ่งเซลล์ก่อนชิ้นงานนี้',()=>stage({kind:'split-cell-at-content',at}));
   if(item.type==='text-block'&&at.band&&item.parent?.type==='table-cell')
     add(item.node?.props?.outline?'เอากรอบข้อความออก':'ตีกรอบข้อความ',()=>stage({kind:'cell-outline',at,enabled:!item.node?.props?.outline}));
-  if(item.type==='area')add('+ เพิ่ม Format',()=>askFormat(item),'add');
+  if(item.type==='area')add('+ เพิ่ม Format',()=>askFormat(item),'add','add-format');
   const options=nodeOptions(item);
   if(options.length)add('+ เพิ่ม node',()=>chooseNode(item,options),'add');
   if(creationMode()&&item.type==='text-block')add('ผูกตัวแปร',()=>askBinding(item));
@@ -4280,20 +4281,20 @@ function showActions(item:Outline){
   }
   if(isBandRoot(item))add('แสดงบนหน้า',()=>editBandItemPages(item));
   if(item.type==='header'||item.type==='footer'){
-    add('ขนาดและระยะของแถบ',()=>bandSettings(item));
+    add('ขนาดและระยะของแถบ',()=>bandSettings(item),'edit','band','ขนาดและระยะ');
     add('+ เพิ่มเลขหน้า',()=>ask('เพิ่มเลขหน้า',[{key:'field',label:'ชนิด',options:[['current','เลขหน้าปัจจุบัน'],['total','จำนวนหน้าทั้งหมด'],['sectionTotal','จำนวนหน้าของ Section']]}],
       v=>stage({kind:'node',at,type:'page-field',pageField:v.field as 'current'|'total'|'sectionTotal'})),'add');
   }
   if(item.type==='text-block'){
     const editable=item.children.filter(child=>child.inline?.type==='text');
-    if(editable.length===1)add('แก้ข้อความ',()=>openInlineEditor(editable[0]),'edit',false);
+    if(editable.length===1)add('แก้ข้อความ',()=>openInlineEditor(editable[0]),'edit','text');
   }
   const plainRows=item.type==='table'&&(!!windowGrid(draft.definition,at)||canAddPlainRows(draft.definition,at));
   if(item.type==='table'&&!plainRows&&creationMode()&&at.formatId){
-    add('จัดแถวและกฎการวนใน Format',()=>editPart({sectionId:at.sectionId,formatId:at.formatId},'format','จัดแถว · '+item.label,item.id),'add',false);
+    add('จัดแถวและกฎการวนใน Format',()=>editPart({sectionId:at.sectionId,formatId:at.formatId},'format','จัดแถว · '+item.label,item.id),'add');
   }
   if(plainRows){
-    add('+ เพิ่มแถว',()=>tryStage({kind:'node',at,type:'table-row'}),'add');
+    add('+ เพิ่มแถว',()=>tryStage({kind:'node',at,type:'table-row'}),'add','add-row');
     add('+ เพิ่ม Row Group',()=>{
       const sources=groupSources(draft.definition,at);
       if(!sources.length){status.textContent='ตารางนี้ต้องมีตัวแปรรายการกลุ่มและรายการสมาชิกที่ประกาศไว้ก่อน';return;}
@@ -4305,7 +4306,7 @@ function showActions(item:Outline){
   }
   if(['text-block','image','line'].includes(item.type)){
     add('จัดแนวนอน',()=>ask('จัดแนวนอน',[{key:'align',label:'ตำแหน่งในพื้นที่',options:[['left','ชิดซ้าย'],['center','กึ่งกลาง'],['right','ชิดขวา']],value:item.node?.props?.textAlign??item.node?.props?.align??'left'}],
-      v=>stage({kind:'horizontal-align',at,align:v.align as 'left'|'center'|'right'})));
+      v=>stage({kind:'horizontal-align',at,align:v.align as 'left'|'center'|'right'})),'edit','align');
   }
   if(item.type==='text-block'&&item.node?.props?.textStyleId){
     const style=draft.definition.styles[item.node.props.textStyleId] as {fontSize:Length;lineHeightPt:number;font?:{weight:number}};
@@ -4313,7 +4314,7 @@ function showActions(item:Outline){
       {key:'size',label:'ขนาดอักษร (pt)',numeric:true,value:String(lengthInPoints(style.fontSize))},
       {key:'leading',label:'ระยะบรรทัด (pt)',numeric:true,value:String(style.lineHeightPt)},
       {key:'bold',label:'น้ำหนัก',options:[['normal','ปกติ'],['bold','หนา']],value:(style.font?.weight??400)>=700?'bold':'normal'}
-    ],v=>stage({kind:'block-metrics',at,size:Number(v.size),leading:Number(v.leading),bold:v.bold==='bold'}),'ใช้กับกล่องนี้'));
+    ],v=>stage({kind:'block-metrics',at,size:Number(v.size),leading:Number(v.leading),bold:v.bold==='bold'}),'ใช้กับกล่องนี้'),'edit','metrics','ขนาดและระยะบรรทัด');
     const parts=item.node.children??[];
     if(at.band&&parts.every(c=>['text','line-break'].includes(c.type)&&!c.styleOverride&&!c.textStyleId)){
       add('แก้ข้อความหลายบรรทัด',()=>ask('แก้ข้อความหลายบรรทัด',[{key:'text',label:'ข้อความ',multiline:true,value:parts.map(c=>c.type==='line-break'?'\n':c.text).join('')}],v=>{
@@ -4350,18 +4351,12 @@ function showActions(item:Outline){
         for(const side of tableEdges)styles[side]=values[side] as StrokeStyle|'inherit';
         stage({kind:'table-edges',at,styles});
       });
-    });
+    },'edit','borders');
   }
   if(item.type==='table-cell'){
     add('ผสานกับเซลล์ขวา',()=>tryStage({kind:'merge',at}));
     add('ผสานกับเซลล์ล่าง',()=>tryStage({kind:'merge-down',at}));
     add('แยกเซลล์',()=>tryStage({kind:'split',at}));
-  }
-  if(item.type==='section'||(item.node&&item.type!=='table-cell')){
-    for(const control of q('paper-order').querySelectorAll('button')){
-      const copy=button(control.textContent??'',()=>control.click());
-      copy.disabled=control.disabled;copy.title=control.title;actions.append(copy);
-    }
   }
   const targets=destinations(item);
   if(targets.length){
@@ -4375,17 +4370,17 @@ function showActions(item:Outline){
   });
   if(item.type==='section'&&sectionBackgroundEnabled)add('พื้นหลังกระดาษ',()=>void editSectionBackground(item));
   if(creationMode()){
-    const part=(key:Part,label:string)=>add(label,()=>editPart(at,key,label));
+    const part=(key:Part,label:string)=>add(label,()=>editPart(at,key,label),'edit',key==='format'||key==='band'?'format':undefined,key==='band'?'แก้รูปแบบ':'แก้ Format');
     if(item.type==='section'){part('globalSchema','ตัวแปรทั้งเอกสาร');part('section-schema','ตัวแปรของ Section');part('styles','สไตล์เอกสาร');part('section-settings','กฎของ Section');}
     if(!at.formatId&&!at.band&&(item.node||item.type==='section')&&item.sectionRef.canEditContent()){
       if(item.type==='section')part('section-content','จัดเนื้อหาและสไตล์ของ Section');
-      if(item.node)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId},'section-content','แก้รูปแบบ · '+item.label,item.id),'edit',false);
+      if(item.node)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId},'section-content','แก้รูปแบบ · '+item.label,item.id),'edit','format','แก้รูปแบบ');
     }
     if(item.type==='format')part('format','จัดเนื้อหา ตัวแปร และการวนแถว');
     if(item.type==='header'||item.type==='footer')part('band','จัดเนื้อหาและรูปแบบหัว–ท้าย');
-    if(item.node&&at.formatId)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId,formatId:at.formatId},'format','แก้รูปแบบ · '+item.label,item.id),'edit',false);
-    if(item.type==='frame'&&at.band)add('แก้รูปแบบรายการนี้',focusFrameInspector,'edit',false);
-    else if(item.node&&at.band)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId,band:at.band},'band','แก้รูปแบบ · '+item.label,item.id),'edit',false);
+    if(item.node&&at.formatId)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId,formatId:at.formatId},'format','แก้รูปแบบ · '+item.label,item.id),'edit','format','แก้รูปแบบ');
+    if(item.type==='frame'&&at.band)add('แก้รูปแบบรายการนี้',focusFrameInspector,'edit','format','แก้รูปแบบ');
+    else if(item.node&&at.band)add('แก้รูปแบบรายการนี้',()=>editPart({sectionId:at.sectionId,band:at.band},'band','แก้รูปแบบ · '+item.label,item.id),'edit','format','แก้รูปแบบ');
   }
   if(item.type!=='table-cell'){
     const label='ลบ '+itemType(item);
@@ -4400,15 +4395,8 @@ function showActions(item:Outline){
       direct.disabled=isSaving||hasConflict;
       paperActions.append(direct);
     }
-    for(const target of [groups.more.lastElementChild!,actions]){
-      const control=button(target===actions?'ลบรายการนี้':label,()=>{groups.more.open=false;remove();});
-      control.className='paper-remove';
-      control.disabled=locked||isSaving||hasConflict;
-      if(locked)control.title='เอกสารต้องมีอย่างน้อยหนึ่ง Section';
-      target.append(control);
-    }
   }
-finish();
+  finish();
 }
 const inlineEditor=q<HTMLFormElement>('inline-editor'), inlineInput=q<HTMLInputElement>('inline-value');
 const paperContext=element('section');
@@ -4524,7 +4512,7 @@ function openPaperContext(item:Outline,control:HTMLElement,trigger=control){
     appendControls(commands('#paper-order button'));
     appendControls(commands('#paper-actions details:first-of-type .paper-command-list button'));
     if(item.type==='column'&&!columnEdit.hidden)appendControls([columnEdit]);
-    if(!list.childElementCount)appendControls(commands('#paper-actions details:nth-of-type(2) .paper-command-list button'));
+    if(!list.childElementCount)appendControls(commands('#actions .property-edits button'));
     if(item.type==='frame'&&!list.childElementCount&&!frameInspector.hidden){
       const frame=button('แก้รูปแบบกรอบ',()=>{closePaperContext();focusFrameInspector();});
       frame.dataset.contextAction='';list.append(frame);
@@ -4628,6 +4616,7 @@ function finishPaperLiteral(apply:boolean,focus=false){
         paged.record(item.ref,item.inline.text??'',text);
         item.inline.text=text;
         item.label=text;
+        if(item===selection)showInspectorCaption(item);
       }else change=applyStructureChange(draft.definition,{kind:'inline-text',at:item.ref,text});
     }
     catch(error){
@@ -5236,6 +5225,10 @@ const copyRow=button('ทำสำเนาทั้งแถว',()=>{
 });
 copyRow.className='paper-copy-row';
 copyRow.hidden=true;
+function canCopyPaperRow(row:Outline){
+  const plain=currentRowOrder(row);
+  return plain?copyableRowContent(plain.grid.fragment,plain.row):canDuplicatePlainRow(draft.definition,row.ref);
+}
 function updateTableScope(item:Outline){
   clearScopePreview();
   const active=paperAuthoring&&canUsePaperCommands()&&!frameParentLayer;
@@ -5251,8 +5244,7 @@ function updateTableScope(item:Outline){
   groupScope.show(lane?.parent);
   parentChoice.hidden=!item.parent||!!row&&(item.parent===row||item.parent===row.parent)||
     item.parent===cell||item.parent===lane||item.parent===lane?.parent;
-  const plain=item===row?currentRowOrder(item):undefined;
-  copyRow.hidden=item!==row||!(plain?copyableRowContent(plain.grid.fragment,plain.row):canDuplicatePlainRow(draft.definition,item.ref));
+  copyRow.hidden=item!==row||!selectionCanCopyRow;
   if(!copyRow.hidden)copyRow.textContent='ทำสำเนาทั้งแถว · '+item.node!.cellIds!.length+' ช่อง';
 }
 const movementRole=element('small');movementRole.className='node-movement-role';
@@ -5501,6 +5493,11 @@ function stopPaperMove(){
   delete paper.dataset.movingNode;
   layerTools.classList.remove('moving');grip.textContent='⠿ '+nodeCaption.textContent;layerChoice.disabled=parentChoice.disabled=false;
 }
+function askColumnWeight(item:Outline){
+  const at=item.ref,columns=item.parent!.node!.columns!,index=Number(at.part!.slice(7));
+  ask('ปรับสัดส่วน '+item.label,[{key:'weight',label:'สัดส่วนความกว้าง',numeric:true,value:String(columns[index].weight??1)}],
+    values=>stage({kind:'layout-column',at,action:'weight',weight:Number(values.weight)}),'สัดส่วนของชุดนี้ '+columns.map(c=>c.weight??1).join(' : '));
+}
 function editColumn(item:Outline){
   columnMenu.hidden=true;columnMenu.replaceChildren();columnEdit.setAttribute('aria-expanded','false');
   columnEdit.hidden=item.type!=='column'||(!item.ref.band&&!bodyLane(item))||!!draft.readOnly||hasConflict||isSaving;
@@ -5513,8 +5510,7 @@ function editColumn(item:Outline){
     else ask('ใส่ข้อความในคอลัมน์ '+(Number(target.part!.slice(7))+1),[{key:'text',label:'ข้อความ'}],
       values=>stage({kind:'column-content',at:target,type,text:values.text}));
   };
-  const resize=button('ปรับสัดส่วน · '+weight,()=>ask('ปรับสัดส่วน '+item.label,[{key:'weight',label:'สัดส่วนความกว้าง',numeric:true,value:String(weight)}],
-    values=>stage({kind:'layout-column',at,action:'weight',weight:Number(values.weight)}),'สัดส่วนของชุดนี้ '+columns.map(c=>c.weight??1).join(' : ')));
+  const resize=button('ปรับสัดส่วน · '+weight,()=>askColumnWeight(item));
   columnMenu.append(resize,button('+ คอลัมน์ซ้าย',()=>tryStage({kind:'layout-column',at,action:'add-before'})),
     button('+ คอลัมน์ขวา',()=>tryStage({kind:'layout-column',at,action:'add-after'})));
   for(const [type,name] of [['text-block','ข้อความ'],['line','เส้น']] as const){

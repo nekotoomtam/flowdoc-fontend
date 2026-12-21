@@ -233,20 +233,20 @@
       <form id="cell-inspector" aria-labelledby="cell-inspector-title" hidden></form>
       <div id="paragraph-style-choice" hidden><label>ใช้สไตล์ <select id="paragraph-style"></select></label> <button id="edit-used-style" type="button">แก้สไตล์นี้</button></div>
       <section id="binding-inspector" class="panel" hidden><h2>ตัวแปรที่ผูกไว้</h2><button id="binding-name" type="button" title="ชี้ช่องที่ผูกไว้บนกระดาษ"></button><button id="binding-return" type="button">◎ ชี้บนกระดาษ</button><div id="binding-targets"></div></section>
-      <details class="inspector-group" open><summary>เครื่องมือ</summary><div class="inspector-body">
+      <section id="property-tools" class="inspector-body" aria-label="คำสั่งหลัก">
         <div id="selected-table-size" hidden></div>
         <p id="paper-layout-summary" hidden></p>
         <div id="paper-actions"></div>
         <div id="paper-paint"></div>
         <div id="paper-order"></div>
         <div id="paper-layout-actions" hidden></div>
-      </div></details>
+      </section>
       <details class="inspector-group layout-inspector"><summary>ตำแหน่ง</summary><div id="layout-facts" class="inspector-body"></div></details>
       <details id="variable-panel" class="inspector-group"><summary>ตัวแปร</summary><div class="inspector-body"><div id="variables"></div><p id="variable-detail" role="status"></p></div></details>
-      <details id="advanced-details" class="inspector-group"><summary>เพิ่มเติม</summary><div class="inspector-body">
+      <details id="advanced-details" class="inspector-group"><summary>คำสั่งขั้นสูง</summary><div class="inspector-body">
+      <div id="actions" class="structure-tools"></div>
       <h2 id="selection"></h2><p id="path"></p><p id="selection-detail"></p>
       <form id="rename" hidden><label for="section-name">ชื่อส่วนเอกสาร</label><input id="section-name" required maxlength="128"><button class="primary" id="save" type="submit">บันทึกชื่อ Section</button></form>
-      <div id="actions" class="structure-tools"></div>
       <div id="conflict" hidden><p>มีฉบับใหม่กว่าในระบบ การแก้ในหน้านี้ยังอยู่จนกว่าจะกดโหลดฉบับล่าสุด</p><button id="reload">โหลดฉบับล่าสุด</button></div>
       </div></details>
       </div>

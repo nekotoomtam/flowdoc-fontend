@@ -931,6 +931,8 @@ tagToolsToggle.setAttribute('aria-expanded','false');
 if(paperAuthoring){
   q('paper-zoom-help').before(tagToolsToggle);
   q('tag-tools-close').hidden=false;
+  q('tag-bold').title='ตัวหนา';
+  q('tag-size').setAttribute('aria-label','ขนาดตัวอักษร (pt)');
 }
 function closeTextTools(){
   const returnFocus=textTools.contains(document.activeElement);
@@ -949,11 +951,18 @@ q('tag-inspect-binding').onclick=()=>{
 };
 document.addEventListener('keydown',event=>{
   if(event.key!=='Escape'||event.isComposing||event.defaultPrevented||!paperAuthoring||editor.hidden||
-    !textTools.hasAttribute('data-expanded')||document.querySelector('dialog[open],:popover-open'))return;
-  if(textTools.contains(event.target as Node)||paper.contains(event.target as Node)){
-    closeTextTools();event.preventDefault();
-  }
-});
+    !textTools.hasAttribute('data-expanded')||document.querySelector('dialog[open],:popover-open:not(#tag-palette),[data-paper-context]:not([hidden])'))return;
+  if(!textTools.contains(event.target as Node)&&!textToolsAnchor()?.contains(event.target as Node))return;
+  // ProseMirror consumes Escape. Handle it before the text keymap, but
+  // leave composition, dialogs and unrelated controls alone.
+  const palette=q('tag-palette');
+  if(palette.matches(':popover-open')){
+    const fromPalette=palette.contains(document.activeElement);
+    palette.hidePopover();
+    if(fromPalette)q('tag-ink').focus({preventScroll:true});
+  }else closeTextTools();
+  event.preventDefault();event.stopPropagation();
+},true);
 function updateTagTools(item:Outline){
   formatPicker.hidden=!creationMode();
   formatPicker.disabled=!liveLine||!liveRef||isSaving||hasConflict||!!draft.readOnly||sampleView||formatPicker.options.length<2;
@@ -974,7 +983,7 @@ function updateTagTools(item:Outline){
     q('tag-field-name').hidden=q('tag-change-binding').hidden=!fieldTools;
     const inspect=q('tag-inspect-binding');
     inspect.hidden=!fieldTools&&!liveLine;
-    inspect.textContent=fieldSelected?'คุณสมบัติ':'จัดกล่อง';
+    inspect.textContent=fieldSelected?'คุณสมบัติ':'ตั้งค่ากล่อง';
     inspect.title=fieldSelected?'ดูตัวแปรในคุณสมบัติ':'จัดกล่องข้อความในคุณสมบัติ';
     inspect.setAttribute('aria-label',inspect.title);
     if(fieldTools){

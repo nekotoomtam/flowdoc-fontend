@@ -6,13 +6,11 @@ body.paper-authoring #editor #tag-tools.paper-text-toolbar {
   width:max-content;
   max-width:calc(100vw - 16px);
   margin:0;
-  padding:4px;
-  flex-wrap:nowrap;
-  gap:4px;
+  padding:5px;
+  flex-wrap:wrap;
+  gap:5px;
   align-items:center;
-  overflow-x:auto;
-  overscroll-behavior-x:contain;
-  scrollbar-width:thin;
+  overflow:visible;
   white-space:nowrap;
   color:var(--ui-content-ink,var(--ink));
   background:var(--ui-panel,var(--surface));
@@ -28,12 +26,45 @@ body.paper-authoring #editor #tag-tools.paper-text-toolbar > * {
 }
 body.paper-authoring #editor #tag-tools.paper-text-toolbar :is(button,select,input) {
   box-sizing:border-box;
-  min-height:30px;
+  min-height:34px;
   margin:0;
   font-size:13px;
 }
-body.paper-authoring #editor #tag-tools.paper-text-toolbar button {
-  padding:3px 8px;
+body.paper-authoring #editor #tag-tools.paper-text-toolbar > button,
+body.paper-authoring #editor #tag-tools.paper-text-toolbar #tag-ink {
+  min-width:34px;
+  padding:4px 8px;
+  border-color:transparent;
+  border-radius:6px;
+  background:transparent;
+}
+body.paper-authoring #editor #tag-tools.paper-text-toolbar :is(button:hover:not(:disabled),button[aria-pressed=true],#tag-ink:has(+ :popover-open)) {
+  background:var(--selection);
+  border-color:var(--selection-border);
+}
+body.paper-authoring #editor #tag-tools.paper-text-toolbar :is(#tag-bold,#tag-underline,#tag-ink) {
+  font:600 15px/1.2 system-ui,sans-serif;
+  text-shadow:none;
+}
+body.paper-authoring #editor #tag-tools.paper-text-toolbar #tag-ink::after {
+  content:'';
+  display:block;
+  height:3px;
+  border-radius:2px;
+  background:currentColor;
+}
+body.paper-authoring #editor #tag-tools.paper-text-toolbar :is(#format-field-picker,#tag-family) {
+  max-inline-size:11em;
+  font-size:13px;
+}
+body.paper-authoring #editor #tag-tools.paper-text-toolbar :is(#tag-family-label,label:has(#tag-size)) {
+  margin:0;
+  padding-inline-start:8px;
+  border-inline-start:1px solid var(--line);
+}
+body.paper-authoring #editor #tag-tools.paper-text-toolbar #tag-tools-close {
+  color:var(--muted);
+  font:500 20px/1 system-ui,sans-serif;
 }
 body.paper-authoring #editor #tag-tools.paper-text-toolbar select {
   max-inline-size:15em;
@@ -42,7 +73,7 @@ body.paper-authoring #editor #tag-tools.paper-text-toolbar label {
   white-space:nowrap;
 }
 body.paper-authoring #editor .paper-text-toolbar #tag-size {
-  width:5.2em;
+  width:4.7em;
   padding-inline:5px 2px;
   font-variant-numeric:tabular-nums;
 }
@@ -58,12 +89,6 @@ body.paper-authoring #editor .paper-text-toolbar #tag-field-name {
   text-overflow:ellipsis;
   padding-inline:5px;
   font-weight:600;
-}
-body.paper-authoring #editor .paper-text-toolbar #tag-tools-close {
-  min-width:30px;
-  padding-inline:5px;
-  font-size:18px;
-  line-height:1;
 }
 @media (max-width:800px) {
   body.paper-authoring #editor #tag-tools.paper-text-toolbar {gap:3px}

@@ -127,6 +127,8 @@ body.paper-authoring #editor.canvas-docked-stage:not([hidden]){
 body.paper-authoring #editor.canvas-docked-stage>.paper-toolbar{
   grid-area:toolbar;min-width:0;flex-wrap:wrap;
 }
+/* At narrow editor widths the zoom controls move into this menu above the sheet. */
+#editor.canvas-docked-stage>.paper-toolbar:has(.paper-view-options[open]){z-index:25}
 #editor.canvas-docked-stage>.paper-toolbar>.paper-controls{flex:0 1 auto;min-width:0}
 #editor.canvas-docked-stage .paper-toolbar>div:has(>h2){display:none}
 #editor.canvas-docked-stage #build-panels.canvas-drawer-controls{

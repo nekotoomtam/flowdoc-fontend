@@ -3,7 +3,7 @@ import test from 'node:test';
 import {build} from 'esbuild';
 
 const built=await build({entryPoints:['src/editor-paper-dock.ts'],bundle:true,format:'esm',platform:'node',write:false});
-const {dockShift,paperToolFrame}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
+const {dockLeft,dockShift,paperToolFrame}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 
 function frameClock(){
   const pending=new Map();
@@ -54,4 +54,21 @@ test('only move far enough to uncover the selected item',()=>{
   assert.equal(dockShift(both,leftPanel,{left:1100,right:1350}),-130);
   assert.equal(dockShift(both,leftPanel,{left:250,right:1490}),0);
   assert.equal(dockShift(both,leftPanel,{left:0,right:112}),0);
+});
+
+test('a temporary correction follows a covered caret and unwinds in either order',()=>{
+  const rightPanel={left:8,right:1220};
+  const caret={left:1330,right:1350};
+  const shifted={left:1200,right:1220};
+  assert.equal(dockLeft(rightPanel,wide,12,12,caret),-118);
+  assert.equal(dockLeft(both,rightPanel,-118,12,shifted),-118);
+  assert.equal(dockLeft(leftPanel,both,-118,12,shifted),12);
+  assert.equal(dockLeft(wide,rightPanel,-118,12,shifted),12);
+  assert.equal(dockLeft(leftPanel,wide,12,12,{left:180,right:200}),84);
+  assert.equal(dockLeft(wide,leftPanel,84,12,{left:252,right:272}),12);
+});
+test('honor a manual pan and ignore an offscreen or missing target',()=>{
+  assert.equal(dockLeft(wide,both,-189,-189,{left:500,right:520}),-189);
+  assert.equal(dockLeft(leftPanel,wide,12,12,{left:-200,right:-5}),12);
+  assert.equal(dockLeft(wide,both,-118,12),12);
 });

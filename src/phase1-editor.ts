@@ -145,8 +145,12 @@ if(paperAuthoring){
   q('paper-view-menu').prepend(q('tag-view'));
   q('guide-legend').hidden=true;
 }
+const editorAccount=embedded?undefined:document.querySelector<HTMLMetaElement>('meta[name="flowdoc-editor-account"]')?.content;
+let templateId=embedded?.draftId??editorQuery.get('id');
+const panelKey=(id:string)=>'flowdoc:editor-panels:'+JSON.stringify([editorApi,editorAccount,id]);
 const buildRuler=editor.querySelector<HTMLElement>('.paper-toolbar')!;
 const buildDrawers=paperAuthoring?mountCanvasDrawers(editor,q('build-panels'),buildRuler,{
+  preferenceKey:templateId?panelKey(templateId):undefined,
   paper:q('editor-paper-panel'),
   focusPaper:focusVisiblePaperSelection,
   treeVisibilityChanged,
@@ -207,7 +211,6 @@ if(!embedded&&!sharedPreview&&!paperOnly){
   }
 }
 const newMode=!sharedPreview&&!submissionId&&editorQuery.get('new')==='1';
-let templateId=embedded?.draftId??editorQuery.get('id');
 const fromTemplate=editorQuery.get('from');
 const requestedFromTab=editorQuery.get('fromTab');
 const fromTab=requestedFromTab==='draft'||requestedFromTab==='versions'?requestedFromTab:null;
@@ -229,7 +232,6 @@ setEditorDetailsLink(submittedTemplateId??fromTemplate??templateId);
 let endpoint=submissionId?editorApi+'/'+encodeURIComponent(submittedTemplateId??'')+'/review-submissions/'+encodeURIComponent(submissionId):
   sharedPreview?'/shared-preview/api':editorApi+'/'+encodeURIComponent(templateId??'');
 let pendingSave:ReturnType<typeof draftSaveRequest>|undefined;
-const editorAccount=embedded?undefined:document.querySelector<HTMLMetaElement>('meta[name="flowdoc-editor-account"]')?.content;
 const editorLogin=embedded?undefined:document.querySelector<HTMLMetaElement>('meta[name="flowdoc-editor-login"]')?.content;
 const editorAccountHeaders:Record<string,string>=editorAccount?{'X-FlowDoc-Editor-Account':editorAccount}:{};
 const personalPreview=!embedded&&!company&&!sharedPreview&&!paperOnly&&document.querySelector<HTMLMetaElement>('meta[name="flowdoc-personal-preview"]')?.content==='1';
@@ -6289,6 +6291,7 @@ async function saveStructure(returnAfterSave?:TrialReturn){
     pendingSave=undefined;
     if(attempt.method==='POST'){
       templateId=result.value.templateId;endpoint=editorApi+'/'+encodeURIComponent(templateId);
+      buildDrawers?.bindDraft(panelKey(templateId));
       historyReplaceDraft(templateId);
     }
     if(!newer)localParagraphInput.clear();

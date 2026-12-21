@@ -2,7 +2,17 @@ import './editor-canvas-drawers.css';
 
 type DrawerKey = 'tree'|'add'|'properties';
 type Drawer = {key:DrawerKey; panel:HTMLElement; toggle:HTMLButtonElement};
-type Dock = {paper:HTMLElement; capturePosition:()=>()=>void; focusPaper:()=>void; treeVisibilityChanged:(open:boolean)=>void};
+type Dock = {preferenceKey?:string; paper:HTMLElement; capturePosition:()=>()=>void; focusPaper:()=>void; treeVisibilityChanged:(open:boolean)=>void};
+
+function readPreference(key?:string){
+  if(!key)return;
+  try{
+    const value=JSON.parse(sessionStorage.getItem(key)??'null');
+    if((value?.tab==='tree'||value?.tab==='add')&&typeof value.left==='boolean'&&typeof value.right==='boolean'){
+      return {tab:value.tab as 'tree'|'add',left:value.left,right:value.right};
+    }
+  }catch{/* Storage may be disabled, or an older value may not be readable. */}
+}
 
 /** Keep the editing surface mounted when opening or closing its tools. */
 export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTMLElement, dock:Dock) {
@@ -30,9 +40,30 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     return {key,panel,toggle};
   });
   const sideTabs=drawers.filter(({key})=>key!=='properties');
-  const order:DrawerKey[] = narrow.matches ? [] : ['tree'];
+  let preferenceKey=dock.preferenceKey;
+  const saved=readPreference(preferenceKey);
+  let lastLeft:'tree'|'add'=saved?.tab??'tree';
+  const order:DrawerKey[]=[];
+  if(!narrow.matches){
+    if(saved?.left??true)order.push(lastLeft);
+    if(saved?.right)order.push('properties');
+  }
   let treeOpen=order.includes('tree');
-  let lastLeft:DrawerKey='tree';
+
+  // Persist explicit choices only. Layout adaptations and programmatic
+  // reveals must not change what a reload will restore.
+  function remember(){
+    if(!preferenceKey||narrow.matches)return;
+    try{
+      sessionStorage.setItem(preferenceKey,JSON.stringify({
+        tab:lastLeft,left:order.includes(lastLeft),right:order.includes('properties')
+      }));
+    }catch{/* Editing still works without storage. */}
+  }
+  function bindDraft(key:string){
+    preferenceKey=key;
+    remember();
+  }
   stage.classList.add('canvas-drawer-stage','canvas-docked-stage');
   nav.classList.add('canvas-drawer-controls');
   leftTabs.setAttribute('role','tablist');
@@ -111,11 +142,18 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
       drawers.find(d=>d.key==='properties')?.toggle.focus({preventScroll:true});
     }
   }
+  const editing=()=>dock.paper.contains(document.activeElement)&&(document.activeElement as HTMLElement)?.isContentEditable;
+  for(const control of [fold,reopenLeft,...drawers.map(d=>d.toggle)]){
+    control.addEventListener('mousedown',event=>{
+      if(event.button===0&&!narrow.matches&&editing())event.preventDefault();
+    });
+  }
   for(const {key,toggle} of drawers){
     toggle.onclick=event=>{
       if(order.includes(key)){
         if(key==='properties')close(key);
       }else open(key,key==='properties'&&event.detail===0);
+      remember();
     };
   }
   leftTabs.addEventListener('keydown',event=>{
@@ -130,16 +168,16 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
     }
     event.preventDefault();
     const target=visible[next];
-    if(target!==visible[index])open(target.key);
+    if(target!==visible[index]){open(target.key);remember();}
     target.toggle.focus({preventScroll:true});
   });
   reopenLeft.onclick=()=>{
     const target=sideTabs.find(tab=>tab.key===lastLeft&&!tab.toggle.hidden&&!tab.panel.hidden)
       ??sideTabs.find(tab=>tab.key==='tree')!;
-    open(target.key);
-    target.toggle.focus({preventScroll:true});
+    open(target.key);remember();
+    if(!editing())target.toggle.focus({preventScroll:true});
   };
-  fold.onclick = () => {if(order.length)closeAll();dock.focusPaper();};
+  fold.onclick = () => {if(order.length)closeAll();remember();if(!editing())dock.focusPaper();};
   narrow.addEventListener('change',() => {
     if(narrow.matches && order.includes('add')){
       closeAll(true);
@@ -159,8 +197,9 @@ export function mountCanvasDrawers(stage:HTMLElement, nav:HTMLElement, ruler:HTM
       const active=drawers.find(d=>d.panel.contains(target)||d.toggle===target);
       close(active&&order.includes(active.key)?active.key:order[order.length-1],true);
     }
+    remember();
     event.preventDefault();
   });
   paint(true);
-  return {open,close,closeAll,get treeOpen(){return treeOpen;}};
+  return {open,close,closeAll,bindDraft,get treeOpen(){return treeOpen;}};
 }

@@ -678,7 +678,6 @@ body[data-compact-preview]:has(#compact-build-notice:not([hidden])) #status{disp
 .node-tools.moving :is(.paper-scope-choice,.paper-copy-row,.table-actions,#paper-row-up,#paper-row-down){display:none}
 .node-tools .paper-scope-choice{color:var(--selection-text);font-weight:600}
 .node-tools .paper-copy-row{color:var(--selection-text);background:var(--selection);font-weight:700}
-body.paper-authoring #paper .paper-scope-preview{outline:2px dashed var(--paper-field-edge);outline-offset:2px}
 .node-tools button{font-size:12px;padding:3px 6px;border:0}
 .node-tools>button:first-child{touch-action:none;cursor:grab;color:var(--selection-text);font-weight:700}
 .node-layer-menu{position:absolute;top:100%;left:0;background:var(--surface);padding:4px;box-shadow:0 3px 12px color-mix(in srgb,var(--shadow-color) 20%,transparent);border:1px solid var(--line);border-radius:5px;max-width:220px;width:max-content;overflow:auto}
@@ -1457,10 +1456,15 @@ body.paper-authoring #editor .definition-viewport{width:100%;box-sizing:border-b
 #paper[data-placing-cell] :is(.definition-marker,.definition-cell-control,.definition-table-handle):not(:focus-visible){
   opacity:0;pointer-events:none
 }
+/* A layout divider owns 6px on either side of the middle of the gap.
+   Keep the row grip and the table selector together on its far side. */
+#paper [data-body-column]+[data-body-column]>.definition-table{
+  --row-grip-inset:max(10px, calc(var(--body-column-gap, 0px)/2 + 8px))
+}
 /* Give table, row and cell controls separate edges so the first and last cells cannot cover them. */
 /* Leave the inner gutter for the insert button and row selectors. */
 body.paper-authoring #paper .definition-table>.definition-table-handle{
-  top:0;left:-55px;right:auto;z-index:4;box-sizing:border-box;
+  top:0;left:calc(-45px - var(--row-grip-inset, 10px));right:auto;z-index:4;box-sizing:border-box;
   width:22px;height:22px;min-width:0;padding:3px;display:grid;place-items:center;
   font-size:0;border-radius:5px
 }
@@ -1480,7 +1484,7 @@ body.paper-authoring #paper .definition-table td>.definition-cell-control{
   display:grid;place-items:center;box-sizing:border-box;inline-size:16px;block-size:16px;
   margin:0;padding:0;font-size:0
 }
-body.paper-authoring #paper .definition-cell-control:is(:hover,:focus-visible)::after{
+body.paper-authoring #paper td:not(.node-hover-frame)>.definition-cell-control:is(:hover,:focus-visible)::after{
   content:attr(data-guide-label);position:absolute;bottom:calc(100% + 3px);inset-inline-end:0;
   padding:1px 4px;border-radius:3px;white-space:nowrap;font:10px/1.35 system-ui,sans-serif;
   background:var(--paper-field-ink);color:var(--paper-field-on-edge);pointer-events:none
@@ -1501,7 +1505,7 @@ body.paper-authoring #paper :is(.definition-table-handle,.definition-row,.defini
 body.paper-authoring #paper:not([data-placing-cell]) .definition-table:is(.node-hover-frame,.node-selected-frame)>.definition-table-handle,
 body.paper-authoring #paper:not([data-placing-cell]) .definition-table tr:is(.node-hover-frame,.node-selected-frame)>td>.definition-row,
 body.paper-authoring #paper:not([data-placing-cell]) .definition-table td:is(.node-hover-frame,.node-selected-frame)>.definition-cell-control,
-body.paper-authoring #paper:not([data-placing-cell]) .definition-text:is(.node-hover-frame,.node-selected-frame)>.definition-marker:not(.definition-frame-hit){
+body.paper-authoring #paper:not([data-placing-cell]) .definition-text.node-selected-frame>.definition-marker:not(.definition-frame-hit){
   opacity:1;pointer-events:auto
 }
 body.paper-authoring #paper [data-author-inline]{position:relative;z-index:5}
@@ -1528,14 +1532,20 @@ body.paper-authoring #paper.show-guides td[data-guide-edges~=top]::before{border
 body.paper-authoring #paper.show-guides td[data-guide-edges~=right]::before{border-right-width:1px}
 body.paper-authoring #paper.show-guides td[data-guide-edges~=bottom]::before{border-bottom-width:1px}
 body.paper-authoring #paper.show-guides td[data-guide-edges~=left]::before{border-left-width:1px}
+body.paper-authoring{--paper-hover-ink:#09675f}
+body.paper-authoring #paper:not([data-placing-cell],[data-moving-node]) .paper-scope-preview:not(.node-selected-frame),
 body.paper-authoring #paper.show-guides:not([data-placing-cell],[data-moving-node]) .node-hover-frame:not(.node-selected-frame){
-  outline:1px dashed var(--selection-edge);outline-offset:-1px
+  outline:2px dashed var(--paper-hover-ink);outline-offset:-2px
 }
 .node-hover-label{
-  position:fixed;z-index:8;pointer-events:none;padding:1px 5px;border-radius:3px;
-  background:var(--surface);color:var(--selection-text);font-size:11px
+  position:fixed;z-index:8;pointer-events:none;user-select:none;white-space:nowrap;
+  padding:2px 7px;border-radius:4px;background:var(--paper-hover-ink);color:var(--paper-bg);
+  font:600 12px/1.4 system-ui,sans-serif
 }
-body.paper-authoring #paper:not([data-placing-cell]) .node-selected-frame:not(.node-drop,.node-drag-source){
+/* Keep the full-width wrapper for drag and insertion geometry, but
+   draw a selected table around the same visible grid as the preview. */
+body.paper-authoring #paper:not([data-placing-cell]) .definition-table.node-selected-frame:not(.node-drop,.node-drag-source,:has(>.paper-table-edges))>table,
+body.paper-authoring #paper:not([data-placing-cell]) .node-selected-frame:not(.definition-table,.node-drop,.node-drag-source){
   outline:2px solid var(--selection-edge);
   outline-offset:var(--paper-selection-offset,-1px)
 }

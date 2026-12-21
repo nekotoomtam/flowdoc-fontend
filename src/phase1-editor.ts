@@ -1,6 +1,6 @@
 import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
 import {installMeasuredPaper} from './editor-measured-paper';
-import {inTextRun,paperContainer,paperScopes} from './editor-paper-targets';
+import {paperContainer,paperScopes,paragraphTargetsOwner,previewBox,previewCaption} from './editor-paper-targets';
 import {adjacentCell,windowedCellKeys} from './editor-cell-selection';
 import {mountCellAdd} from './editor-cell-add';
 import {propertyOrder,columnShares,type PropertyCommand} from './editor-property-actions';
@@ -864,6 +864,15 @@ function paragraphPartPosition(paragraph:Outline,index:number,offset:number){
   }
   return position+Math.min(offset,paragraph.children[index]?.inline?.text?.length??0);
 }
+// A mounted paragraph can contain bare ProseMirror text. Use the same
+// nearest-caret tolerance for selection and for its pointer preview.
+function liveParagraphTail(hit:Element,event:MouseEvent){
+  if(event.shiftKey||!hit.matches('p,.ProseMirror')||!liveHost?.textContent)return false;
+  const caret=printedCaretAt(event.clientX,event.clientY);
+  if(!caret||!liveHost.contains(caret.startContainer))return false;
+  const rect=caret.getBoundingClientRect();
+  return rect.height>0&&Math.abs(rect.left-event.clientX)>=12;
+}
 function printedCaretAt(x:number,y:number){
   const doc=document as Document & {
     caretRangeFromPoint?:(x:number,y:number)=>Range|null;
@@ -1410,12 +1419,8 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           if(editing){
             // ProseMirror may contain bare text. Its <p> is not an ink hit
             // when the nearest caret is far away in a nonempty paragraph.
-            if(!paperAuthoring||!item.parent||!paperContainer(block)||event.shiftKey||
-               !canUsePaperCommands()||!(event.target as Element).matches('p,.ProseMirror'))return;
-            const caret=printedCaretAt(event.clientX,event.clientY);
-            if(!caret||!liveHost?.contains(caret.startContainer)||!liveHost.textContent)return;
-            const rect=caret.getBoundingClientRect();
-            if(!rect.height||Math.abs(rect.left-event.clientX)<12)return;
+            if(!paperAuthoring||!item.parent||!paperContainer(block)||!canUsePaperCommands()||
+               !liveParagraphTail(event.target as Element,event))return;
             event.preventDefault();event.stopPropagation();
             select(item.parent,false);
             return;
@@ -1427,8 +1432,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           const pressed=event.target as Element;
           // The paragraph fills the entire row. Keep the blank tail available
           // as a large target for its cell or lane, even with guides hidden.
-          if(paperAuthoring&&item.parent&&paperContainer(block)&&!inTextRun(pressed)&&
-             !event.shiftKey&&item.children.some(p=>p.inline?.text||p.inline?.type==='field-ref')){
+          if(paperAuthoring&&item.parent&&paperContainer(block)&&paragraphTargetsOwner(pressed,item.children,event.shiftKey)){
             event.preventDefault();event.stopPropagation();
             select(item.parent,false);
             return;
@@ -5184,28 +5188,25 @@ const parentChoice=button('',()=>{
   if(selection?.parent)selectPaperLayer(selection.parent,parentChoice);
 });
 parentChoice.hidden=true;
-let scopePreview:HTMLElement|undefined;
-function clearScopePreview(){
-  scopePreview?.classList.remove('paper-scope-preview');
-  scopePreview=undefined;
+function previewOnChoice(choice:HTMLButtonElement,resolve:()=>Outline|undefined){
+  function preview(){
+    const item=resolve(),control=item&&paperNodes.get(item);
+    if(item&&control)showPaperHover(item,control,true);
+    else clearPaperHover();
+  }
+  choice.addEventListener('mouseenter',preview);
+  choice.addEventListener('focus',preview);
+  choice.addEventListener('mouseleave',clearPaperHover);
+  choice.addEventListener('blur',clearPaperHover);
 }
+previewOnChoice(parentChoice,()=>selection?.parent);
 function scopeButton(label:string){
   let target:Outline|undefined;
   const choice=button(label,()=>{if(target)selectPaperLayer(target,layerChoice)});
   choice.className='paper-scope-choice';
   choice.setAttribute('aria-label',label);
   choice.hidden=true;
-  function preview(){
-    clearScopePreview();
-    const control=target&&paperNodes.get(target);
-    if(!control)return;
-    scopePreview=target?.type==='table'?control.closest<HTMLElement>('.definition-table')??control:paperFrame(control);
-    scopePreview.classList.add('paper-scope-preview');
-  }
-  choice.addEventListener('mouseenter',preview);
-  choice.addEventListener('focus',preview);
-  choice.addEventListener('mouseleave',clearScopePreview);
-  choice.addEventListener('blur',clearScopePreview);
+  previewOnChoice(choice,()=>target);
   return {choice,show(item?:Outline){
     target=item;
     choice.hidden=!item;
@@ -5239,7 +5240,6 @@ function canCopyPaperRow(row:Outline){
   return plain?copyableRowContent(plain.grid.fragment,plain.row):canDuplicatePlainRow(draft.definition,row.ref);
 }
 function updateTableScope(item:Outline){
-  clearScopePreview();
   const active=paperAuthoring&&canUsePaperCommands()&&!frameParentLayer;
   const path=paperScopes<Outline>(item);
   const row=active&&path.table&&path.row?.parent===path.table?path.row:undefined;
@@ -5341,9 +5341,39 @@ workspace.append(hoverLabel);
 let hoverFrame:HTMLElement|undefined;
 function clearPaperHover(){
   if(!hoverFrame)return;
-  hoverFrame.classList.remove('node-hover-frame');
+  hoverFrame.classList.remove('node-hover-frame','paper-scope-preview');
   hoverFrame=undefined;
   hoverLabel.style.visibility='hidden';
+}
+function showPaperHover(item:Outline,control:HTMLElement,fromChoice=false){
+  if(!control.isConnected||item===selection||dropCells.size||paper.hasAttribute('data-moving-node')||
+     paper.hasAttribute('data-placing-cell')||liveLine?.view.composing){clearPaperHover();return;}
+  const box=previewBox(paperFrame(control));
+  if(box===hoverFrame)return;
+  clearPaperHover();
+  const bounds=box.getBoundingClientRect(),view=paperViewport.getBoundingClientRect();
+  if(!bounds.width||!bounds.height||bounds.bottom<=view.top||bounds.top>=view.bottom||
+     bounds.left>=view.right||bounds.right<=view.left)return;
+  hoverFrame=box;
+  box.classList.add(fromChoice?'paper-scope-preview':'node-hover-frame');
+  const label=item.type==='column'?item.label:itemType(item);
+  updatePlainText(hoverLabel,previewCaption(item.type,label,box));
+  const width=hoverLabel.offsetWidth,height=hoverLabel.offsetHeight;
+  const clampLeft=(x:number)=>Math.max(view.left,Math.min(x,view.right-width));
+  let left=clampLeft(bounds.left),top=bounds.top-height-3;
+  const tools=textTools.getBoundingClientRect();
+  const overlaps=left<tools.right&&left+width>tools.left&&top<tools.bottom&&top+height>tools.top;
+  // Keep a row caption above its grip when the formatting bar is open.
+  // Dropping it below the row can hide the next line of the document.
+  const beside=tools.left-width-4;
+  if(overlaps&&top>=view.top&&beside>=view.left&&left-beside<=width)left=beside;
+  else if((top<view.top||overlaps)&&bounds.bottom+height+3<=view.bottom){
+    left=clampLeft(bounds.right-width);
+    top=bounds.bottom+3;
+  }
+  hoverLabel.style.left=left+'px';
+  hoverLabel.style.top=Math.max(view.top,top)+'px';
+  hoverLabel.style.visibility='visible';
 }
 const dropReason=element('p');dropReason.className='node-drop-reason';dropReason.hidden=true;
 dropReason.setAttribute('role','status');workspace.append(dropReason);
@@ -5460,37 +5490,47 @@ paper.addEventListener('click',event=>{
   }
   queueMicrotask(()=>{pointHits=[];});
 },true);
-paper.addEventListener('pointermove',event=>{
-  if(!paperAuthoring||event.pointerType==='touch'||event.buttons||literalEdit||
-      dropCells.size||paper.hasAttribute('data-placing-cell')||!paper.classList.contains('show-guides')){
-    clearPaperHover();
-    return;
+function previewPaperHit(event:PointerEvent){
+  const hit=event.target as Element;
+  if(hit.closest('.paper-table-edges,.paper-insert-slot,[data-block-grip]'))return;
+  const divider=hit.closest('.column-resize-edge');
+  if(divider){
+    if(!divider.hasAttribute('data-body-divider'))return;
+    return divider.closest('.definition-columns')?.parentElement?.querySelector<HTMLElement>(':scope > .definition-control');
   }
-  const target=event.target as Element;
-  if(target.closest('.paper-table-edges,.column-resize-edge')){clearPaperHover();return;}
-  const direct=target.closest<HTMLElement>('[data-paper-ref]');
-  const block=target.closest<HTMLElement>('.definition-text,td,.definition-table,[data-body-column]');
-  const frame=block?.matches('.definition-text')&&!inTextRun(target)?paperContainer(block)??block:block;
-  const control=direct??frame?.querySelector<HTMLElement>(
-    ':scope > .definition-marker:not(.definition-row), :scope > .definition-cell-control, :scope > .definition-table-handle, :scope > .definition-control[data-kind=column]');
+  const direct=hit.closest<HTMLElement>('[data-paper-ref]');
+  if(direct&&direct.dataset.authorInline!=='text'&&!direct.matches('.ProseMirror'))return direct;
+  const block=hit.closest<HTMLElement>('.definition-text,td[data-build-cell],.definition-table,[data-body-column]');
+  if(!block)return direct;
+  if(block.matches('.definition-text')){
+    const marker=block.querySelector<HTMLElement>(':scope > .definition-marker');
+    const paragraph=marker&&outlines.get(marker.dataset.paperRef??'');
+    if(!paragraph||!editableParagraph(paragraph)||!block.querySelector('.paper-paragraph-display'))return direct??marker;
+    const owner=paperContainer(block);
+    const tail=owner&&(liveHost?.contains(hit)?liveParagraphTail(hit,event):paragraphTargetsOwner(hit,paragraph.children,event.shiftKey));
+    return tail&&paragraph.parent?paperNodes.get(paragraph.parent):marker;
+  }
+  return direct??block.querySelector<HTMLElement>(
+    ':scope > .definition-cell-control, :scope > .definition-table-handle, :scope > .definition-control[data-kind=column]');
+}
+paper.addEventListener('pointermove',event=>{
+  if(!paperAuthoring||event.pointerType==='touch'||event.buttons||literalEdit||dropCells.size||
+     paper.hasAttribute('data-placing-cell')||!paper.classList.contains('show-guides')){
+    clearPaperHover();return;
+  }
+  const control=previewPaperHit(event);
   const item=control&&outlines.get(control.dataset.paperRef??'');
-  if(!control||!item||item===selection){clearPaperHover();return;}
-  const box=paperFrame(control);
-  if(box===hoverFrame)return;
-  clearPaperHover();
-  hoverFrame=box;
-  box.classList.add('node-hover-frame');
-  updatePlainText(hoverLabel,itemType(item));
-  hoverLabel.style.visibility='visible';
-  const bounds=box.getBoundingClientRect(),view=paperViewport.getBoundingClientRect();
-  hoverLabel.style.left=Math.max(view.left,Math.min(bounds.left,view.right-hoverLabel.offsetWidth))+'px';
-  hoverLabel.style.top=Math.max(view.top,bounds.top-hoverLabel.offsetHeight-2)+'px';
+  if(control&&item)showPaperHover(item,control);
+  else clearPaperHover();
 },{passive:true});
 paper.addEventListener('pointerleave',()=>{
   clearPaperHover();
   for(const el of dropCells.keys())el.classList.remove('node-drop-over');
 });
 paper.addEventListener('pointercancel',clearPaperHover);
+paper.addEventListener('keydown',clearPaperHover);
+window.addEventListener('blur',clearPaperHover);
+window.addEventListener('resize',clearPaperHover);
 paperViewport.addEventListener('scroll',clearPaperHover,{passive:true});
 new MutationObserver(()=>{
   if(paper.hasAttribute('data-placing-cell')||!paper.classList.contains('show-guides'))clearPaperHover();
@@ -5714,9 +5754,12 @@ function updatePaperTools(item:Outline){
       parentChoice.textContent='เลือก'+label;
     }
   }else parentChoice.removeAttribute('title');
-  layerMenu.replaceChildren(...hitStack.map(candidate=>button(itemType(candidate)+(candidate.label===itemType(candidate)?'':' · '+candidate.label),()=>{
-    selectPaperLayer(candidate,layerChoice);
-  })));
+  layerMenu.replaceChildren(...hitStack.map(candidate=>{
+    const name=itemType(candidate);
+    const choice=button(name+(candidate.label===name?'':' · '+candidate.label),()=>selectPaperLayer(candidate,layerChoice));
+    previewOnChoice(choice,()=>candidate);
+    return choice;
+  }));
   positionNodeTools();
 }
 function startPaperMove(){

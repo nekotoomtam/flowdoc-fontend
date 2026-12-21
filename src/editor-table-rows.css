@@ -1,7 +1,6 @@
-/* The outer resize strip ends 7px left of the table. The table selector
-   starts 33px out. Keep this grip on its own track between them. */
+/* The table selector shares this inset. A preceding column needs extra room for its divider. */
 body.paper-authoring #paper .definition-table td>.definition-row[data-row-grip]{
-  top:50%;right:calc(100% + 10px);transform:translateY(-50%);
+  top:50%;right:calc(100% + var(--row-grip-inset, 10px));transform:translateY(-50%);
   width:20px;height:min(28px,94%);min-height:0;min-width:0;box-sizing:border-box;
   padding:0;margin:0;border:1px solid transparent;border-radius:5px;
   display:grid;place-items:center;font-size:0;line-height:0;touch-action:none;cursor:grab;

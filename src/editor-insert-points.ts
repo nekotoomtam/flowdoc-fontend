@@ -341,7 +341,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
   viewport.addEventListener('pointerdown',event=>{
     if(mode||!(event.target instanceof Element))return;
     if(!event.target.closest('.paper-insert-trigger'))showNear();
-    if(event.target.closest('[data-divider],[data-resize-edge]')){
+    if(event.target.closest('[data-divider],[data-resize-edge],[data-body-divider]')){
       // Include keyboard-focused and empty-cell buttons during pointer capture.
       layer.hidden=true;
       const restore=()=>{

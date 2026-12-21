@@ -59,6 +59,16 @@ export function mountPaperTextToolbar(
       .map(control => control.getBoundingClientRect())
       .filter(rect => rect.width && rect.height && rect.left < x + width && rect.right > x);
     const placements = [above, below];
+    // While switching cells, avoid covering the row or heading immediately
+    // above the caret. Reuse the visible top margin without moving the sheet.
+    const body = anchor.closest('.definition-body');
+    if (body && (row || anchor.closest('[data-body-column]'))) {
+      const padding = parseFloat(getComputedStyle(body).paddingTop);
+      const margin = body.getBoundingClientRect().top + padding - height - gap;
+      if (padding >= height + gap && margin >= top && margin + height <= marker.top) {
+        placements.unshift(margin);
+      }
+    }
     for (const rect of obstacles) {
       if (rect.bottom <= marker.top + gap) placements.push(rect.top - height - gap);
       if (rect.top >= marker.bottom - gap) placements.push(rect.bottom + gap);

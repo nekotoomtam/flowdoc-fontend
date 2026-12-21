@@ -1,5 +1,6 @@
 import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
 import {installMeasuredPaper} from './editor-measured-paper';
+import {inTextRun,paperContainer,paperScopes} from './editor-paper-targets';
 import {windowedCellKeys} from './editor-cell-selection';
 import {mountCellAdd} from './editor-cell-add';
 import {captureDockOrigin,paperToolFrame,resetDockOrigin} from './editor-paper-dock';
@@ -1388,12 +1389,35 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const direct=(paperAuthoring||creationMode())&&!draft.readOnly&&editableParagraph(item);
       if(direct){
         block.addEventListener('mousedown',event=>{
-          if(event.button!==0||isSaving||hasConflict||sampleView||liveHost?.contains(event.target as Node))return;
+          if(event.button!==0||isSaving||hasConflict||sampleView||liveLine?.view.composing)return;
+          const editing=liveHost?.contains(event.target as Node);
+          if(editing){
+            // ProseMirror may contain bare text. Its <p> is not an ink hit
+            // when the nearest caret is far away in a nonempty paragraph.
+            if(!paperAuthoring||!item.parent||!paperContainer(block)||event.shiftKey||
+               !canUsePaperCommands()||!(event.target as Element).matches('p,.ProseMirror'))return;
+            const caret=printedCaretAt(event.clientX,event.clientY);
+            if(!caret||!liveHost?.contains(caret.startContainer)||!liveHost.textContent)return;
+            const rect=caret.getBoundingClientRect();
+            if(!rect.height||Math.abs(rect.left-event.clientX)<12)return;
+            event.preventDefault();event.stopPropagation();
+            select(item.parent,false);
+            return;
+          }
           if(paperAuthoring&&(!canUsePaperCommands()||(event.target as Element).closest('button,[data-author-inline="field-ref"]')))return;
           const guard=new AbortController();
           document.addEventListener('click',e=>{e.stopImmediatePropagation();guard.abort();},{capture:true,once:true,signal:guard.signal});
           document.addEventListener('pointerdown',()=>guard.abort(),{capture:true,once:true,signal:guard.signal});
-          const chip=(event.target as Element).closest<HTMLElement>('[data-field-id]')?.dataset.fieldId;
+          const pressed=event.target as Element;
+          // The paragraph fills the entire row. Keep the blank tail available
+          // as a large target for its cell or lane, even with guides hidden.
+          if(paperAuthoring&&item.parent&&paperContainer(block)&&!inTextRun(pressed)&&
+             !event.shiftKey&&item.children.some(p=>p.inline?.text||p.inline?.type==='field-ref')){
+            event.preventDefault();event.stopPropagation();
+            select(item.parent,false);
+            return;
+          }
+          const chip=pressed.closest<HTMLElement>('[data-field-id]')?.dataset.fieldId;
           const range=printedCaretAt(event.clientX,event.clientY);
           const displayed=block.querySelector('.paper-paragraph-display p');
           let clickedPos:number|undefined;
@@ -1577,6 +1601,24 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         columns.append(view);
       }
       block.append(choose(item),columns);
+      // Body dividers live in the gutter, independently of the current
+      // selection. A nested grid keeps its own resize handles at its edges.
+      if(paperAuthoring&&!draft.readOnly&&item.children.every(bodyLane)){
+        columns.style.setProperty('--body-column-gap',columns.style.gap);
+        const weights=item.node!.columns!.map(c=>c.weight??1);
+        for(let i=0;i+1<weights.length;i++){
+          const lane=columns.children[i] as HTMLElement,at=item.children[i].ref;
+          const usable=()=>block.isConnected&&canUsePaperCommands()&&!liveLine?.view.composing&&
+            !literalEdit?.composing&&!dropCells.size&&!paper.hasAttribute('data-placing-cell');
+          mountColumnEdges(lane,weights,i,(left,fraction)=>{
+            if(usable()&&finishPaperLiteral(true))tryStage({kind:'column-boundary',at,left,fraction,frameOwner:true});
+          },undefined,{
+            rightOnly:true,deferLimits:true,
+            limits:left=>usable()?layoutDividerLimits(draft.definition,at,left):undefined,
+            selectGroup:()=>{if(usable())select(item,false);},
+          });
+        }
+      }
     }else{
       const control=choose(item);
       block.append(control,...item.children.map(contents));
@@ -5120,6 +5162,7 @@ function scopeButton(label:string){
   let target:Outline|undefined;
   const choice=button(label,()=>{if(target)selectPaperLayer(target,layerChoice)});
   choice.className='paper-scope-choice';
+  choice.setAttribute('aria-label',label);
   choice.hidden=true;
   function preview(){
     clearScopePreview();
@@ -5135,10 +5178,34 @@ function scopeButton(label:string){
   return {choice,show(item?:Outline){
     target=item;
     choice.hidden=!item;
-    choice.title=item?.label??'';
+    if(item){
+      const name=item.type==='table'||item.type==='columns'?itemType(item):item.label;
+      updatePlainText(choice,name);
+      choice.title='เลือก'+name;
+      choice.setAttribute('aria-description',name);
+    }
   }};
 }
-const rowScope=scopeButton('เลือกทั้งแถว'),tableScope=scopeButton('เลือกทั้งตาราง');
+const cellScope=scopeButton('เลือกเซลล์'),rowScope=scopeButton('เลือกทั้งแถว'),tableScope=scopeButton('เลือกทั้งตาราง');
+const laneScope=scopeButton('เลือกคอลัมน์'),groupScope=scopeButton('เลือกชุดคอลัมน์');
+function singleParagraph(item?:Outline){
+  if(item?.type!=='table-cell'&&item?.type!=='column')return;
+  const child=item.children.length===1?item.children[0]:undefined;
+  if(child?.type==='text-block'&&editableParagraph(child)&&child.children.some(p=>p.inline?.type==='text'))return child;
+}
+const editInside=button('แก้ข้อความ',()=>{
+  const paragraph=singleParagraph(selection);
+  const block=paragraph&&paperNodes.get(paragraph)?.closest<HTMLElement>('.definition-text');
+  if(!paragraph||!block||!canUsePaperCommands()||!finishPaperLiteral(true))return;
+  activateParagraph(paragraph,block);
+  const view=liveLine?.view;
+  if(view&&block.contains(view.dom)){
+    view.focus();
+    view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
+  }
+});
+editInside.hidden=true;
+editInside.className='paper-edit-inside';
 const copyRow=button('ทำสำเนาทั้งแถว',()=>{
   if(selection?.type==='table-row'&&canUsePaperCommands())tryStage({kind:'duplicate-row',at:selection.ref});
 });
@@ -5146,12 +5213,19 @@ copyRow.className='paper-copy-row';
 copyRow.hidden=true;
 function updateTableScope(item:Outline){
   clearScopePreview();
-  let row:Outline|undefined=item;
-  while(row&&row.type!=='table-row')row=row.parent;
-  if(!paperAuthoring||!canUsePaperCommands()||frameParentLayer||row?.parent?.type!=='table')row=undefined;
+  const active=paperAuthoring&&canUsePaperCommands()&&!frameParentLayer;
+  const path=paperScopes<Outline>(item);
+  const row=active&&path.table&&path.row?.parent===path.table?path.row:undefined;
+  const cell=row?path.cell:undefined;
+  const lane=active&&path.lane&&bodyLane(path.lane)?path.lane:undefined;
+  editInside.hidden=sampleView||!active||(!cell&&!lane)||!singleParagraph(item);
+  cellScope.show(item===cell?undefined:cell);
   rowScope.show(item===row?undefined:row);
-  tableScope.show(row?.parent);
-  parentChoice.hidden=!item.parent||!!row&&(item.parent===row||item.parent===row.parent);
+  tableScope.show(row?path.table:undefined);
+  laneScope.show(item===lane?undefined:lane);
+  groupScope.show(lane?.parent);
+  parentChoice.hidden=!item.parent||!!row&&(item.parent===row||item.parent===row.parent)||
+    item.parent===cell||item.parent===lane||item.parent===lane?.parent;
   const plain=item===row?currentRowOrder(item):undefined;
   copyRow.hidden=item!==row||!(plain?copyableRowContent(plain.grid.fragment,plain.row):canDuplicatePlainRow(draft.definition,item.ref));
   if(!copyRow.hidden)copyRow.textContent='ทำสำเนาทั้งแถว · '+item.node!.cellIds!.length+' ช่อง';
@@ -5219,7 +5293,7 @@ const columnEdit=button('แก้คอลัมน์',()=>{
   columnEdit.setAttribute('aria-expanded',String(!columnMenu.hidden));
   layerChoice.setAttribute('aria-expanded','false');
 });
-layerTools.append(grip,nodeCaption,movementRole,backToFrame,columnEdit,copyRow,rowScope.choice,tableScope.choice,parentChoice,layerChoice,layerMenu,columnMenu);
+layerTools.append(grip,nodeCaption,movementRole,backToFrame,columnEdit,copyRow,editInside,cellScope.choice,rowScope.choice,tableScope.choice,laneScope.choice,groupScope.choice,parentChoice,layerChoice,layerMenu,columnMenu);
 if(paperAuthoring)copyRow.after(...rowArrows,tableActions);
 workspace.append(layerTools);
 let hitStack:Outline[]=[];
@@ -5305,7 +5379,7 @@ function placeNodeTools(defer=false){
   // In a table, the space beside a paragraph belongs to another cell or row.
   const compactSection=selection?.type==='section'&&!!anchor.closest('.canvas-drawer-stage')&&window.matchMedia('(max-width:800px)').matches;
   const inspectingText=paperAuthoring&&!textTools.hidden;
-  const docked=(paperAuthoring&&selection?.type==='table')||!tableScope.choice.hidden||inspectingText||compactSection||selection?.type==='area'||(!!anchor.closest('td')&&!!editableParagraph(selection));
+  const docked=(paperAuthoring&&(selection?.type==='table'||selection?.type==='columns'||!groupScope.choice.hidden))||!tableScope.choice.hidden||inspectingText||compactSection||selection?.type==='area'||(!!anchor.closest('td')&&!!editableParagraph(selection));
   // The dock is in normal flow. Update it immediately without measuring the paper.
   if(defer&&!docked){
     nodeToolFrame!.request();
@@ -5367,11 +5441,12 @@ paper.addEventListener('pointermove',event=>{
     return;
   }
   const target=event.target as Element;
-  if(target.closest('.paper-table-edges')){clearPaperHover();return;}
+  if(target.closest('.paper-table-edges,.column-resize-edge')){clearPaperHover();return;}
   const direct=target.closest<HTMLElement>('[data-paper-ref]');
-  const frame=target.closest<HTMLElement>('.definition-text,td,.definition-table');
+  const block=target.closest<HTMLElement>('.definition-text,td,.definition-table,[data-body-column]');
+  const frame=block?.matches('.definition-text')&&!inTextRun(target)?paperContainer(block)??block:block;
   const control=direct??frame?.querySelector<HTMLElement>(
-    ':scope > .definition-marker, :scope > .definition-cell-control, :scope > .definition-table-handle');
+    ':scope > .definition-marker:not(.definition-row), :scope > .definition-cell-control, :scope > .definition-table-handle, :scope > .definition-control[data-kind=column]');
   const item=control&&outlines.get(control.dataset.paperRef??'');
   if(!control||!item||item===selection){clearPaperHover();return;}
   const box=paperFrame(control);
@@ -5553,7 +5628,7 @@ function updatePaperTools(item:Outline){
   anchor?.classList.remove('node-selected-frame');
   anchor=control?paperFrame(control):undefined;
   anchor?.classList.add('node-selected-frame');
-  if(anchor&&item.type==='column'&&(item.ref.band||bodyLane(item))&&!draft.readOnly&&!isSaving&&!hasConflict){
+  if(anchor&&item.type==='column'&&(item.ref.band||(!paperAuthoring&&bodyLane(item)))&&!draft.readOnly&&!isSaving&&!hasConflict){
     const weights=item.parent!.node!.columns!.map(c=>c.weight??1);
     const lanes=anchor.parentElement?.children;
     const sheet=anchor.closest<HTMLElement>('.definition-sheet');
@@ -5579,7 +5654,11 @@ function updatePaperTools(item:Outline){
     :item.ref.part||['header','footer','table-cell'].includes(item.type)?'อยู่กับ '+(item.parent?itemType(item.parent):'โครง'):'คงตำแหน่ง';
 
   const kind=itemType(item),label=item.label.replace(/^\{\{(.+)\}\}$/,'$1');
-  const caption=label===kind||label.startsWith(kind+' ')?label:kind+' · '+label;
+  // A paragraph label can lag while its editor is live. Use the scope
+  // controls for the exact cell/row/column, not a copy of the typed value.
+  const inContainer=item.type==='text-block'&&item.parent&&
+    (item.parent.type==='table-cell'||bodyLane(item.parent));
+  const caption=inContainer?'ข้อความ':label===kind||label.startsWith(kind+' ')?label:kind+' · '+label;
   const scope=item.type==='table-cell'&&item.parent?.type==='table-row'?caption+' · '+item.parent.label:caption;
   paperSelectionCaption.textContent=scope;paperSelectionCaption.title=scope;
   nodeCaption.hidden=!!dragBox;nodeCaption.textContent=scope;nodeCaption.title=scope;

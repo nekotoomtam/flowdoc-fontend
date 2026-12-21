@@ -4,6 +4,7 @@ import './editor-column-feedback.css';
 type EdgeOptions={
   colSpan?:number;
   rightOnly?:boolean;
+  selectGroup?:()=>void;
   deferLimits?:boolean;
   limits?:(left:number)=>DividerLimits|undefined;
   pairPoints?:(left:number)=>number;
@@ -30,7 +31,9 @@ export function mountColumnEdges(frame:HTMLElement,weights:number[],selected:num
     const edge=document.createElement('button');
     edge.type='button';edge.className='column-resize-edge';
     edge.dataset.edge=left===selected-1?'left':'right';
+    if(options.selectGroup)edge.dataset.bodyDivider=String(left);
     edge.title='ลากเพื่อปรับความกว้างระหว่างคอลัมน์ '+(left+1)+' และ '+(left+2);
+    if(options.selectGroup)edge.title+=' · คลิกเลือกชุดคอลัมน์';
     if(table?.linked)edge.title+=' · ขยับหัวตารางพร้อมข้อมูล';
     if(bounds||deferred){
       edge.dataset.frameOwner='true';
@@ -120,7 +123,9 @@ export function mountColumnEdges(frame:HTMLElement,weights:number[],selected:num
       :first.getBoundingClientRect().width+second.getBoundingClientRect().width;
     edge.onpointerdown=e=>{
       if(e.button!==0||start)return;
-      e.preventDefault();edge.focus({preventScroll:true});
+      e.preventDefault();
+      if(options.selectGroup&&doc.activeElement===edge&&!ready())return;
+      edge.focus({preventScroll:true});
       if(deferred&&!bounds)return;
       edge.setPointerCapture(e.pointerId);
       start={x:e.clientX,width:width(),id:e.pointerId};edge.classList.add('resizing');showFeedback();
@@ -132,17 +137,27 @@ export function mountColumnEdges(frame:HTMLElement,weights:number[],selected:num
     };
     edge.onpointerup=e=>{
       if(!start||e.pointerId!==start.id)return;
-      const next=fraction;reset();if(bounds?Math.abs(next-initial)>1e-10:next!==initial)commit(left,next);
+      const click=options.selectGroup&&Math.abs(e.clientX-start.x)<3;
+      const next=fraction;reset();
+      if(click){options.selectGroup?.();return;}
+      if(bounds?Math.abs(next-initial)>1e-10:next!==initial)commit(left,next);
     };
     edge.onlostpointercapture=edge.onpointercancel=()=>{if(start)reset();};
     edge.onkeydown=e=>{
       if(e.key==='Escape'&&(start||feedback)){e.preventDefault();e.stopPropagation();if(start)reset();else hideFeedback();return;}
+      if(options.selectGroup&&!start&&(e.key==='Enter'||e.key===' ')){
+        e.preventDefault();e.stopPropagation();options.selectGroup();return;
+      }
       if(start||!['ArrowLeft','ArrowRight'].includes(e.key))return;
       e.preventDefault();e.stopPropagation();
       if(!ready())return;
       const next=limit(initial+(e.key==='ArrowLeft'?-.01:.01),width());
       if(bounds?Math.abs(next-initial)>1e-10:next!==initial){
         commit(left,next);
+        if(options.selectGroup){
+          frame.ownerDocument.querySelector<HTMLElement>('.node-selected-frame>.column-resize-edge[data-body-divider="'+left+'"]')?.focus({preventScroll:true});
+          return;
+        }
         const selector=options.rightOnly?'.node-selected-frame>table>tbody>tr:first-child>td:nth-child('+(left+1)+')>.column-resize-edge'
           :'.node-selected-frame>.column-resize-edge[data-edge="'+edge.dataset.edge+'"]';
         frame.ownerDocument.querySelector<HTMLElement>(selector)?.focus({preventScroll:true});

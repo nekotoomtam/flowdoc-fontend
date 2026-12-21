@@ -707,6 +707,23 @@ body:not(.paper-authoring) #paper.show-guides tr.node-selected-frame:not(.node-d
 #paper .column-resize-edge{position:absolute;top:0;bottom:0;width:12px;min-width:0;height:100%;padding:0;margin:0;background:transparent;border:0;touch-action:none;cursor:col-resize;z-index:6;pointer-events:auto}
 #paper .column-resize-edge[data-edge=left]{left:-6px}
 #paper .column-resize-edge[data-edge=right]{right:-6px}
+#paper .column-resize-edge[data-body-divider]{
+  right:calc(-6px - var(--body-column-gap,0px)/2);
+  opacity:0;
+}
+#paper .definition-columns:is(:hover,:focus-within) > * > .column-resize-edge[data-body-divider],
+#paper [data-kind=columns].node-selected-frame .column-resize-edge[data-body-divider],
+#paper .node-selected-frame>.column-resize-edge[data-body-divider],
+#paper .column-resize-edge[data-body-divider]:is(:hover,.resizing,:focus-visible){opacity:1}
+#paper:is([data-placing-cell],[data-moving-node]) .column-resize-edge[data-body-divider]{display:none}
+#paper [data-body-column] .paper-paragraph-display,#paper td[data-build-cell] .paper-paragraph-display{cursor:pointer}
+#paper :is([data-body-column],td[data-build-cell]) [data-author-inline=text]{cursor:text}
+body.paper-authoring #paper:not(.show-handles) [data-kind=columns]>.definition-control:not(:focus-visible){
+  opacity:0;pointer-events:none
+}
+.node-tools .paper-edit-inside{font-weight:600;color:var(--selection-text)}
+#paper-node-dock .paper-scope-choice:hover{background:var(--selection)}
+.node-tools.moving .paper-edit-inside{display:none}
 #paper .column-resize-edge::before{content:'';position:absolute;left:5px;top:0;bottom:0;border-left:2px solid var(--selection-edge)}
 #paper .column-resize-edge::after{content:'';position:absolute;left:3px;top:50%;transform:translateY(-50%);width:6px;height:12px;background:white;border:1px solid var(--selection-edge);border-radius:4px}
 #paper .column-resize-edge:is(:hover,:focus-visible,.resizing)::after{background:var(--selection-edge)}

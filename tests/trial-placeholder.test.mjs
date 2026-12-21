@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {previewInput,markBlankRuns,markBlankNumbers,trialBindings} from '../scripts/trial-preview-bindings.mjs';
+import {previewInput,markBlankRuns,markBlankNumbers,markBlankDates,trialBindings} from '../scripts/trial-preview-bindings.mjs';
 
 test('empty trial fields become named runs only in preview, including mixed header content',()=>{
   const sample={data:{name:'',city:'Bangkok'}};
@@ -40,4 +40,33 @@ test('compact blank labels retain their paper field and numeric values remain ty
   markBlankNumbers(definition,resolved,[['data','count']]);
   assert.equal(resolved.nodes['instance-count'].children[0].text,'‹count›');
   assert.equal(sample.data.count,0);
+});
+
+test('date placeholders follow authored leaf IDs and preserve a real 2000 date in another header',()=>{
+  const field={id:'date',type:'field-ref',scope:'header',key:'shipmentDate'};
+  const dateSchema={fields:{shipmentDate:{type:'date'}}};
+  const heading={id:'title',type:'text-block',children:[{id:'intro',type:'text',text:'Shipment\nDate: '},field]};
+  const definition={globalSchema:{fields:{}},sections:[{id:'definition',sectionKey:'shipment',inputSchema:{fields:{}},
+    source:{fragment:{nodes:{}}},header:{fragment:{nodes:{title:heading}},inputSchema:dateSchema}}]};
+  const sample={data:{},sections:[{sectionKey:'shipment',data:{},header:{shipmentDate:'2000-01-01'}},
+    {sectionKey:'shipment',data:{},header:{shipmentDate:'2000-01-01'}}]};
+  const blanks=[['sections',0,'header','shipmentDate']];
+  function build(){
+    return {nodes:{},sourceMap:{},sections:[0,1].map(i=>{
+      const id='heading'+i,sectionId='section'+i;
+      return {sectionId,definitionId:'definition',header:{sourceMap:{[id]:{sectionId,sourceId:heading.id},value:{sourceId:field.id}},
+        nodes:{[id]:{id,type:'text-block',props:{},children:[{id:'prefix',type:'text',text:'Shipment'},
+          {id:'newline',type:'line-break'},{id:'suffix',type:'text',text:'Date: '},{id:'value',type:'text',text:'01/01/2000'}]}}}};
+    })};
+  }
+  const lines=doc=>doc.sections.map((s,i)=>s.header.nodes['heading'+i].children.map(c=>c.text??'\n').join(''));
+  const marked=build();
+  markBlankDates(definition,marked,sample,blanks);
+  assert.deepEqual(lines(marked),['Shipment\nDate: ‹shipmentDate›','Shipment\nDate: 01/01/2000']);
+  const fallback=build();
+  markBlankDates(definition,fallback,sample,blanks,true);
+  assert.deepEqual(lines(fallback),['Shipment\nDate: ','Shipment\nDate: 01/01/2000']);
+  assert.equal(Object.hasOwn(fallback.sections[0].header.sourceMap,'value'),false);
+  assert.equal(Object.hasOwn(fallback.sections[1].header.sourceMap,'value'),true);
+  assert.throws(()=>markBlankDates(definition,build(),sample,[['data','shipmentDate']]),/invalid_blank_date_path/);
 });

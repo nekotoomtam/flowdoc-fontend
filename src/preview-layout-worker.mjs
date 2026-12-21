@@ -1,8 +1,15 @@
-import {markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview-bindings.mjs';
+import {previewEngineFiles,previewOutlineFile} from './preview-worker-assets.mjs';
+import {createPreviewOutlines,openingOutlines} from './preview-outlines.mjs';
+import {matchesOpening,sealedPage,sealedRange,stageOpening,visibleDraft} from './preview-first-page.mjs';
+import {markBlankDates,markBlankRuns,previewInput,trialBindings} from '../scripts/trial-preview-bindings.mjs';
 import {previewCommandBindingIdentity,projectTrialPage,trialFocusPage} from '../scripts/trial-preview-projection.mjs';
-import {createPreviewQueue} from './preview-worker-queue.mjs';
+import {createPreviewSession} from './preview-worker-session.mjs';
 import {trialValueChanges} from '../scripts/trial-value-delta.mjs';
 import {browserFont} from '../scripts/preview-worker-fonts.mjs';
+
+import {combine,sharedRuntime} from './shared-text-runtime.mjs';
+import {sharedOpening} from './shared-opening.mjs';
+import {sharedDigest} from './shared-text-digest.mjs';
 
 const encoder=new TextEncoder();
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
@@ -13,26 +20,47 @@ async function fetchAsset(path){
   if(!response.ok)throw Error('Browser Engine asset unavailable');
   return response;
 }
-let assets,fontBindings;
-function loadAssets(){
-  return assets??=(async()=>{
-    const root=new URL('/worker-engine/',self.location.origin);
-    const coreUrl=new URL('core.mjs',root).href,wasmUrl=new URL('flowdoc_text_engine.js',root).href;
-    const [core,wasm,outlines]=await Promise.all([
-      import(/* @vite-ignore */ coreUrl),import(/* @vite-ignore */ wasmUrl),
-      fetchAsset(new URL('outlines.json',root)).then(r=>r.json()),
-    ]);
-    await wasm.default({module_or_path:new URL('flowdoc_text_engine_bg.wasm',root)});
-    const fonts=await Promise.all(fontBindings.map(async face=>{
+async function loadOutline(key){
+  const {url,sha256}=previewOutlineFile(key);
+  const bytes=await fetchAsset(url).then(r=>r.arrayBuffer());
+  if(await digest(bytes)!==sha256)throw Error('Browser outline digest mismatch');
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+let openingModules;
+function loadModules(){
+  const [coreUrl,wasmUrl,binary]=previewEngineFiles;
+  // Fetch only verified bundle paths, in parallel with Core and WASM.
+  return Promise.all([
+    import(/* @vite-ignore */ coreUrl),
+    import(/* @vite-ignore */ wasmUrl).then(async module=>{
+      await module.default({module_or_path:new URL(binary,self.location.origin)});
+      return module;
+    }),
+  ]);
+}
+async function sharedModule(){
+  const url=new URL('./shared-text.wasm',import.meta.url);
+  const bytes=await fetchAsset(url).then(response=>response.arrayBuffer());
+  if(await digest(bytes)!==sharedDigest)throw Error('Unexpected shared module');
+  return (await WebAssembly.instantiate(bytes)).instance.exports;
+}
+async function loadAssets(fontBindings,shared=false){
+  const modules=shared?Promise.all([import(/* @vite-ignore */ previewEngineFiles[0]),sharedModule()]):openingModules??loadModules();
+  openingModules=undefined;
+  const [[core,wasm],files]=await Promise.all([
+    modules,
+    Promise.all(fontBindings.map(async face=>{
       const binding=browserFont(face);
-      if(!binding||!outlines[binding.key])throw Error('Font outside the browser bundle');
-      const {id,path,sha256,key,selection}=binding;
-      const bytes=await fetchAsset(path).then(r=>r.arrayBuffer());
-      if(await digest(bytes)!==sha256)throw Error('Browser font digest mismatch');
-      return {id,sha256,selection,bytes:new Uint8Array(bytes),outline:outlines[key]};
-    }));
-    return {core,fonts,runtime:textRuntime({core,wasm,fonts})};
-  })();
+      if(!binding)throw Error('Font outside the browser bundle');
+      const bytes=await fetchAsset(binding.path).then(r=>r.arrayBuffer());
+      if(await digest(bytes)!==binding.sha256)throw Error('Browser font digest mismatch');
+      return {binding,bytes};
+    })),
+  ]);
+  const fonts=files.map(({binding:{id,sha256,key,selection},bytes})=>{
+    return {id,key,sha256,selection,bytes:new Uint8Array(bytes)};
+  });
+  return {core,fonts,outlines:createPreviewOutlines(fonts,loadOutline),compose:core.createBrowserComposer?.()??core.composeDocument,runtime:shared?sharedRuntime(core,wasm,fonts):textRuntime({core,wasm,fonts})};
 }
 function textRuntime({core,wasm,fonts}){
   const runtime=new Map(fonts.map(font=>[font.id,new wasm.FontTextRuntime(font.bytes)]));
@@ -59,6 +87,7 @@ function textRuntime({core,wasm,fonts}){
     return JSON.parse(result);
   }
   return {
+    dispose(){for(const font of runtime.values())font.free();},
     fontId:style=>core.selectFont(style,fonts).id,
     async breaks(text){
       return Array.from(runtime.get(fonts[0].id).breaks(text));
@@ -71,21 +100,7 @@ function textRuntime({core,wasm,fonts}){
         if(raw.glyphs.some(glyph=>glyph.glyphId===0))throw Error('FONT_GLYPH_MISSING');
         return core.decodeShape(raw,text,size);
       });
-      if(shapes.length===1)return shapes[0];
-      const combined={glyphs:[],ascentPt:0,descentPt:0,inkLeftPt:0,inkRightPt:0,glyphInkBoundsPt:[]};
-      let cursor=0;
-      for(const [index,shape] of shapes.entries()){
-        const start=spans[index].start;
-        combined.ascentPt=Math.max(combined.ascentPt,shape.ascentPt);
-        combined.descentPt=Math.max(combined.descentPt,shape.descentPt);
-        combined.inkLeftPt=Math.min(combined.inkLeftPt,cursor+shape.inkLeftPt);
-        combined.inkRightPt=Math.max(combined.inkRightPt,cursor+shape.inkRightPt);
-        for(const glyph of shape.glyphs)combined.glyphs.push({...glyph,
-          clusterStartOffset:glyph.clusterStartOffset+start,clusterEndOffset:glyph.clusterEndOffset+start});
-        combined.glyphInkBoundsPt.push(...shape.glyphInkBoundsPt);
-        cursor+=shape.glyphs.reduce((total,glyph)=>total+glyph.advancePt,0);
-      }
-      return combined;
+      return combine(spans,shapes);
     },
   };
 }
@@ -93,14 +108,6 @@ const take=result=>{
   if(!result.ok)throw Error(result.issues.map(issue=>issue.code+' '+issue.path).slice(0,4).join(' / '));
   return result.value;
 };
-let draft,lastComplete,layoutCache;
-const runs=new Map();
-const knownPages=new Map();
-function remember(index){
-  knownPages.delete(index);
-  knownPages.set(index,true);
-  if(knownPages.size>24)knownPages.delete(knownPages.keys().next().value);
-}
 function pageKey(cache,index,layout=JSON.stringify(cache.draw.pages[index])){
   const page=cache.draw.pages[index],bindings=cache.bindings;
   let source=layout+JSON.stringify(bindings.formMarks[index]);
@@ -119,8 +126,7 @@ function projectedLayoutHash(cache,initial,initialIndex){
   const pages=cache.draw.pages.map((_,index)=>JSON.stringify(index===initialIndex?initial:projectTrialPage(cache,index)));
   return hash('['+pages.join(',')+']');
 }
-function watchEditingPage(revision,trial,definition,document,sample,paths){
-  const base=lastComplete;
+function watchEditingPage(base,send,revision,trial,definition,document,sample,paths){
   if(!base)return;
   const changes=trialValueChanges(base.trial,trial,base.bindings.locations);
   if(changes?.length!==1)return;
@@ -174,81 +180,186 @@ function watchEditingPage(revision,trial,definition,document,sample,paths){
         // while showing the newly closed body from this same Engine.
         const snapshot={...page,commands:[...page.commands,...footer],pageNumbering:previous.pageNumbering,
           countedPageNumber:previous.countedPageNumber};
+        // A newly introduced face must wait for the complete projection.
+        if(snapshot.commands.some(command=>!paths[command.fontId]))return;
         const projected=projectTrialPage({draw:{pages:[snapshot]},bindings,paths,fonts:Object.keys(paths)},0,pageIndex);
         pages.push([pageIndex,projected]);
       }
       published=new Map(pages.map(([pageIndex,page])=>[pageIndex,paperInk(page)]));
-      self.postMessage({kind:'editing-pages',revision,focusPage:caretPage,pages});
+      send({kind:'editing-pages',revision,focusPage:caretPage,pages});
     },
   };
 }
-async function layout({revision,trial}){
-  const started=performance.now(),asset=await loadAssets();
+async function visiblePage({clip,trial,asset,signal,revision,cache,range=false,skip=0,limit=2,publish}){
+  if(!clip)return;
+  const {core,runtime,outlines}=asset,{definition,index,rows}=clip;
+  const sample={docKey:definition.docKey,version:definition.version,data:trial.data,sections:trial.sections};
+  const {input,marks}=previewInput(sample,trial.blanks,definition);
+  // Keep the sample outside the full composer and proof. Only exact
+  // measurements and guarded table breaks can cross the two layouts.
+  const template={definition,fingerprint:''};
+  const document=take(core.composeDocument(template,take(core.prepareGeneration(template,input))));
+  markBlankRuns(document,marks);
+  const table=document.rootIds.map(id=>document.nodes[id]).find(n=>n.type==='table');
+  if(!table)return;
+  const project=draw=>{
+    const bindings=trialBindings(definition,document,sample,draw);
+    const {paths}=outlines;
+    const used=new Set(draw.pages.flatMap(page=>page.commands.map(command=>command.fontId)));
+    return {draw,bindings,paths,fonts:Object.keys(paths).filter(id=>used.has(id))};
+  };
+  if(publish){
+    // One composition and one live table flow. The earlier page stays in
+    // draw for cross-page input offsets, but is never projected again.
+    const opening=openingOutlines(runtime,outlines,table,document.nodes);
+    return core.layoutBrowserOpening(document,opening.runtime,signal,async(partial,step)=>{
+      const pageIndex=step.closedPages-1;
+      await opening.ensure(new Set(partial.pages[pageIndex].commands.map(command=>command.fontId)));
+      signal.throwIfAborted();
+      publish({kind:'visible-range',revision,index:pageIndex,rows,following:pageIndex===0,
+        measuredRows:step.measuredRows,retainedRows:step.retainedRows,pages:[localPage(project(partial),pageIndex)]});
+    });
+  }
+  const draw=await core.layoutBrowserPreview(document,runtime,undefined,signal,cache);
+  const indexes=range?sealedRange(draw,cache,table.id,clip):sealedPage(draw,cache,table.id,clip)?[index]:[];
+  if(indexes.length<=skip)return;
+  const selected=range?indexes.slice(skip,skip+limit):[index];
+  await outlines.ensure(new Set(selected.flatMap(i=>draw.pages[i].commands.map(command=>command.fontId))));
+  signal.throwIfAborted();
+  const projection=project(draw);
+  if(range)return {kind:'visible-range',revision,index:index+skip,rows,pages:selected.map(i=>localPage(projection,i))};
+  return {kind:'visible-page',revision,index,rows,page:localPage(projection,index)};
+}
+
+function localPage(projection,index){
+  const page=projectTrialPage(projection,index);
+  delete page.pageNumbering;
+  const local=new Set(page.lines.map(line=>line.edit?.occurrence));
+  for(const {edit} of page.lines)if(edit){
+    if(!local.has(edit.next))delete edit.next;
+    if(!local.has(edit.previous))delete edit.previous;
+  }
+  return page;
+}
+
+let opening;
+// The editor serializes requests on a dedicated, short-lived worker. A
+// verified opening may donate its font runtime and measurement cache.
+async function visibleRange({kind,clip,fonts,trial,revision,fingerprint}){
+  if(opening&&!matchesOpening(opening,{draft:{revision,fingerprint},fonts,resume:true}))throw Error('Stale range');
+  if(!opening){
+    const asset=await loadAssets(fonts);
+    opening={asset,cache:asset.core.createBrowserLayoutCache({reusePages:true}),fonts,revision,fingerprint};
+  }
+  const {asset,cache}=opening;
+  const signal=new AbortController().signal;
+  if(kind==='opening-pair'&&clip?.index===0&&clip.rows===64&&asset.core.layoutBrowserOpening){
+    const count=await visiblePage({clip,asset,trial,revision,signal,publish:page=>self.postMessage(page)});
+    if(count!==undefined){
+      // Insufficient lookahead leaves the pending destination to Service.
+      if(count<2)self.postMessage({kind:'unavailable'});
+      return;
+    }
+  }
+  const layout=(part,skip)=>visiblePage({clip:part,asset,trial,revision,cache,range:true,signal,skip,
+    limit:part.rows===32?1:2});
+  const result=kind==='opening-pair'?await stageOpening(clip,trial,layout,page=>self.postMessage(page)):await layout(clip,0);
+  self.postMessage(result??{kind:'unavailable'});
+}
+async function visibleOnly({clip,fonts,trial,revision,fingerprint,hold}){
+  const asset=await loadAssets(fonts);
+  try{
+    const cache=asset.core.createBrowserLayoutCache({reusePages:true});
+    const page=await visiblePage({clip,asset,trial,revision,cache,signal:new AbortController().signal});
+    if(page&&hold)opening={asset,cache,fonts,revision,fingerprint};
+    self.postMessage(page??{kind:'unavailable'});
+  }finally{
+    if(opening?.asset!==asset)asset.runtime.dispose();
+  }
+}
+
+async function compute({draft,revision,trial,asset,previous,layoutCache,signal,send,visible}){
+  if(!previous&&visible){
+    try{
+      const page=await visiblePage({clip:visibleDraft(draft.definition,trial),trial,asset,signal,revision,cache:layoutCache});
+      if(page)send(page);
+    }catch{/* A prefix miss must not invalidate a complete layout. */}
+    signal.throwIfAborted();
+  }
   const {definition,fingerprint}=draft,{core,fonts,runtime}=asset;
   const sample={docKey:definition.docKey,version:definition.version,data:trial.data,sections:trial.sections};
   const template={definition,fingerprint};
   const {input,marks}=previewInput(sample,trial.blanks,definition);
-  const document=take(core.composeDocument(template,take(core.prepareGeneration(template,input))));
+  // Placeholder decorators edit the document in place and need a private graph.
+  const reusable=!marks.size&&[trial.blanks,trial.dateBlanks,trial.numberBlanks,trial.images]
+    .every(value=>value===undefined||(Array.isArray(value)&&!value.length));
+  const document=take(asset.compose(template,take(core.prepareGeneration(template,input)),reusable));
   markBlankRuns(document,marks);
-  const paths=Object.fromEntries(fonts.map(font=>[font.id,font.outline]));
-  const editing=watchEditingPage(revision,trial,definition,document,sample,paths);
+  markBlankDates(definition,document,sample,trial.dateBlanks);
+  const {paths}=asset.outlines;
+  const editing=watchEditingPage(previous,send,revision,trial,definition,document,sample,paths);
   const engineStart=performance.now();
-  const signal=new AbortController().signal;
-  layoutCache??=core.createBrowserLayoutCache();
   const draw=await core.layoutBrowserPreview(document,runtime,editing?.closed,signal,layoutCache);
   const engineMs=performance.now()-engineStart;
   if(draw.pages.length>2000)throw Error('Preview page limit exceeded');
   const bindings=trialBindings(definition,document,sample,draw);
   const used=new Set(draw.pages.flatMap(page=>page.commands.map(command=>command.fontId)));
-  const cache={draw,bindings,paths,fonts:Object.keys(paths).filter(id=>used.has(id)),keys:new Map(),trial};
-  const pageIndex=trialFocusPage(trial,draw,bindings);
-  remember(pageIndex);
-  const pageKeys=Array(draw.pages.length).fill(null);
-  await Promise.all([...knownPages.keys()].filter(index=>index<draw.pages.length).map(async index=>{
-    const key=await pageKey(cache,index);
-    cache.keys.set(index,key);pageKeys[index]=key;
-  }));
+  await asset.outlines.ensure(used);
+  signal.throwIfAborted();
   const labels=new Map(definition.sections.map(section=>[section.sectionKey,section.label]));
   const sections=new Map(document.sections.map(section=>[section.sectionId,section.sectionKey]));
   const pageSizes=draw.pages.map(({widthPt,heightPt,sectionId})=>[widthPt,heightPt,labels.get(sections.get(sectionId))??'']);
+  const cache={draw,bindings,paths,fonts:Object.keys(paths).filter(id=>used.has(id)),keys:new Map(),trial,
+    pageSizes,needsHash:!fonts[0].selection||draw.pages.length===1};
+  return {cache,editing,engineMs};
+}
+
+async function header({draft,revision,started,cache,editing,engineMs,pageIndex,pageKeys}){
+  const {draw,bindings}=cache;
   const previewId='worker-'+revision;
   const initial=projectTrialPage(cache,pageIndex);
-  if(!fonts[0].selection||draw.pages.length===1)cache.layoutHash=await projectedLayoutHash(cache,initial,pageIndex);
+  if(!cache.layoutHash&&cache.needsHash)cache.layoutHash=await projectedLayoutHash(cache,initial,pageIndex);
   const priorityPages=editing?.published?[...editing.published.keys()].filter(index=>index!==pageIndex&&index<draw.pages.length)
     .map(index=>[index,projectTrialPage(cache,index)]):undefined;
   const confirmedPages=editing?.published?[[pageIndex,initial],...(priorityPages??[])]
     .filter(([index,page])=>editing.published.get(index)===paperInk(page)).map(([index])=>index):undefined;
-  const header={revision:draft.revision,fingerprint,pages:[initial],priorityPages,confirmedPages,pageIndex,paged:true,
-    pageCount:draw.pages.length,pageSizes,pageKeys,previewId,renderPath:'browser-wasm',
+  return {revision:draft.revision,fingerprint:draft.fingerprint,pages:[initial],priorityPages,confirmedPages,pageIndex,paged:true,
+    pageCount:draw.pages.length,pageSizes:cache.pageSizes,pageKeys,previewId,renderPath:'browser-wasm',
     layoutHash:cache.layoutHash,
     fieldPages:bindings.fieldPages,engineVersion:__FLOWDOC_WORKER_CORE_VERSION__+' / WASM',engineMs,renderMs:performance.now()-started};
-  runs.set(previewId,cache);
-  lastComplete=cache;
-  while(runs.size>2)runs.delete(runs.keys().next().value);
-  return header;
 }
-const queue=createPreviewQueue(layout,({revision},preview,error)=>{
-  const layoutOverflow=error?.message==='Page bands leave no body space';
-  self.postMessage({kind:'layout',revision,preview,layoutOverflow,error:error?.message??(error?JSON.stringify(error):undefined)});
-},({revision})=>self.postMessage({kind:'superseded',revision}));
-self.onmessage=async ({data:message})=>{
-  if(message.kind==='open'){
-    draft=message.draft;fontBindings=message.fonts;layoutCache=undefined;
-    void loadAssets().catch(()=>{});
-  }else if(message.kind==='layout'){
-    void queue.submit(message);
-  }else if(message.kind==='page'){
-    const {id,run,index}=message,cache=runs.get(run);
-    try{
-      if(!cache?.draw.pages[index])throw Error('Browser Engine page no longer available');
-      remember(index);
-      const key=cache.keys.get(index)??await pageKey(cache,index);
-      cache.keys.set(index,key);
-      self.postMessage({kind:'page',id,key,page:projectTrialPage(cache,index)});
-    }catch(error){self.postMessage({kind:'page',id,error:error.message});}
-  }else if(message.kind==='proof'){
-    const {id,run}=message,cache=runs.get(run);
-    if(!cache)return self.postMessage({kind:'proof',id,error:'Browser Engine revision is no longer retained'});
-    self.postMessage({kind:'proof',id,layoutHash:cache.layoutHash??await projectedLayoutHash(cache)});
+
+let session,draftText;
+self.onmessage=({data:message})=>{
+  if(message.kind==='shared-opening'||message.kind==='measure'){
+    draftText??=sharedOpening({load:fonts=>loadAssets(fonts,true),layout:visiblePage,hash,send:data=>self.postMessage(data)});
+    return draftText(message);
   }
+  if(message.kind==='prepare-visible'){
+    // Start static bundle reads alongside the authorized window request.
+    // Font data must still wait for the verified server bindings.
+    openingModules??=loadModules();
+    void openingModules.catch(()=>{});
+    return;
+  }
+  if(message.kind==='visible-only')return visibleOnly(message).catch(()=>self.postMessage({kind:'unavailable'}));
+  if(message.kind==='visible-range'||message.kind==='opening-pair')return visibleRange(message).catch(()=>self.postMessage({kind:'unavailable'}));
+  if(message.kind==='open'){
+    session?.close();
+    const warm=matchesOpening(opening,message)?opening:undefined;
+    if(opening&&!warm)opening.asset.runtime.dispose();
+    opening=undefined;
+    // A retry must not certify a sample using cuts left by a failed run.
+    let first=!warm&&message.visible!==false;
+    session=createPreviewSession(message,{
+      initialCache:warm?.cache,loadAssets:warm?async()=>warm.asset:loadAssets,
+      compute(args){
+        const visible=first;
+        first=false;
+        return compute({...args,visible});
+      },
+      header,pageKey,projectTrialPage,trialFocusPage,projectedLayoutHash,
+      post:message=>self.postMessage(message),
+    });
+  }else return session?.receive(message);
 };

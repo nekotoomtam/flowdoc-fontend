@@ -1,0 +1,41 @@
+dialog.font-notice {
+  width:min(30rem,calc(100vw - 32px));
+  max-height:calc(100dvh - 32px);
+  box-sizing:border-box;
+  padding:22px;
+  border:1px solid #cbd5eb;
+  border-radius:16px;
+  box-shadow:0 20px 62px #17265430;
+  color:#142749;
+  background:white;
+  line-height:1.55;
+  overflow-wrap:anywhere;
+}
+.font-notice::backdrop {background:#10234655}
+.font-notice h2 {font-size:1.18rem;margin:0}
+.font-notice p {margin:6px 0 12px}
+.font-notice-location {
+  padding:10px 13px;
+  border-left:3px solid #ce7a12;
+  background:#fff7e9;
+  color:#704410;
+  font-size:.92rem;
+  margin-bottom:14px;
+}
+.font-notice-location strong {display:block;font-size:1.15rem;color:#192c49}
+.font-notice label {display:block;font-size:.93rem}
+.font-notice select {display:block;width:100%;margin-top:5px;min-height:40px}
+.font-notice-actions {display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+.font-notice-actions button {min-height:40px;padding:6px 12px}
+#tag-bold[data-face-missing] {position:relative;color:#5d6477}
+#tag-bold[data-face-missing]::after {
+  content:"?";
+  position:absolute;
+  right:1px;
+  top:1px;
+  font:700 11px/14px system-ui;
+  width:14px;
+  border-radius:50%;
+  background:#ffe6b9;
+  color:#733d07;
+}

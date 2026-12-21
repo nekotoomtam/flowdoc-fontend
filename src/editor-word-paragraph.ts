@@ -57,7 +57,7 @@ export function editParagraph(parts:Inline[],fields:{key:string;scope:string}[],
   dialog.showModal();mounted.view.focus();mounted.sync();
 }
 
-export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,size:HTMLInputElement,parts:Inline[],fields:{key:string;scope:string}[],baseBold:boolean,baseSize:number,onChange?:()=>void,paint?:{color:HTMLInputElement;underline:HTMLButtonElement;baseColor?:string;baseUnderline?:boolean;family?:HTMLSelectElement;baseFamily?:string;supportsFace?:(family:string|undefined,style:InlineStyle)=>boolean},onFieldSelection?:(id:string|undefined)=>void){
+export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,size:HTMLInputElement,parts:Inline[],fields:{key:string;scope:string}[],baseBold:boolean,baseSize:number,onChange?:()=>void,paint?:{color:HTMLInputElement;underline:HTMLButtonElement;baseColor?:string;baseUnderline?:boolean;family?:HTMLSelectElement;baseFamily?:string;supportsFace?:(family:string|undefined,style:InlineStyle)=>boolean;explainFace?:(family:string|undefined,style:InlineStyle)=>void},onFieldSelection?:(id:string|undefined)=>void){
   const content=parts.flatMap(part=>paragraphNode(part)??[]);
   editor.style.fontSize=baseSize+'pt';editor.style.fontWeight=baseBold?'bold':'normal';
   const state=EditorState.create({schema,doc:schema.node('doc',null,[schema.node('paragraph',null,content)]),plugins:[
@@ -75,6 +75,7 @@ export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,siz
     return selection instanceof NodeSelection&&selection.node.type===schema.nodes.field
       ?selection.node.attrs.part.id:undefined;
   }
+  let explainBold:(()=>void)|undefined;
   let lastCaretStyle:InlineStyle|undefined;
   let lastCaretEditable:boolean|undefined;
   const view=new EditorView(editor,{state,attributes:{'aria-label':'ข้อความในย่อหน้า',role:'textbox'},handleTextInput(v,from,to,text){
@@ -146,7 +147,10 @@ export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,siz
             choice.disabled=!selectedStyles.every(s=>paint.supportsFace!(choice.value||paint.baseFamily,s));
           }
           const makeBold=bold.getAttribute('aria-pressed')!=='true';
-          bold.hidden=!selectedStyles.every(s=>paint.supportsFace!(s.familyStyleId??paint.baseFamily,{...s,bold:makeBold}));
+          const blocked=selectedStyles.find(s=>!paint.supportsFace!(s.familyStyleId??paint.baseFamily,{...s,bold:makeBold}));
+          explainBold=blocked?()=>paint.explainFace?.(blocked.familyStyleId??paint.baseFamily,{...blocked,bold:makeBold}):undefined;
+          bold.toggleAttribute('data-face-missing',!!blocked);
+          bold.title=blocked?'ดูเหตุผลที่ใช้'+(makeBold?'ตัวหนา':'ตัวปกติ')+'ไม่ได้':'ตัวหนา';
         }
       }
       paint.color.value='#'+colors.values().next().value;
@@ -193,7 +197,7 @@ export function mountWordParagraph(editor:HTMLElement,bold:HTMLButtonElement,siz
     paint.underline.onclick=()=>setStyle({underline:paint.underline.getAttribute('aria-pressed')!=='true'});
     paint.color.onchange=()=>setStyle({color:paint.color.value.slice(1).toUpperCase()});
   }
-  bold.onmousedown=e=>e.preventDefault();bold.onclick=()=>setStyle({bold:bold.getAttribute('aria-pressed')!=='true'});
+  bold.onmousedown=e=>e.preventDefault();bold.onclick=()=>explainBold?explainBold():setStyle({bold:bold.getAttribute('aria-pressed')!=='true'});
   size.onchange=()=>{if(size.value&&size.reportValidity())setStyle({fontSizePt:size.valueAsNumber});};
   size.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();size.blur();view.focus();}};
   sync();

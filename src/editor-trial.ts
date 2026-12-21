@@ -1,11 +1,12 @@
 import {paperFieldNames} from './editor-paper-field-names';
 import type {Definition,Field,Schema} from './editor-structure';
 import {postmanImage,sampleTextValue} from './editor-postman';
+import {previewDatePlaceholder} from '../scripts/trial-date-fields.mjs';
 
 type SampleData=Record<string,unknown>;
 type Upload={id:string;bytes:string};
 type Path=(string|number)[];
-type ReadContext={files:Map<string,File>;fields:Map<string,HTMLTextAreaElement>;blanks:Path[];numberBlanks?:Path[];apiImages?:{path:Path;file?:File}[];requireImages?:boolean};
+type ReadContext={files:Map<string,File>;fields:Map<string,HTMLTextAreaElement>;blanks:Path[];numberBlanks?:Path[];dateBlanks?:Path[];apiImages?:{path:Path;file?:File}[];requireImages?:boolean;retaining?:boolean;includeEmptyDates?:boolean};
 type Read=(context:ReadContext,path:Path)=>unknown;
 type SampleFill={image:File;nextAnchor:()=>string;record:()=>void};
 type Fill=(sample:SampleFill)=>void;
@@ -13,9 +14,20 @@ type Control={element:HTMLElement;read:Read;fill:Fill;fixedLabel?:string};
 export type ImportedRecord={sectionKey:string;instanceKey:string;data:SampleData;header?:SampleData;footer?:SampleData};
 export type ImportImages=Record<string,string>;
 export type ImportedSample={data:SampleData;sections:ImportedRecord[]};
+// Restoring same-template values needs field identities, never paper fragments.
+export function trialInputs(definition:Definition){
+  return {
+    globalSchema:definition.globalSchema,
+    sections:definition.sections.map(({id,sectionKey,inputSchema,header,footer})=>({
+      id,sectionKey,inputSchema,header:header?.inputSchema,footer:footer?.inputSchema,
+    })),
+    formats:Object.values(definition.areaFormats??{}).map(({ownerAreaId,key,inputSchema})=>({ownerAreaId,key,inputSchema})),
+  };
+}
+export type RetainedTrial=ImportedSample & {files:Map<string,File>;inputs:ReturnType<typeof trialInputs>};
 const record=(value:unknown):SampleData=>value && typeof value==='object' && !Array.isArray(value)?value as SampleData:{};
 export type TrialFocus={key:string;occurrence:string;offset:number;pageIndex:number};
-export type Trial={data:SampleData;sections:SampleData[];images:Upload[];blanks:Path[];numberBlanks?:Path[];pageIndex?:number;focus?:TrialFocus};
+export type Trial={data:SampleData;sections:SampleData[];images:Upload[];blanks:Path[];numberBlanks?:Path[];dateBlanks?:Path[];pageIndex?:number;focus?:TrialFocus};
 export type TrialTailDirection='append'|'delete';
 export type TrialTailEdit={key:string;direction:TrialTailDirection;value:string};
 const mirrorIdleMs=200;
@@ -49,7 +61,7 @@ async function fileBytes(file:File){
   for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
   return btoa(binary);
 }
-export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string,waitingOnForm?:boolean)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],pendingTail:()=>TrialTailEdit|undefined)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages},inputDelay=()=>80,onInvalid=()=>{}){
+export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string,waitingOnForm?:boolean)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],pendingTail:()=>TrialTailEdit|undefined)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages},inputDelay=()=>80,onInvalid=()=>{},retained?:RetainedTrial){
   const fieldName=paperFieldNames(definition);
   const error=node('p');error.className='trial-error';error.setAttribute('role','alert');
   let editVersion=0,structureVersion=0,bindings=new Map<string,HTMLTextAreaElement>(),running=false;
@@ -63,6 +75,25 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   const sampleImageId=crypto.randomUUID();
   let sampleFile:File|undefined;
   const valueOf=(input:HTMLTextAreaElement)=>paperValue?.input===input?paperValue.value:input.value;
+  function retainFields(previous:Schema|undefined,next:Schema|undefined,values:SampleData):SampleData{
+    const result:SampleData=Object.create(null);
+    if(!previous||!next)return result;
+    for(const [key,field] of Object.entries(next.fields)){
+      const prior=previous.fields[key],value=values[key];
+      if(!prior||prior.type!==field.type||value===undefined)continue;
+      if(field.type==='array'&&Array.isArray(value)){
+        result[key]=value.map(item=>retainFields(prior.items,field.items,record(item)));
+      }else if(field.type==='area'&&prior.areaId===field.areaId&&Array.isArray(value)){
+        result[key]=value.flatMap(item=>{
+          const {format,data}=record(item);
+          const previousFormat=retained?.inputs.formats.find(f=>f.ownerAreaId===prior.areaId&&f.key===format);
+          const nextFormat=Object.values(definition.areaFormats??{}).find(f=>f.ownerAreaId===field.areaId&&f.key===format);
+          return previousFormat&&nextFormat?[{format,data:retainFields(previousFormat.inputSchema,nextFormat.inputSchema,record(data))}]:[];
+        });
+      }else if(field.type!=='area'&&field.type!=='array')result[key]=value;
+    }
+    return result;
+  }
   function flushPaperValue(write=true){
     window.clearTimeout(paperIdleTimer);paperIdleTimer=undefined;
     const pending=paperValue,focus=pendingPaperLayout;
@@ -190,12 +221,33 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     if(field.computed||field.formula){
       return {element:node('p',label+' · คำนวณอัตโนมัติ'),fill(){},read(){return undefined;}};
     }
+    if(field.type==='date'){
+      const input=node('input');input.type='date';
+      if(typeof value==='string')input.value=value;
+      return {element:labeled(label,input),fill(sample){
+        if(!input.value){
+          input.value=sampleTextValue(key,field);
+          if(input.value)sample.record();
+        }
+      },read(context,path){
+        if(context.retaining)return input.value||undefined;
+        if(input.validity.badInput)throw Error('ตรวจวันที่ของ '+label);
+        if(input.value)return input.value;
+        if(context.requireImages&&!context.includeEmptyDates&&field.required)throw Error('กรอกวันที่สำหรับ '+label);
+        if(context.dateBlanks&&(!Object.hasOwn(field,'default')||field.required)){
+          context.dateBlanks.push(path);
+          return previewDatePlaceholder;
+        }
+        return undefined;
+      }};
+    }
     if(field.type==='number'){
       const input=node('input');input.type='number';input.step='any';
       if(typeof value==='number')input.value=String(value);
       return {element:labeled(label,input),fill(sample){
         if(!input.value){input.value='1';sample.record();}
       },read(context,path){
+        if(context.retaining)return input.value&&!input.validity.badInput?input.valueAsNumber:undefined;
         if(input.validity.badInput)throw Error('กรอกตัวเลขสำหรับ '+label);
         if(!input.value&&field.default===undefined)context.numberBlanks?.push(path);
         if(!input.value&&field.required&&field.default===undefined){
@@ -240,24 +292,29 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
         select.addEventListener('change',()=>show());show(record(item.data));
         body.append(labeled('Format',select),slot);
         return {element:body,fill:sample=>active?.fill(sample),read(context,path){
-          if(!active)throw Error('เลือก Format สำหรับ '+key);
+          if(!active){
+            if(context.retaining)return undefined;
+            throw Error('เลือก Format สำหรับ '+key);
+          }
           return {format:select.value,data:active.read(context,[...path,'data'])};
         }};
       },items?items.map(item=>String(record(item).format??'')):field.type==='array'?['']:formats.filter(format=>derived.includes(format)||format===(manual.find(f=>f.key===starter.get(field.areaId??''))??manual[0])).map(format=>format.key),field.type==='array'||manual.length>0,
         field.type==='array'||field.required===true);
       return {element:panel,fill:list.fill,read(context,path){
         const entries=list.read(context,path);
-        return entries.length||field.required?entries:undefined;
+        const available=context.retaining?entries.filter(entry=>entry!==undefined):entries;
+        return context.retaining||available.length||field.required?available:undefined;
       }};
     }
     if(field.type==='image'){
       const input=node('input');input.type='file';input.accept='image/png,image/jpeg';
       let id:string=crypto.randomUUID();
       const encoded=typeof value==='string'?initial?.images?.[value]:undefined;
-      if(encoded && typeof value==='string'){
-        const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+      const retainedFile=typeof value==='string'?retained?.files.get(value):undefined;
+      if(typeof value==='string'&&(retainedFile||encoded)){
         const transfer=new DataTransfer();
-        transfer.items.add(new File([bytes],'imported.png',{type:'image/png'}));
+        const file=retainedFile??new File([Uint8Array.from(atob(encoded!),c=>c.charCodeAt(0))],'imported.png',{type:'image/png'});
+        transfer.items.add(file);
         input.files=transfer.files;
         id=value;
       }
@@ -277,6 +334,12 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
           context.apiImages.push({path,file});
           return {image:{upload:true}};
         }
+        if(context.retaining){
+          if(!file)return undefined;
+          const assetId=isSample?sampleImageId:id;
+          context.files.set(assetId,file);
+          return assetId;
+        }
         if(!file&&field.required&&context.requireImages)throw Error('เลือกไฟล์รูปสำหรับ '+label+' ก่อนดาวน์โหลด');
         if(!file)return field.required?id:undefined;
         if(file.size>maxImageBytes)throw Error('รูป '+key+' ต้องมีขนาดไม่เกิน 1 MB');
@@ -285,21 +348,30 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       }};
     }
     if(field.type==='link'){
-      const panel=node('fieldset'),type=node('select'),value=node('input'),caption=node('input');
+      const seed=record(value);
+      const panel=node('fieldset'),type=node('select'),addressInput=node('input'),caption=node('input');
       for(const [key,name] of [['url','URL'],['link','ลิงก์พร้อมข้อความ'],['reference','จุดอ้างอิงในเอกสาร']]){
         const option=node('option',name);option.value=key;type.append(option);
       }
       const text=labeled('ข้อความลิงก์',caption);
-      const destination=labeled('ปลายทาง',value);
+      const destination=labeled('ปลายทาง',addressInput);
+      if(['url','link','reference'].some(kind=>kind===seed.type)){
+        type.value=String(seed.type);
+        const address=seed.type==='url'?seed.value:seed.type==='link'?seed.url:seed.target;
+        if(typeof address==='string')addressInput.value=address;
+        if(typeof seed.text==='string')caption.value=seed.text;
+      }
       type.onchange=()=>{text.hidden=type.value==='url';};
-      text.hidden=true;
+      text.hidden=type.value==='url';
       panel.append(node('legend',label),labeled('ชนิดลิงก์',type),destination,text);
       return {element:panel,fill(sample){
         if(type.value==='reference')return;
-        if(!value.value.trim()){value.value='https://example.com';sample.record();}
+        if(!addressInput.value.trim()){addressInput.value='https://example.com';sample.record();}
         if(type.value==='link'&&!caption.value.trim()){caption.value='ลิงก์ตัวอย่าง';sample.record();}
-      },read(){
-        const target=value.value.trim();
+      },read(context){
+        const target=context.retaining?addressInput.value:addressInput.value.trim();
+        if(context.retaining)return type.value==='url'?{type:'url',value:target}:
+          {type:type.value,text:caption.value,[type.value==='link'?'url':'target']:target};
         if(!target&&!field.required)return undefined;
         if(!target||type.value!=='url'&&!caption.value.trim())throw Error('กรอกลิงก์ให้ครบสำหรับ '+key);
         if(type.value==='url')return {type:'url',value:target};
@@ -321,12 +393,32 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       return value;
     }};
   }
-  const global=fields(definition.globalSchema,'',undefined,initial?.data);
-  const uses=initial?initial.sections.map(seed=>{
-    const section=definition.sections.find(item=>item.sectionKey===seed.sectionKey);
-    if(!section)throw Error('ไม่พบ Section ของรายการในโครง');
-    return {section,seed};
-  }):definition.sections.map(section=>({section,seed:undefined}));
+  const globalSeed=retained?retainFields(retained.inputs.globalSchema,definition.globalSchema,retained.data):initial?.data;
+  const global=fields(definition.globalSchema,'',undefined,globalSeed);
+  const uses:{section:Definition['sections'][number];seed?:ImportedRecord}[]=[];
+  if(retained){
+    for(const seed of retained.sections){
+      const section=definition.sections.find(item=>item.sectionKey===seed.sectionKey);
+      const previous=retained.inputs.sections.find(item=>item.sectionKey===seed.sectionKey);
+      if(!section||!previous||section.id!==previous.id)continue;
+      uses.push({section,seed:{...seed,
+        data:retainFields(previous.inputSchema,section.inputSchema,seed.data),
+        header:retainFields(previous.header,section.header?.inputSchema,seed.header??{}),
+        footer:retainFields(previous.footer,section.footer?.inputSchema,seed.footer??{}),
+      }});
+    }
+    for(const section of definition.sections){
+      if(!uses.some(use=>use.section===section))uses.push({section});
+    }
+  }else if(initial){
+    for(const seed of initial.sections){
+      const section=definition.sections.find(item=>item.sectionKey===seed.sectionKey);
+      if(!section)throw Error('ไม่พบ Section ของรายการในโครง');
+      uses.push({section,seed});
+    }
+  }else{
+    for(const section of definition.sections)uses.push({section});
+  }
   let serial=0;
   const instanceKeys=new Set(uses.flatMap(use=>use.seed?[use.seed.instanceKey]:[]));
   function sectionUse(section:Definition['sections'][number],seed?:ImportedRecord){
@@ -339,8 +431,9 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       instanceKeys.add(instanceKey);
     }
     const label=section.label||section.sectionKey;
-    const data=fields(section.inputSchema,label,undefined,seed?.data),header=section.header&&fields(section.header.inputSchema,label,undefined,seed?.header),
-      footer=section.footer&&fields(section.footer.inputSchema,label,undefined,seed?.footer);
+    const data=fields(section.inputSchema,label,undefined,seed?.data);
+    const header=section.header&&fields(section.header.inputSchema,label,undefined,seed?.header);
+    const footer=section.footer&&fields(section.footer.inputSchema,label,undefined,seed?.footer);
     const wrapper=node('div');wrapper.append(data.element);
     if(header&&Object.keys(section.header!.inputSchema.fields).length)wrapper.append(details('ตัวแปรหัวกระดาษ',header.element));
     if(footer&&Object.keys(section.footer!.inputSchema.fields).length)wrapper.append(details('ตัวแปรท้ายกระดาษ',footer.element));
@@ -386,8 +479,9 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     }catch(cause){sampleStatus.textContent=cause instanceof Error?cause.message:'เติมข้อมูลตัวอย่างไม่สำเร็จ';}
     finally{sampleButton.disabled=false;}
   }
-  async function snapshot(requireImages=false){
-    const context:ReadContext={files:new Map(),fields:new Map(),blanks:[],numberBlanks:[],requireImages};
+  async function snapshot(requireImages=false,includeEmptyDates=false){
+    const context:ReadContext={files:new Map(),fields:new Map(),blanks:[],numberBlanks:[],
+      ...(!requireImages?{dateBlanks:[]}:{}),requireImages,includeEmptyDates};
     const values=readValues(context);
     const files=[...context.files];
     if(files.reduce((total,[,file])=>total+file.size,0)>maxImagesBytes)
@@ -397,7 +491,8 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       if(!bytes){bytes=fileBytes(file);encoded.set(file,bytes);}
       return {id,bytes:await bytes};
     }));
-    return {trial:{...values,images,blanks:context.blanks,numberBlanks:context.numberBlanks},fields:context.fields};
+    return {trial:{...values,images,blanks:context.blanks,numberBlanks:context.numberBlanks,
+      ...(context.dateBlanks?.length?{dateBlanks:context.dateBlanks}:{})},fields:context.fields};
   }
   const sectionList=node('div');
   sectionList.append(...sections.map(section=>section.element));
@@ -535,6 +630,12 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   return {
     refresh,
     flushPaperValue,
+    captureDraft():RetainedTrial{
+      flushPaperValue();
+      const files=new Map<string,File>();
+      const values=readValues({files,fields:new Map(),blanks:[],retaining:true});
+      return {...values,files,inputs:trialInputs(definition)};
+    },
     setFormulaResults(results:{instanceKey:string;values:Record<string,number>}[]){
       const values=new Map(results.map(r=>[r.instanceKey,r.values]));
       sections.forEach(section=>{
@@ -543,7 +644,10 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
         }
       });
     },
-    async exportSnapshot(){const {trial}=await snapshot(true);return {data:trial.data,sections:trial.sections,images:trial.images};},
+    async exportSnapshot(options?:{includeEmptyDates?:boolean}){
+      const {trial}=await snapshot(true,options?.includeEmptyDates);
+      return {data:trial.data,sections:trial.sections,images:trial.images};
+    },
     apiExample(){
       const apiImages:NonNullable<ReadContext['apiImages']>=[];
       const payload=readValues({files:new Map(),fields:new Map(),blanks:[],apiImages});
@@ -583,6 +687,9 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       form.removeEventListener('focusin',locateControl);form.removeEventListener('click',locateControl);
       form.removeEventListener('focusout',flushFormPreview);form.removeEventListener('compositionend',finishComposition);
       search.removeEventListener('input',filterFields);
+      // The form itself survives mode switches. Its properties otherwise
+      // keep the removed controls and the previous definition reachable.
+      form.oninput=null;form.onchange=null;form.onsubmit=null;
     },
   };
 }

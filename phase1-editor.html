@@ -23,13 +23,18 @@
       <div class="editor-work-actions">
         <button id="compare-saved" type="button" hidden>ทาบกับรุ่นที่ใช้อยู่</button>
         <button id="save-structure" class="primary" type="button" disabled>บันทึกร่าง</button>
+        <button id="save-and-return-preview" class="primary" type="button" aria-describedby="status" hidden>บันทึกร่างและกลับ Preview</button>
+        <button id="submit-review-draft" type="button" aria-describedby="review-submission-status" hidden disabled>ส่งให้ตรวจ</button>
         <button id="review-company-draft" type="button" aria-describedby="company-review-status" hidden disabled>ยืนยันตรวจร่าง</button>
       </div>
     </div>
   </header>
   <div class="editor-notices">
     <p id="company-review-status" role="status"></p>
+    <p id="review-submission-status" role="status"></p>
+    <button id="retry-review-submission-status" type="button" hidden>ลองโหลดสถานะอีกครั้ง</button>
     <p id="status" role="status"></p>
+    <span class="creation-steps" id="creation-steps" hidden></span>
   </div>
   <section id="draft-recovery" hidden>
     <p role="alert">สิทธิ์แก้ไขสิ้นสุดลงหรือโครงนี้ใช้ไม่ได้แล้ว การแก้ไขยังอยู่ในหน้านี้ กรุณาเก็บข้อความก่อนปิด</p>
@@ -37,6 +42,14 @@
     <button id="copy-recovery" type="button" hidden>คัดลอกข้อความที่แก้</button>
     <span id="recovery-result" role="status"></span>
   </section>
+<section id="compact-build-notice" class="panel compact-build-notice" aria-labelledby="compact-build-title" hidden>
+  <h2 id="compact-build-title">จัดโครงเอกสารบนคอมพิวเตอร์</h2>
+  <p id="compact-build-message" role="status"></p>
+  <div>
+    <a id="compact-build-library" href="/library.html?phase1=1">กลับคลังโครงเอกสาร</a>
+    <a id="compact-saved-preview" target="_blank" rel="noopener" hidden>เปิด Preview ของฉบับที่บันทึก</a>
+  </div>
+</section>
 <section id="new-document" class="panel new-document" hidden>
   <p id="new-document-scope" class="selection-kicker"></p>
   <h2>สร้างโครงเอกสาร</h2>
@@ -63,20 +76,84 @@
   <figure class="new-paper-stage"><div id="new-sheet"><i></i></div><figcaption id="new-sheet-label"></figcaption></figure>
   </div>
 </section>
-<div class="creation-steps" id="creation-steps" hidden><span>เพิ่มส่วนแรกบนกระดาษ แล้วกดบันทึกร่างเพื่อกลับมาแก้ต่อ</span></div>
 
   <button hidden id="retry-draft" type="button">ลองเปิดร่างอีกครั้ง</button>
   <nav id="build-panels" class="workbench-panels" aria-label="แผงแก้โครง">
-    <button type="button" data-panel="tree" aria-controls="editor-tree-panel" aria-pressed="false">โครงสร้าง</button>
+    <div id="build-left-tabs" class="build-left-tabs" role="group" aria-label="เครื่องมือด้านซ้าย">
+      <button id="build-add-panel" type="button" data-panel="add" aria-controls="editor-add-panel" aria-pressed="false" hidden>เพิ่ม</button>
+      <button id="build-tree-panel" type="button" data-panel="tree" aria-controls="editor-tree-panel" aria-pressed="false">โครงสร้าง</button>
+    </div>
+    <button id="open-build-left" type="button" aria-label="เปิดแผงซ้าย" aria-controls="build-left-tabs editor-add-panel editor-tree-panel" hidden>
+      <span class="drawer-glyph" aria-hidden="true"></span>แผงซ้าย
+    </button>
     <button type="button" data-panel="paper" aria-controls="editor-paper-panel" aria-pressed="true">กระดาษ</button>
     <button type="button" data-panel="properties" aria-controls="editor-properties-panel" aria-pressed="false">คุณสมบัติ</button>
   </nav>
   <div class="grid" id="editor" data-panel="paper" inert hidden>
     <section id="editor-tree-panel" class="panel" aria-label="โครงสร้างเอกสาร"><h2>โครงสร้างเอกสาร</h2><div class="structure-tools"><button id="add-section" type="button">+ เพิ่ม Section</button><button id="show-spacing-columns" type="button" aria-controls="tree" aria-pressed="false" hidden>แสดงคอลัมน์เว้นระยะ</button></div><div class="region-loading tree-loading" role="status" aria-label="กำลังโหลดโครงสร้าง"><i></i><i></i><i></i></div><div id="tree"></div></section>
+    <section id="editor-add-panel" class="cell-add-palette" aria-label="เพิ่มชิ้นงาน" hidden>
+      <div class="add-context-slot">
+        <p id="add-owner-caption" class="add-owner-caption"></p>
+        <div id="column-insert-options" class="column-insert-options" role="group" aria-label="แทรกข้างเซลล์ที่เลือก" hidden>
+          <button id="add-table-column" type="button" draggable="false" aria-pressed="false" aria-label="แทรกคอลัมน์ในตาราง" title="ลากชิดขอบเซลล์ หรือคลิกแล้วเลือกตำแหน่ง" aria-describedby="add-table-column-help"><span aria-hidden="true">⠿</span> คอลัมน์</button>
+          <button id="insert-column-before" type="button" aria-label="เพิ่มคอลัมน์ก่อน" title="เพิ่มคอลัมน์ก่อนเซลล์นี้">+ ก่อน</button>
+          <button id="insert-column-after" type="button" aria-label="เพิ่มคอลัมน์หลัง" title="เพิ่มคอลัมน์หลังเซลล์นี้">+ หลัง</button>
+          <span id="add-table-column-help" hidden>ลากชิดขอบเซลล์ หรือกดเพิ่มก่อนหรือหลัง</span>
+        </div>
+      </div>
+      <h2 class="add-category">จัดหน้า</h2>
+      <label id="body-column-options" hidden>รูปแบบคอลัมน์
+        <select id="body-column-preset" aria-label="รูปแบบคอลัมน์">
+          <option data-caption="เต็มแถว" value="1">1 คอลัมน์ · เต็มความกว้าง</option>
+          <option data-caption="เท่ากัน" value="1,1" selected>2 คอลัมน์ · เท่ากัน</option>
+          <option data-caption="ซ้ายกว้าง" value="60,40">2 คอลัมน์ · 60/40</option>
+          <option data-caption="ขวากว้าง" value="40,60">2 คอลัมน์ · 40/60</option>
+          <option data-caption="สามส่วน" value="1,1,1">3 คอลัมน์ · เท่ากัน</option>
+        </select>
+      </label>
+      <button id="add-two-columns" type="button" draggable="true" aria-pressed="false" aria-describedby="add-placement-help">
+        <span class="add-column-icon" aria-hidden="true"></span><span>แบ่งสองฝั่ง<small>ตารางไร้เส้น 50/50</small></span><span class="add-text-grip" aria-hidden="true">⠿</span>
+      </button>
+      <button id="add-page-break" type="button" draggable="true" aria-pressed="false" aria-describedby="add-placement-help">
+        <span class="add-symbol-icon page-break-symbol" aria-hidden="true"></span><span>ขึ้นหน้าใหม่</span><span class="add-text-grip" aria-hidden="true">⠿</span>
+      </button>
+      <h2 class="add-category">เนื้อหา</h2>
+      <button id="add-cell-text" title="วางในเซลล์เนื้อหาที่รองรับ" type="button" draggable="true" aria-pressed="false" aria-describedby="add-cell-text-help">
+        <span class="add-text-icon" aria-hidden="true">T</span>
+        <span>ข้อความ</span><span class="add-text-grip" aria-hidden="true">⠿</span>
+      </button>
+      <p hidden id="add-cell-text-help" class="cell-add-help">วางในเซลล์เนื้อหาที่รองรับ เช่น เซลล์ปกติที่ไม่ได้วนซ้ำ</p>
+      <button id="add-table" type="button" draggable="true" aria-pressed="false" aria-describedby="add-placement-help">
+        <span class="add-column-icon" aria-hidden="true"></span><span>ตาราง<small>จัดเป็นแถวและคอลัมน์</small></span><span class="add-text-grip" aria-hidden="true">⠿</span>
+      </button>
+      <button id="add-image" type="button" draggable="true" aria-pressed="false" aria-describedby="add-placement-help">
+        <span class="add-image-icon" aria-hidden="true"></span><span>รูปภาพ</span><span class="add-text-grip" aria-hidden="true">⠿</span>
+      </button>
+      <button id="add-line" type="button" draggable="true" aria-pressed="false" aria-describedby="add-placement-help">
+        <span class="add-symbol-icon line-symbol" aria-hidden="true"></span><span>เส้น</span><span class="add-text-grip" aria-hidden="true">⠿</span>
+      </button>
+      <p id="add-placement-help" class="cell-add-help">ลากไปยังจุดวาง หรือคลิกแล้วเลือกบนกระดาษ</p>
+      <p id="add-placement-status" class="add-placement-status" role="status" hidden></p>
+      <h2 class="add-category">ส่วนประกอบเอกสาร</h2>
+      <div id="add-context-actions" class="add-context-actions" role="group" aria-label="ส่วนประกอบเอกสาร">
+        <button id="add-palette-section" type="button">+ ส่วนเอกสาร</button>
+        <button id="add-area" type="button" hidden>เพิ่ม Area</button>
+        <button id="add-format" type="button" hidden>เพิ่ม Format</button>
+      </div>
+    </section>
     <section id="editor-paper-panel" class="panel workspace" aria-label="กระดาษนิยาม">
       <div class="paper-toolbar">
         <div><h2>กระดาษนิยาม</h2></div>
+        <div id="paper-add-placement" class="paper-add-placement" hidden>
+          <strong id="paper-add-tool"></strong>
+          <span id="paper-add-result" role="status"></span>
+          <button id="paper-add-cancel" type="button">ยกเลิก (Esc)</button>
+          <button id="paper-add-dismiss" type="button" aria-label="ปิดข้อความการวาง" hidden>×</button>
+        </div>
         <div class="paper-controls">
+          <button id="paper-find-open" type="button" aria-label="ค้นหาในโครงเอกสาร" aria-haspopup="dialog" aria-controls="paper-find" title="ค้นหาในโครงเอกสาร (Ctrl+F)" hidden>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="8" r="5.6"/><path d="m12.2 12.2 5 5"/></svg><span>ค้นหา</span>
+          </button>
           <button id="zoom-fit" type="button" aria-pressed="false">พอดีหน้า</button>
           <button id="zoom-width" type="button" aria-pressed="false" title="ขยายกระดาษให้เต็มความกว้างของพื้นที่แก้โครง">พอดีกว้าง</button>
           <button id="zoom-out" type="button" aria-label="ย่อกระดาษ">−</button>
@@ -96,6 +173,7 @@
           </details>
         </div>
       </div>
+      <span id="paper-add-hint" class="paper-add-hint" aria-hidden="true" hidden></span>
 
       <div id="tag-tools" class="tag-tools" role="group" aria-label="เครื่องมือข้อความ" hidden>
         <span id="tag-field-name" hidden></span>
@@ -112,8 +190,12 @@
         <button id="tag-tools-close" type="button" aria-label="ปิดเครื่องมือข้อความ" title="ปิดเครื่องมือข้อความ" hidden>×</button>
         <button id="tag-view" type="button" aria-pressed="false">ค่าตัวอย่าง</button>
       </div>
-      <div id="row-measure-tools" class="tag-tools" hidden><output id="row-measure-result"></output><button id="row-measure-edit" type="button">ปรับระยะใต้ข้อความ</button><button id="row-append" type="button" hidden>เพิ่มแถวท้ายตาราง</button><button id="table-append-column" type="button" hidden>เพิ่มคอลัมน์ขวา</button><button id="set-row-repeat" type="button" hidden>ใช้แถวนี้เป็นรายการ</button></div>
-      <div class="definition-viewport" tabindex="0" role="region" aria-label="พื้นที่กระดาษแก้โครง" aria-describedby="paper-zoom-help"><article id="paper" class="show-guides"><div class="definition-section"><div class="definition-section-tools structure-tools" aria-hidden="true"><span class="section-loading-tab"></span></div><div class="definition-sheet region-loading sheet-loading" role="status" aria-label="กำลังโหลดหน้ากระดาษ"><i></i><i></i><i></i></div></div></article></div></section>
+      <div id="row-measure-tools" class="tag-tools" role="group" aria-label="เครื่องมือตาราง" hidden><output id="row-measure-result"></output>
+        <button id="paper-row-up" type="button" hidden>↑ เลื่อนแถวขึ้น</button>
+        <button id="paper-row-down" type="button" hidden>↓ เลื่อนแถวลง</button>
+        <button id="row-measure-edit" type="button">ปรับระยะใต้ข้อความ</button><button id="row-append" type="button" hidden>เพิ่มแถวท้ายตาราง</button><button id="table-append-column" type="button" hidden>เพิ่มคอลัมน์ขวา</button><button id="set-row-repeat" type="button" hidden>ใช้แถวนี้เป็นรายการ</button></div>
+      <div class="definition-viewport" tabindex="0" role="region" aria-label="พื้นที่กระดาษแก้โครง" aria-describedby="paper-zoom-help"><article id="paper" class="show-guides"><div class="definition-section"><div class="definition-section-tools structure-tools" aria-hidden="true"><span class="section-loading-tab"></span></div><div class="definition-sheet region-loading sheet-loading" role="status" aria-label="กำลังโหลดหน้ากระดาษ"><i></i><i></i><i></i></div></div></article></div>
+    </section>
     <aside id="editor-properties-panel" class="selection-inspector" aria-label="คุณสมบัติของชิ้นที่เลือก">
       <div class="region-loading property-loading" role="status" aria-label="กำลังโหลดรายละเอียดชิ้นที่เลือก"><i></i><i></i><i></i></div><nav id="inspector-switch" aria-label="มุมมองแผงด้านข้าง">
         <button type="button" id="item-view" aria-pressed="true">ที่เลือก</button>
@@ -151,20 +233,20 @@
       <form id="cell-inspector" aria-labelledby="cell-inspector-title" hidden></form>
       <div id="paragraph-style-choice" hidden><label>ใช้สไตล์ <select id="paragraph-style"></select></label> <button id="edit-used-style" type="button">แก้สไตล์นี้</button></div>
       <section id="binding-inspector" class="panel" hidden><h2>ตัวแปรที่ผูกไว้</h2><button id="binding-name" type="button" title="ชี้ช่องที่ผูกไว้บนกระดาษ"></button><button id="binding-return" type="button">◎ ชี้บนกระดาษ</button><div id="binding-targets"></div></section>
-      <details class="inspector-group" open><summary>เครื่องมือ</summary><div class="inspector-body">
+      <section id="property-tools" class="inspector-body" aria-label="คำสั่งหลัก">
         <div id="selected-table-size" hidden></div>
         <p id="paper-layout-summary" hidden></p>
         <div id="paper-actions"></div>
         <div id="paper-paint"></div>
         <div id="paper-order"></div>
         <div id="paper-layout-actions" hidden></div>
-      </div></details>
+      </section>
       <details class="inspector-group layout-inspector"><summary>ตำแหน่ง</summary><div id="layout-facts" class="inspector-body"></div></details>
       <details id="variable-panel" class="inspector-group"><summary>ตัวแปร</summary><div class="inspector-body"><div id="variables"></div><p id="variable-detail" role="status"></p></div></details>
-      <details id="advanced-details" class="inspector-group"><summary>เพิ่มเติม</summary><div class="inspector-body">
+      <details id="advanced-details" class="inspector-group"><summary>คำสั่งขั้นสูง</summary><div class="inspector-body">
+      <div id="actions" class="structure-tools"></div>
       <h2 id="selection"></h2><p id="path"></p><p id="selection-detail"></p>
       <form id="rename" hidden><label for="section-name">ชื่อส่วนเอกสาร</label><input id="section-name" required maxlength="128"><button class="primary" id="save" type="submit">บันทึกชื่อ Section</button></form>
-      <div id="actions" class="structure-tools"></div>
       <div id="conflict" hidden><p>มีฉบับใหม่กว่าในระบบ การแก้ในหน้านี้ยังอยู่จนกว่าจะกดโหลดฉบับล่าสุด</p><button id="reload">โหลดฉบับล่าสุด</button></div>
       </div></details>
       </div>
@@ -209,6 +291,11 @@
               <button id="preview-edit-layout" type="button" aria-pressed="true" aria-label="ทดลองกรอกบนกระดาษ">กรอก</button>
               <button id="preview-print-layout" type="button" aria-pressed="false" aria-label="ดูหน้าที่จะออกเป็น PDF">ดู PDF</button>
             </div>
+            <div id="trial-template-actions" class="trial-template-actions" role="group" aria-label="ต้นแบบของช่องที่เลือก" hidden>
+              <span id="trial-template-context"></span>
+              <button id="trial-edit-template" type="button" aria-describedby="trial-template-context" aria-controls="trial-template-locations" aria-expanded="false">แก้ต้นแบบ</button>
+              <div id="trial-template-locations" role="group" aria-label="ตำแหน่งที่ใช้ตัวแปร" hidden></div>
+            </div>
             <div class="trial-output-actions">
               <button id="open-preview-share" type="button" hidden>แชร์ Preview</button>
               <details id="trial-export" class="preview-menu primary-menu" hidden>
@@ -236,6 +323,7 @@
               <button id="preview-zoom-fit" type="button">พอดีกว้าง</button>
             </div>
           </div>
+          <p id="trial-template-status" role="status"></p>
         </div>
         <p id="preview-status" role="status"></p>
         <p id="trial-edit-hint" hidden>กรอกได้ทั้งในฟอร์มและบนกระดาษ</p>
@@ -256,6 +344,12 @@
     <iframe id="maersk-preview-frame" title="PDF ตัวอย่างจาก FlowDocMake" hidden></iframe>
   </section>
 </main>
+<section id="editor-session-locked" class="panel compact-build-notice" hidden aria-labelledby="editor-session-locked-title">
+  <h2 id="editor-session-locked-title">เซสชันหมดอายุ</h2>
+  <p id="editor-session-locked-message" role="status">งานยังอยู่ในแท็บนี้ กรุณาเข้าสู่บัญชีเดิมเพื่อทำต่อ</p>
+  <button id="editor-session-reopen" type="button" class="primary">เข้าสู่ระบบอีกครั้ง</button>
+  <a id="editor-session-exit" href="/library.html?phase1=1">ออกจากร่าง</a>
+</section>
 <dialog id="preview-clear-dialog" aria-labelledby="preview-clear-title">
   <h2 id="preview-clear-title">ล้างข้อมูลชั่วคราว</h2>
   <p>ข้อมูลที่กรอกและนำเข้าใน Preview นี้จะถูกล้าง</p>
@@ -292,8 +386,8 @@
   </form>
 </dialog>
 <dialog id="editor-session-dialog" aria-labelledby="editor-session-title">
-  <h2 id="editor-session-title">เข้าสู่ระบบเพื่อบันทึกร่าง</h2>
-  <p>การแก้ไขยังอยู่ในแท็บนี้ ใช้บัญชีเดิมเพื่อบันทึกต่อ</p>
+  <h2 id="editor-session-title">เข้าสู่ระบบเพื่อทำงานต่อ</h2>
+  <p>งานยังอยู่ในแท็บนี้ กรุณาเข้าสู่บัญชีเดิม</p>
   <form id="editor-session-form" method="post" action="/login">
     <label for="editor-session-login">บัญชี</label>
     <input id="editor-session-login" name="login" autocomplete="username" readonly>
@@ -302,9 +396,15 @@
     <p id="editor-session-status" role="status"></p>
     <div class="structure-tools">
       <button type="button" id="editor-session-cancel">ไว้ทีหลัง</button>
-      <button type="submit" class="primary">เข้าสู่ระบบและบันทึกต่อ</button>
+      <button type="submit" class="primary">เข้าสู่ระบบและทำงานต่อ</button>
     </div>
   </form>
+</dialog>
+<dialog id="paper-find" aria-labelledby="paper-find-title">
+  <header><label id="paper-find-title" for="paper-find-query">ค้นหาในโครงเอกสาร</label><button type="button" data-close aria-label="ปิดการค้นหา">×</button></header>
+  <input id="paper-find-query" type="search" placeholder="ค้นหาข้อความบนกระดาษ" autocomplete="off" aria-describedby="paper-find-help" autofocus>
+  <div><output for="paper-find-query" aria-live="polite"></output><button type="button" data-previous>ก่อนหน้า</button><button type="button" class="primary" data-next>ถัดไป ↵</button></div>
+  <small id="paper-find-help">Enter ไปยังข้อความ · F3 ถัดไป · Shift+F3 ย้อนกลับ</small>
 </dialog>
 <script type="module" src="/src/phase1-entry.ts"></script>
 </body></html>

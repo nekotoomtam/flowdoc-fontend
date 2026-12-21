@@ -1,0 +1,104 @@
+.paper-insert-points{
+  position:fixed;z-index:12;overflow:hidden;pointer-events:none;
+  --pin:var(--action);--tint:var(--selection);--base:var(--ui-panel,var(--surface));
+}
+.paper-insert-slot{position:absolute;height:0}
+.paper-insert-slot::before{
+  content:"";position:absolute;left:0;right:0;border-top:1px dashed var(--pin);opacity:0;
+}
+.paper-insert-points .paper-insert-trigger{
+  position:absolute;pointer-events:auto;display:grid;place-content:center;
+  left:-94px;top:-14px;box-sizing:border-box;min-width:0;min-height:0;
+  width:28px;height:28px;padding:0;margin:0;border-radius:50%;
+  background:var(--base);border:1px solid var(--selection-border);color:var(--pin);
+  font:600 20px/1 system-ui;box-shadow:0 1px 3px #10224b14;cursor:pointer;
+}
+/* Three independent tracks in the page margin: add, move block, move row.
+   When the outer track is clipped, stay clear of the left resize edge. */
+.paper-insert-slot.inset .paper-insert-trigger{left:min(28px,50%)}
+.paper-insert-slot[data-nested=false]:not(.inset)::before{left:-68px}
+.paper-insert-points[data-mode=idle] .paper-insert-slot:not([data-last=true]) .paper-insert-trigger{opacity:0}
+.paper-insert-points[data-mode=idle] .paper-insert-slot:not(:focus-within,[data-near],[data-last=true],:has([aria-expanded=true])) .paper-insert-trigger{pointer-events:none}
+.paper-insert-points[data-mode=idle] .paper-insert-slot[data-last=true] .paper-insert-trigger{opacity:.72}
+.paper-insert-points .paper-insert-slot:is(:hover,:focus-within,[data-near],:has([aria-expanded=true])) .paper-insert-trigger,
+.paper-insert-points:not([data-mode=idle]) .paper-insert-trigger{
+  opacity:1!important;color:var(--action-ink,#fff);background:var(--pin);border-color:var(--pin)
+}
+.paper-insert-slot:is(:hover,:focus-within,[data-near],:has([aria-expanded=true]))::before{opacity:1}
+.paper-insert-points:not([data-mode=idle]) .paper-insert-slot::before{opacity:.7}
+.paper-insert-points[data-mode=pick] .paper-insert-slot:not(.vertical)::after{
+  content:"";position:absolute;left:0;right:0;height:12px;top:-6px;pointer-events:auto;cursor:pointer
+}
+.paper-insert-points[data-mode=drag] .paper-insert-trigger{pointer-events:none}
+.paper-insert-points .paper-insert-slot[data-nested=true] .paper-insert-trigger{
+  left:50%;transform:translateX(-50%);width:17px;height:17px;top:-8px;font-size:15px;z-index:1;
+}
+.paper-insert-slot.vertical{width:0}
+.paper-insert-slot.vertical::before{border:0;border-left:2px dashed var(--pin);height:100%}
+.paper-insert-points .paper-insert-slot.vertical[data-nested=true] .paper-insert-trigger{top:calc(50% - 9px)}
+.paper-insert-table{display:none;position:absolute;box-sizing:border-box;top:1px;left:0;height:32px;border:1px solid var(--pin);
+  background:linear-gradient(to right,transparent calc(50% - .5px),var(--pin) calc(50% - .5px) calc(50% + .5px),transparent calc(50% + .5px)),
+    color-mix(in srgb,var(--pin) 12%,transparent);opacity:.75;pointer-events:none}
+.paper-insert-slot:is(:hover,:focus-within,[data-near]) .paper-insert-table{display:block}
+.paper-insert-points .paper-insert-menu:not([hidden]){
+  position:absolute;pointer-events:auto;z-index:3;display:grid;grid-template-columns:1fr 1fr;
+  gap:4px;width:min(316px,calc(100% - 12px));max-height:calc(100% - 12px);overflow:auto;
+  box-sizing:border-box;padding:9px;background:var(--base);border:1px solid var(--line);
+  border-radius:12px;box-shadow:0 6px 22px #10224b24;color:var(--ui-content-ink,var(--ink));
+}
+.paper-insert-menu strong{grid-column:1/-1;padding:3px 6px 6px;font-size:13px;text-align:left}
+.paper-insert-points .paper-insert-menu button{
+  display:flex;align-items:center;gap:7px;min-width:0;padding:6px;border:1px solid transparent;
+  text-align:left;font-size:13px;line-height:1.35;background:transparent;color:inherit;cursor:pointer
+}
+.paper-insert-menu button>span:not(.column-diagram){flex:none;display:grid;place-content:center;width:26px;height:26px;font:600 16px system-ui;
+  color:var(--pin);background:var(--tint);border-radius:6px}
+.paper-insert-points .paper-insert-menu button:is(:hover,:focus-visible){background:var(--tint);border-color:var(--selection-border)}
+.paper-insert-points button:focus-visible{outline:2px solid var(--pin);outline-offset:2px}
+/* Five tools and five layouts share the same order and hit areas on paper. */
+.paper-insert-points .paper-insert-menu:has(.paper-column-choices){
+  width:min(390px,calc(100% - 12px));grid-template-columns:minmax(0,1fr)
+}
+.paper-choice-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(66px,100%),1fr));gap:4px}
+.paper-insert-points .paper-insert-menu .paper-choice-row button{
+  flex-direction:column;justify-content:center;gap:5px;text-align:center;
+  padding:6px 3px;border-radius:7px;font-size:12px;overflow-wrap:anywhere
+}
+.paper-column-choices:not(:first-child){border-top:1px solid var(--line);margin-top:4px;padding-top:8px}
+.column-summary{display:flex;align-items:center;gap:12px;font-size:13px;margin:0 5px 6px}
+.column-diagram{display:grid;width:100%;height:25px;gap:3px;color:var(--action)}
+.column-diagram>span{
+  min-width:0;border-radius:3px;background:color-mix(in srgb,currentColor 19%,transparent);
+  box-shadow:inset 0 0 0 1px currentColor
+}
+.column-diagram.wide{height:28px;flex:1;min-width:0;color:var(--selection-text);font-size:12px}
+.column-diagram.wide>span{
+  display:grid;place-items:center;white-space:nowrap;background:var(--selection);box-shadow:none
+}
+.paper-column-choices [data-preview] .column-diagram>span{background:currentColor}
+/* Reuse the 32px reserved by the empty lane, without changing print layout. */
+.definition-viewport:has(>.paper-insert-points .local[data-empty]) #paper [data-body-column][data-empty]::after{
+  color:transparent
+}
+.paper-insert-points .paper-insert-slot.local::before{
+  top:var(--owner-top);height:var(--owner-height);box-sizing:border-box;
+  border:1px dashed var(--pin);background:color-mix(in srgb,var(--pin) 5%,transparent);pointer-events:none
+}
+.paper-insert-points .paper-insert-slot.local[data-nested] .paper-insert-trigger{
+  width:var(--target-size);height:var(--target-size);top:0;transform:translate(-50%,-50%);
+  font-size:16px;line-height:1;border-color:var(--pin)
+}
+.paper-insert-points .paper-insert-slot.local[data-nested]:not([data-empty]) .paper-insert-trigger{
+  left:max(50%,100% - 24px)
+}
+.paper-insert-points .paper-insert-slot.local .paper-insert-trigger.with-caption{
+  width:max-content;max-width:100%;padding:0 12px;border-radius:16px;font:600 12px/1.4 system-ui;
+  white-space:nowrap
+}
+.paper-insert-points[data-mode=idle] .paper-insert-slot.local[data-empty] .paper-insert-trigger{opacity:1}
+.paper-insert-points[data-mode=idle] .paper-insert-slot.local:not([data-empty],[data-near],:focus-within,:has([aria-expanded=true])) .paper-insert-trigger{
+  opacity:0;pointer-events:none
+}
+.paper-insert-points[hidden]{display:none}
+.paper-insert-points[data-mode=idle] .paper-insert-slot[data-near]{z-index:2}
+@media print{.paper-insert-points{display:none!important}}

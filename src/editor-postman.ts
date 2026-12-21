@@ -24,6 +24,7 @@ const textExamples:Record<string,string>={
   summary:'ทดสอบการสร้างเอกสารและตรวจผลที่ได้',remark:'ผ่านการตรวจสอบ',time:'09:00',
 };
 export function sampleTextValue(key:string,field:Field,sectionLabel='',headingLevel?:string){
+  if(field.type==='date')return typeof field.default==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(field.default)?field.default:'2026-12-02';
   if(typeof field.default==='string'&&field.default.trim())return field.default;
   if(key==='text'&&headingLevel)return 'หัวข้อระดับ '+headingLevel+' · '+sectionLabel;
   return Object.hasOwn(textExamples,key)?textExamples[key]:'ตัวอย่าง '+(field.label||key);

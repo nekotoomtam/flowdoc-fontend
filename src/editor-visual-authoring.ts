@@ -32,6 +32,7 @@ function schema():Form{
 function variable():Form{
   return choice({
     number:field('ตัวเลข',()=>object({required:field('บังคับส่งค่า',flag,true),default:field('ค่าเริ่มต้น',number,true),label:field('ชื่อแสดง',text,true)})),
+    date:field('วันที่',()=>object({required:field('บังคับส่งค่า',flag,true),default:field('วันที่เริ่มต้น (YYYY-MM-DD)',text,true),timeZone:field('เขตเวลาสำหรับ timestamp',()=>text('Asia/Bangkok'),true),label:field('ชื่อแสดง',text,true)})),
     string:field('ข้อความ',()=>variableOptions(false,true)),
     image:field('รูปภาพ',()=>variableOptions()),
     link:field('ลิงก์',()=>variableOptions()),array:field('รายการที่มีรายการย่อย',()=>variableOptions(true)),

@@ -5,7 +5,7 @@ type PaperAnchor = {
   leftPt:number; topPt:number; atLeft:boolean; atTop:boolean;
 };
 export function paperAnchor(view:HTMLElement, sheets:HTMLElement[]):PaperAnchor|undefined {
-  if(!view.clientWidth||!sheets.length)return;
+  if(!sheets.length||!view.clientWidth)return;
   const origin=view.getBoundingClientRect();
   const first=sheets.find(sheet=>sheet.getBoundingClientRect().bottom>origin.top+8)??sheets.at(-1)!;
   const bounds=first.getBoundingClientRect(),unit=bounds.width/Number(first.dataset.widthPt);
@@ -18,7 +18,7 @@ export function paperAnchor(view:HTMLElement, sheets:HTMLElement[]):PaperAnchor|
     atLeft:view.scrollLeft===0,atTop:view.scrollTop===0};
 }
 export function restorePaperAnchor(view:HTMLElement,sheets:HTMLElement[],anchor:PaperAnchor){
-  if(!view.clientWidth||!sheets.length)return false;
+  if(!sheets.length||!view.clientWidth)return false;
   const exact=anchor.section?sheets.filter(s=>s.dataset.documentSection===anchor.section):[];
   const peers=exact.length?exact:anchor.label?sheets.filter(s=>s.dataset.sectionLabel===anchor.label):[];
   const sheet=peers.length?peers[Math.min(anchor.occurrence,peers.length-1)]:sheets[Math.min(anchor.index,sheets.length-1)];

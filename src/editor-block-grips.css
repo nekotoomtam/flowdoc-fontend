@@ -1,0 +1,40 @@
+/* The middle track sits between the outer + and the row grip.
+   A table reuses its selector as the whole-block grip. */
+body.paper-authoring #paper .definition-body>.definition-block>button[data-block-grip]{
+  position:absolute;z-index:6;display:grid;place-items:center;
+  left:calc(-1 * var(--block-outset,62px));right:auto;top:min(50%,15px);bottom:auto;
+  transform:translateY(-50%);margin:0;box-sizing:border-box;
+  width:26px;height:min(28px,100%);min-height:15px;min-width:0;
+  border:1px solid transparent;border-radius:6px;padding:0;font-size:0;
+  background:var(--selection);color:var(--selection-text);cursor:grab;
+  opacity:.78;pointer-events:auto;touch-action:none;user-select:none
+}
+body.paper-authoring #paper .definition-body>.definition-block>button[data-block-grip]::after{
+  content:"";width:14px;height:16px;background:currentColor;border:0;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 18'%3E%3Cpath d='M5 5l3-3 3 3M2 8h12M2 11h12M5 14l3 3 3-3' fill='none' stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.7'/%3E%3C/svg%3E") center / contain no-repeat
+}
+body.paper-authoring #paper .definition-body>.definition-block>button[data-block-grip]:is(:hover,:focus-visible,:active){
+  opacity:1;border-color:var(--selection-edge);background:var(--selection-edge);color:white
+}
+body.paper-authoring #paper button[data-block-grip]:active{cursor:grabbing}
+body.paper-authoring #paper:is([data-placing-cell],[data-moving-node]) .definition-body>.definition-block>button[data-block-grip]:not(:active){
+  visibility:hidden;pointer-events:none
+}
+#paper .definition-body>.block-drag-source{outline:2px dashed var(--selection-edge)!important;outline-offset:-1px}
+#paper[data-moving-node] .paper-table-edges,
+#paper[data-moving-node] .column-resize-edge,
+.node-tools.block-moving:not(.docked){visibility:hidden}
+.block-drag-label,.block-drop-line{
+  position:fixed;z-index:52;top:0;left:0;pointer-events:none;user-select:none;
+  background:var(--selection-edge);box-shadow:0 0 0 1px var(--surface)
+}
+.block-drag-label{
+  padding:5px 10px;border-radius:6px;color:white;font-weight:600;font-size:14px;
+  white-space:nowrap;line-height:1.4;font-variant-numeric:tabular-nums
+}
+.block-drag-label[data-outside]{background:var(--muted)}
+.block-drop-line{height:3px}
+.block-drop-line::before,.block-drop-line::after{
+  content:'';position:absolute;width:9px;height:9px;left:-4px;top:-3px;border-radius:50%;background:inherit
+}
+.block-drop-line::after{left:auto;right:-4px}

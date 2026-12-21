@@ -17,7 +17,7 @@ async function start(){
   const first=definition.sections[0],fragment=first?.source.fragment;
   const node=fragment?.nodes[fragment.rootIds[0]];
   if(!first||!node?.children||node.type!=='text-block'||draft.readOnly)throw Error();
-  const fields=[...Object.entries(definition.globalSchema.fields).map(([key,f])=>({key,scope:'global',type:f.type})),...Object.entries(first.inputSchema.fields).map(([key,f])=>({key,scope:'section',type:f.type}))].filter(f=>['string','number'].includes(f.type));
+  const fields=[...Object.entries(definition.globalSchema.fields).map(([key,f])=>({key,scope:'global',type:f.type})),...Object.entries(first.inputSchema.fields).map(([key,f])=>({key,scope:'section',type:f.type}))].filter(f=>['string','number','date'].includes(f.type));
   const style=definition.styles[node.props?.textStyleId??''] as {fontSize:{value:number};font:{weight:number}};
   let revision=draft.revision,edits=0,saving=false;
   const warn=(e:BeforeUnloadEvent)=>e.preventDefault();

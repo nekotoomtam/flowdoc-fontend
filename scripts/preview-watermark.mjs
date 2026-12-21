@@ -5,7 +5,7 @@ import {Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {DOMParser,XMLSerializer} from '@xmldom/xmldom';
 import JSZip from 'jszip';
-import {decodePDFRawStream,degrees,PDFDocument,PDFRawStream} from 'pdf-lib';
+import {decodePDFRawStream,degrees,PDFDocument,PDFRawStream,rgb} from 'pdf-lib';
 
 const angle=32;
 const scale=.78;
@@ -44,15 +44,33 @@ function paintPdfBackground(page,image,{x,y,width,height}){
   throw Error('Missing Engine PDF paper paint');
 }
 
-export async function stampPreviewPdf(source,target,artwork,{maxBytes,signal,pageBackgrounds}){
+function paintMeasuredBorders(page,media,layout){
+  const {x,y,width,height}=media;
+  if(Math.abs(width-layout.widthPt)>0.01||Math.abs(height-layout.heightPt)>0.01)
+    throw Error('PDF border page size mismatch');
+  const point=(xPt,yPt)=>({x:x+xPt,y:y+height-yPt});
+  for(const border of layout.borders){
+    const {x1Pt,y1Pt,x2Pt,y2Pt,widthPt,color,style}=border;
+    if(![x1Pt,y1Pt,x2Pt,y2Pt,widthPt].every(Number.isFinite)||widthPt<=0||
+      Math.min(x1Pt,x2Pt,y1Pt,y2Pt)<0||Math.max(x1Pt,x2Pt)>width+0.01||Math.max(y1Pt,y2Pt)>height+0.01||
+      !/^[\da-f]{6}$/i.test(color)||!['single','dashed'].includes(style))throw Error('Invalid measured PDF border');
+    const channels=color.match(/../g).map(value=>Number.parseInt(value,16)/255);
+    page.drawLine({start:point(x1Pt,y1Pt),end:point(x2Pt,y2Pt),thickness:widthPt,color:rgb(...channels),
+      ...(style==='dashed'?{dashArray:[3*widthPt,2*widthPt]}:{})});
+  }
+}
+
+export async function stampPreviewPdf(source,target,artwork,{maxBytes,signal,pageBackgrounds,pageBorders}){
   const pdf=await PDFDocument.load(await readBounded(source,maxBytes,signal),{updateMetadata:false});
   const image=await pdf.embedPng(artwork);
   const pages=pdf.getPages(), embedded=new Map();
+  if(pageBorders&&pageBorders.length!==pages.length)throw Error('PDF border page count mismatch');
   if(Array.isArray(pageBackgrounds)&&pageBackgrounds.length!==pages.length)throw Error('PDF background page count mismatch');
   const radians=angle*Math.PI/180;
   for(const [index,page] of pages.entries()){
     signal?.throwIfAborted();
-    const {x,y,width,height}=page.getMediaBox();
+    const media=page.getMediaBox();
+    const {x,y,width,height}=media;
     const background=Array.isArray(pageBackgrounds)?pageBackgrounds[index]:pageBackgrounds;
     if(background){
       if(!embedded.has(background.sha256)){
@@ -61,6 +79,7 @@ export async function stampPreviewPdf(source,target,artwork,{maxBytes,signal,pag
       }
       paintPdfBackground(page,embedded.get(background.sha256),{x,y,width,height});
     }
+    if(pageBorders?.[index])paintMeasuredBorders(page,media,pageBorders[index]);
     const markWidth=Math.min(width,height)*scale;
     const markHeight=markWidth*image.height/image.width;
     page.drawImage(image,{

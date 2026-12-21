@@ -136,5 +136,11 @@ export function installTemplateStyles(ctx:Context){
     if(line.getAttribute('aria-pressed')==='true')updated.underline=true;else delete updated.underline;
     ctx.apply({...def.styles,[active]:updated});
   };
-  return refresh;
+  return Object.assign(refresh,{
+    // Only for transitions known to preserve every paragraph's style IDs.
+    // Keep refresh() responsible for selection, locking and the active style.
+    preserveUsage(previous:Definition,next:Definition){
+      if(rendered===previous&&previous.styles===next.styles)rendered=next;
+    }
+  });
 }

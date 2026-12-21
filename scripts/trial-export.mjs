@@ -11,7 +11,7 @@ import {layoutPreview} from './trial-engine-layout.mjs';
 
 const reject=(status,error)=>({status,body:{error}});
 const invalid=result=>({status:422,body:{issues:result.issues.slice(0,20).map(({code,path})=>({code,path}))}});
-export function createTrialExports(root,readDraft,resourcesFor,resolveDraft=draft=>draft){
+export function createTrialExports(root,readDraft,resourcesFor,resolveDraft=draft=>draft,{projectPdfBorders}={}){
   let active;
   const directory=process.env.FLOWDOC_SECTION_BACKGROUND_DIR;
   const backgrounds=directory?sectionBackgrounds(directory):undefined;
@@ -61,13 +61,18 @@ export function createTrialExports(root,readDraft,resourcesFor,resolveDraft=draf
       const engine=await (format==='docx'?createDocxEngine(resources):createPdfEngine(resources));
       if(!engine.ok)return invalid(engine);
       const provider=await trialImageProvider(assets,PDF_STREAM_CONTRACT);
-      let pageBackgrounds,wordBackgrounds;
+      let pageBackgrounds,wordBackgrounds,pageBorders,pdfLayout;
+      if(format==='pdf'&&projectPdfBorders){
+        pdfLayout=await layoutPreview(composed.value,resources,provider.images);
+        if(!pdfLayout.ok)return invalid(pdfLayout);
+        pageBorders=projectPdfBorders(pdfLayout.value.pages,composed.value.sections);
+      }
       if(sectionImages.size){
         const ordered=composed.value.sections.map(section=>sectionImages.get(section.sectionId));
         if(format==='docx')wordBackgrounds=ordered;
         else if(ordered.every(image=>image===ordered[0]))pageBackgrounds=ordered[0];
         else{
-          const layout=await layoutPreview(composed.value,resources,provider.images);
+          const layout=pdfLayout??await layoutPreview(composed.value,resources,provider.images);
           if(!layout.ok)return invalid(layout);
           pageBackgrounds=layout.value.pages.map(page=>sectionImages.get(page.sectionId));
         }
@@ -91,7 +96,7 @@ export function createTrialExports(root,readDraft,resourcesFor,resolveDraft=draf
           const location=process.env.FLOWDOC_PREVIEW_WATERMARK_RUNTIME;
           const runtime=location?pathToFileURL(location):new URL('./preview-watermark-runtime.cjs',import.meta.url);
           const {default:{stampPreviewExport}}=await import(runtime.href);
-          await stampPreviewExport(format,rawPath,entry.path,{maxBytes,signal,pageBackgrounds,wordBackgrounds});
+          await stampPreviewExport(format,rawPath,entry.path,{maxBytes,signal,pageBackgrounds,wordBackgrounds,pageBorders});
         }catch{return reject(503,'export_watermark_failed');}
       }finally{await rm(rawPath,{force:true});}
       const {size}=await stat(entry.path);

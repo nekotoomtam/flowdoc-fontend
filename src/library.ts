@@ -2,9 +2,10 @@ import {pendingPublication,publishWithReceipt,type PublicationRequest} from './c
 import {confirmPublication} from './confirm-publication';
 import './library.css';
 import {openDraftReview} from './draft-review';
+import {reviewSubmissionStatus,type ReviewSubmission} from './editor-review-submissions';
 import {baselineCompare,paperView,type Paper} from './baseline-compare';
 import {showPublishedApi} from './published-api';
-import {setupPdfImportDialog} from './import-pdf-dialog';
+import {setupPdfImportDialog,type PdfImportMode} from './import-pdf-dialog';
 import covers from './library-covers.json';
 import {installUiTheme} from './ui-theme';
 import {libraryCardCovers,type CoverEdition} from './library-card-covers';
@@ -43,6 +44,7 @@ const paperIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 </svg>`;
 
 const phase1 = new URLSearchParams(location.search).get('phase1') === '1';
+const compactLibrary=matchMedia('(max-width:800px), (hover:none) and (pointer:coarse)');
 const workspaceCardCovers=phase1&&document.querySelector('meta[name="flowdoc-account"]')?libraryCardCovers(cards):undefined;
 let company = phase1 && new URLSearchParams(location.search).get('company');
 let catalogRequest=0;
@@ -82,7 +84,7 @@ if (phase1) {
   create.disabled=false;
   if(company){create.hidden=true;setImportWorkspace(company,false);}
   create.onclick=()=>{
-    if(company&&!companyCanCreate)return;
+    if(compactLibrary.matches||company&&!companyCanCreate)return;
     const params=new URLSearchParams({new:'1'});
     if(company)params.set('company',company);
     location.assign('/phase1-editor.html?'+params);
@@ -240,7 +242,7 @@ async function showBaseline(item:TemplateSummary,pane:'draft'|'versions'){
       picker.selectedIndex=-1;resetComparison();
       for(const [draft,choice] of draftChoices)choice.setAttribute('aria-pressed',String(draft===copy));
       for(const choice of choices.values())choice.setAttribute('aria-pressed','false');
-      const edit=button('แก้ร่าง',()=>openEditor(copy));edit.classList.add('primary');
+      const edit=editDraftButton(copy);edit.classList.add('primary');
       const commands=[edit];if(latest)commands.push(button(copy!==item&&state.pinned?'ทาบร่างก่อนเผยแพร่':'ทาบกับรุ่นที่ใช้อยู่',()=>compareSavedDraft(item,copy,state.pinned??latest)));if(copy===item){
         const review=button('ตรวจร่างก่อนเผยแพร่',()=>{
           const surface=definitionPaper(item),frame=surface.querySelector('iframe')!;
@@ -299,7 +301,7 @@ async function showBaseline(item:TemplateSummary,pane:'draft'|'versions'){
       for(const linked of item.relatedDrafts??[]){
         const copy=items.find(row=>row.templateId===linked.id);
         if(copy){
-          rail.append(button('แก้ร่างต่อ · ร่างจากรุ่น '+linked.source,()=>openEditor(copy)));
+          rail.append(editDraftButton(copy,'แก้ร่างต่อ · ร่างจากรุ่น '+linked.source));
           draftChoice(copy,'ดูร่างจากรุ่น '+linked.source);
         }
       }
@@ -775,7 +777,7 @@ function showTemplate(item:TemplateSummary,selectedVersion?:number,readerPreview
     if(!company||!previous)for(const [key,choice] of picks)choice.setAttribute('aria-pressed',String(key===(version??0)));
     const commands:HTMLButtonElement[]=[];
     const restore=()=>{panel.replaceChildren(...(company?[board]:[summary,board]));select(version);};
-    if(!version&&phase1&&!item.readOnly)commands.push(button('แก้ร่าง',()=>openEditor(item)));
+    if(!version&&phase1&&!item.readOnly)commands.push(editDraftButton(item));
     if(!version&&item.issuerVersion)commands.push(button('ทาบกับรุ่นที่ใช้อยู่',()=>compareSavedDraft(item,item,item.issuerVersion!)));
     if(version&&item.issuerBaseline&&version!==item.issuerVersion){
       commands.push(button('ทาบก่อนใช้รุ่น '+version,()=>{const area=text('div','');panel.replaceChildren(summary,area);compareIssuer(area,item,version,restore);}));
@@ -882,7 +884,7 @@ function compareSavedDraft(parent:TemplateSummary,copy:TemplateSummary,version:n
     });
   }
   const screen=comparisonLayout(confirm?'ตรวจร่างก่อนเผยแพร่':'ทาบโครงฉบับร่างกับรุ่นที่ใช้อยู่',back,content,confirm);
-  const edit=button('กลับไปแก้ร่าง',()=>openEditor(copy));screen.querySelector('.paper-commands')!.append(edit);
+  const edit=editDraftButton(copy,'กลับไปแก้ร่าง');screen.querySelector('.paper-commands')!.append(edit);
   document.querySelector('#baseline-controls')!.replaceChildren(screen);
   screen.querySelector('button')?.focus();
 }
@@ -913,7 +915,7 @@ function showOverview(item:TemplateSummary,panes:DetailPane[],readerPreview?:Pro
   else stage.append(text('p',phase1?'ยังไม่มีกระดาษที่บัญชีนี้เปิดได้':'มุมมองนี้แสดงข้อมูลคลังเท่านั้น','document-pane-empty'));
   const actions=text('section','','document-overview-actions');
   if(phase1&&canReadDraft&&!item.readOnly){
-    const edit=button('แก้ร่าง',()=>openEditor(item));edit.classList.add('primary');actions.append(edit);
+    const edit=editDraftButton(item);edit.classList.add('primary');actions.append(edit);
   }
   if(panes.includes('draft'))actions.append(button('เปิดร่างและการตรวจ',()=>openDetails(item,true,undefined,'draft')));
   if(panes.includes('versions'))actions.append(button('ดูรุ่นเผยแพร่',()=>openDetails(item,true,undefined,'versions')));
@@ -934,6 +936,57 @@ function showOverview(item:TemplateSummary,panes:DetailPane[],readerPreview?:Pro
       if(value?.textContent==='ยังไม่ได้อ่านสถานะ')value.textContent='อ่านสถานะไม่ได้';
     }
   });
+}
+
+function showCustomerReviewSubmissions(companyId:string,item:TemplateSummary){
+  const section=text('section','','template-stage');
+  section.id='customer-review-submissions';
+  const heading=text('h3','ร่างที่ลูกค้าส่ง');
+  heading.id='customer-review-submissions-heading';
+  section.setAttribute('aria-labelledby',heading.id);
+  const status=text('p','กำลังอ่านร่างที่ส่ง…');
+  status.setAttribute('role','status');
+  const list=text('ol','');
+  const retry=button('ลองโหลดรายการอีกครั้ง',()=>void loadSubmissions());
+  retry.hidden=true;
+  section.append(heading,status,list,retry);
+  detail.querySelector('#baseline-controls')!.prepend(section);
+
+  async function loadSubmissions(){
+    retry.hidden=true;
+    status.textContent='กำลังอ่านร่างที่ส่ง…';
+    try{
+      const url='/api/companies/'+encodeURIComponent(companyId)+'/drafts/'+encodeURIComponent(item.templateId)+'/review-submissions';
+      const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(15000)});
+      if(!section.isConnected)return;
+      if(response.status===403||response.status===404){section.remove();return;}
+      if(!response.ok)throw Error('Review submissions unavailable');
+      const result=await response.json() as {items:ReviewSubmission[]};
+      if(!section.isConnected)return;
+      const rows=result.items.slice().sort((a,b)=>b.submittedAt.localeCompare(a.submittedAt));
+      status.textContent=rows.length?'':'ยังไม่มีร่างที่ส่งให้ตรวจ';
+      list.replaceChildren(...rows.map((row,index)=>{
+        const details=['ฉบับร่าง '+row.draftRevision,'จากรุ่น '+row.sourceVersion,reviewSubmissionStatus(row.status)];
+        if(index===0)details.unshift('ล่าสุด');
+        const line=text('li','');
+        const title=text('strong',details.join(' · '));
+        const date=new Date(row.submittedAt);
+        const submittedAt=Number.isNaN(date.getTime())?'':new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short'}).format(date);
+        const metadata=text('span',[row.submittedBy,submittedAt].filter(Boolean).join(' · '));
+        const query=new URLSearchParams({company:companyId,id:row.draftId,submission:row.submissionId,template:item.templateId,view:'preview'});
+        const open=text('a','เปิดเพื่อตรวจร่าง');
+        open.href='/phase1-editor.html?'+query;
+        line.append(title,document.createTextNode(' '),metadata,document.createTextNode(' '),open);
+        return line;
+      }));
+    }catch{
+      if(!section.isConnected)return;
+      status.textContent='โหลดร่างที่ส่งไม่สำเร็จ';
+      retry.hidden=false;
+    }
+  }
+
+  void loadSubmissions();
 }
 
 let listScroll=0;
@@ -989,6 +1042,7 @@ function openDetails(item:TemplateSummary,updating=false,initialVersion?:number,
   if(pane==='overview')showOverview(item,panes,readerPreview);
   else if(!company&&item.libraryVersions&&!item.readOnly)void showBaseline(item,pane);
   else showTemplate(item,selected,readerPreview,pane);
+  if(company&&pane==='draft')showCustomerReviewSubmissions(company,item);
   if(targetPane)detailTabs.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({preventScroll:true});
 }
 
@@ -998,13 +1052,19 @@ function closeMenus(except?: HTMLDetailsElement) {
   }
 }
 
+function editDraftButton(item:TemplateSummary,label='แก้ร่าง'){
+  const control=button(label,()=>{if(!compactLibrary.matches)openEditor(item);});
+  control.dataset.desktopBuild='';
+  return control;
+}
+
 function openEditor(item: TemplateSummary,view?:'preview') {
   try{sessionStorage.setItem('flowdoc:open:'+item.templateId, String(performance.timeOrigin + performance.now()));}catch{/* Editor navigation does not need timing storage. */}
   const params=new URLSearchParams({id:item.templateId,from:location.hash.slice(1)||item.templateId});
   if(company)params.set('company',company);
   const pane=detail.open?detail.dataset.detailPane:undefined;
   if(pane==='draft'||pane==='versions')params.set('fromTab',pane);
-  if(view)params.set('view',view);
+  if(view||compactLibrary.matches)params.set('view','preview');
   location.assign('/phase1-editor.html?'+params);
 }
 
@@ -1102,7 +1162,7 @@ function card(item: TemplateSummary) {
   if(view.disabled)view.title='ไม่มีสิทธิ์เปิดอ่านโครงนี้';
   view.onclick = () => {menu.open=false;openDetails(item,false,latest);};
   actions.append(view);
-  if(phase1&&!item.readOnly&&item.canRead!==false)actions.append(button('แก้ร่าง',()=>openEditor(item)));
+  if(phase1&&!item.readOnly&&item.canRead!==false)actions.append(editDraftButton(item));
   menu.append(toggle, actions);
   menu.onkeydown = event => {
     if (event.key === 'Escape' && menu.open) {
@@ -1225,7 +1285,7 @@ async function load(quiet=false) {
       window.dispatchEvent(new CustomEvent('flowdoc:workspace-unavailable',{detail:company}));
       return;
     }
-    const body: {items?: unknown; error?: string; isOwner?: boolean; canCreate?:boolean; canImport?:boolean} = await response.json();
+    const body: {items?: unknown; error?: string; isOwner?: boolean; canCreate?:boolean; canImport?:boolean; pdfImportMode?:PdfImportMode} = await response.json();
     if(request!==catalogRequest)return;
     if (body.error === 'phase1_disabled') {
       status.textContent = 'ยังไม่ได้เปิดคลังทดสอบเฟส 1';
@@ -1238,7 +1298,7 @@ async function load(quiet=false) {
     if (!response.ok || !Array.isArray(body.items) || !body.items.every(isSummary)) throw Error('Catalog unavailable');
     const ownerChanged=companyOwner!==(body.isOwner===true);
     if(company)setCompanyOwner(body.isOwner===true,body.canCreate===true||body.isOwner===true);
-    setImportWorkspace(company||null,body.canImport===true);
+    setImportWorkspace(company||null,body.canImport===true,body.pdfImportMode);
     const previous=detail.open&&!ownerChanged?items.find(item=>item.templateId===location.hash.slice(1)):undefined;
     redraw=redraw||!available||JSON.stringify(items)!==JSON.stringify(body.items);
     items = body.items;

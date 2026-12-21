@@ -42,7 +42,9 @@ button:not(:where(#paper *,#preview-paper *)),input:not(:where(#paper *,#preview
 #cards[data-view=grid] .card-cover-edition{display:inline-block;padding:2px 7px;border-radius:5px;background:var(--selection);color:var(--selection-text);font-size:12px}
 #cards[data-view=grid] [data-cover-kind=published] .card-cover-edition{background:var(--active-version-bg);color:var(--active-version)}
 #cards[data-view=grid] [data-cover-state=unavailable] .card-cover-status{display:block;color:var(--warning);font-size:12px}
-.thumbnail:has(.cover-image)>*{grid-area:1/1}
+/* This sheet also loads in the editor. A universal child after :has()
+   makes unrelated changes invalidate descendant styles across the page. */
+.thumbnail:has(.cover-image)>:where(.paper,.cover-image){grid-area:1/1}
 .thumbnail>.paper[hidden]{display:none}
 .cover-image:not([data-ready]){visibility:hidden;opacity:0}
 @media(prefers-reduced-motion:no-preference){
@@ -376,3 +378,7 @@ body>.topbar .brand{font:700 19px/1.3 system-ui}
 .document-pane-empty{padding:24px;text-align:center;border:1px dashed var(--line);border-radius:12px;margin-top:14px}
 .template-board.draft-board{grid-template-columns:minmax(0,1fr)}
 @media(max-width:600px){.catalog-panel .catalog-options{grid-column:1/-1}.catalog-options select{flex:1;min-width:0}}
+
+@media(max-width:800px), (hover:none) and (pointer:coarse){
+  .library-gallery [data-desktop-build]{display:none!important}
+}

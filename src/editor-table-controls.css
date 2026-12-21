@@ -1,0 +1,136 @@
+#row-measure-tools .paper-table-widths{
+  display:grid;gap:6px;padding:6px 3px;border-block:1px solid var(--control-line)
+}
+.paper-table-widths strong,.paper-table-widths small{padding-inline:4px}
+.paper-table-widths>div,.paper-table-widths form{display:flex;align-items:center;gap:4px;margin:0}
+#row-measure-tools .paper-table-widths>div>button{
+  flex:1;padding:4px 0;text-align:center;border:1px solid var(--control-line)
+}
+#row-measure-tools .paper-table-widths button[aria-pressed=true]{
+  background:var(--selection);color:var(--selection-text);border-color:var(--selection-edge)
+}
+.paper-table-widths input{width:78px;min-width:0;padding:3px 5px}
+#row-measure-tools .paper-table-widths form button{margin-inline-start:auto;background:var(--selection);color:var(--selection-text)}
+.paper-table-widths small[data-invalid]{color:var(--warning-text,#9d4815);font-weight:600}
+body.paper-authoring #paper:not([data-placing-cell]) .definition-table.node-selected-frame:has(>.paper-table-edges):not(.node-drop,.node-drag-source),
+body.paper-authoring #paper.show-guides:not([data-placing-cell],[data-moving-node]) .definition-table.node-hover-frame:has(>.paper-table-edges):not(.node-selected-frame){
+  outline:none
+}
+#paper .definition-table.node-selected-frame>.paper-table-edges{
+  outline:2px solid var(--selection-edge);outline-offset:2px
+}
+#paper .paper-table-edges{
+  position:absolute;inset:0 auto 0 0;z-index:8;pointer-events:none;opacity:0;
+  font:14px/1.4 sans-serif;color:var(--selection-text)
+}
+#paper:not([data-placing-cell]) .definition-table:is(:hover,.node-selected-frame)>.paper-table-edges,
+#paper:not([data-placing-cell]) .paper-table-edges:is(:focus-within,[data-sizing]){opacity:1}
+#paper .paper-table-edges button{
+  position:absolute;display:grid;place-items:center;min-width:0;min-height:0;padding:0;
+  border:1px solid var(--selection-edge);border-radius:50%;color:var(--selection-text);background:var(--surface);
+  width:24px;height:24px;font:600 18px/1 sans-serif;box-shadow:0 1px 4px #18265c20;pointer-events:none
+}
+#paper:not([data-placing-cell]) .definition-table:is(:hover,.node-selected-frame)>.paper-table-edges button,
+#paper:not([data-placing-cell]) .paper-table-edges:focus-within button{pointer-events:auto}
+#paper .paper-table-edges button:is(:hover,:focus-visible){color:white;background:var(--selection-edge)}
+#paper .paper-table-edges .append-column{left:100%;top:calc(25% - 12px)}
+#paper .paper-table-edges .append-row{left:calc(50% - 12px);top:calc(100% - 2px)}
+/* A following paragraph or table may start exactly on the bottom border.
+   Keep its text and click targets free by using the outer corner. */
+#paper .definition-table:has(~ [data-build-node])>.paper-table-edges .append-row{
+  left:calc(100% + 3px);top:calc(100% - 4px)
+}
+.node-tools.moving .table-restore-width{display:none}
+#paper .definition-table>:is(table,.paper-table-edges,.definition-table-handle){
+  margin-left:var(--table-start,0px)
+}
+#row-measure-tools .paper-table-align button::before{
+  content:'';display:block;width:22px;height:12px;margin:2px auto 3px;
+  background:linear-gradient(currentColor 0 0) center top/100% 1px no-repeat,
+    linear-gradient(currentColor 0 0) var(--offset) 50%/60% 5px no-repeat,
+    linear-gradient(currentColor 0 0) center bottom/100% 1px no-repeat
+}
+.paper-table-align button{--offset:50%}
+.paper-table-align button:first-child{--offset:0%}
+.paper-table-align button:last-child{--offset:100%}
+#paper .paper-table-edges [data-resize-edge]{
+  cursor:ew-resize;touch-action:none;right:-7px;top:max(calc(25% + 15px),calc(72% - 13px));
+  width:14px;height:26px;border-radius:6px;color:white;background:var(--selection-edge)
+}
+#paper .paper-table-edges [data-resize-edge=left]{right:auto;left:-7px}
+#paper .paper-table-edges [data-resize-edge]::after{content:'';height:12px;width:4px;box-sizing:border-box;border-inline:1px solid currentColor}
+#paper .paper-table-edges[data-sizing]{box-sizing:border-box}
+#paper .paper-table-edges[data-active-edge=right]{border-right:2px solid var(--selection-edge)}
+#paper .paper-table-edges[data-active-edge=left]{border-left:2px solid var(--selection-edge)}
+#paper .paper-table-edges[data-sizing] button:not([data-resize-edge]){display:none}
+#paper .paper-table-edges[data-sizing=full]{border-color:var(--paper-field-edge)}
+#paper .paper-table-edges[data-sizing=min]{border-color:var(--warning-edge)}
+#paper .paper-table-edges output{
+  position:absolute;right:10px;top:calc(72% - 16px);white-space:nowrap;
+  padding:5px 9px;color:white;background:var(--selection-edge);border-radius:6px
+}
+/* One hit strip per boundary, independent of row count. Keep the original
+   compact handles on touch screens so scrolling inside a cell still works. */
+@media (any-hover:hover) and (any-pointer:fine){
+  #paper:not([data-placing-cell],[data-moving-node]) .paper-table-edges>[data-divider]{
+    position:absolute;top:0;bottom:0;width:12px;margin-left:-6px;
+    cursor:col-resize;pointer-events:auto;user-select:none
+  }
+  #paper:not([data-placing-cell],[data-moving-node]) .paper-table-edges [data-resize-edge]{
+    top:0;height:100%;background:transparent;border:0;box-shadow:none;
+    pointer-events:auto;cursor:ew-resize
+  }
+  #paper .paper-table-edges [data-resize-edge]::after{
+    position:absolute;top:max(calc(25% + 15px),calc(72% - 13px));width:4px;height:12px;
+    box-sizing:content-box;border:solid var(--selection-edge);border-width:7px 4px;
+    background:linear-gradient(to right,white 1px,var(--selection-edge) 1px 3px,white 3px);
+    border-radius:5px
+  }
+  #paper .paper-table-edges>:is([data-divider],[data-resize-edge]):is(:hover,.dragging,:focus-visible)::before{
+    content:'';position:absolute;left:50%;transform:translateX(-50%);top:0;bottom:0;
+    width:2px;background:var(--selection-edge);box-shadow:0 0 0 2px var(--selection)
+  }
+  #paper .paper-table-edges>[data-divider].dragging::before{width:3px}
+  #paper .paper-table-edges>[data-divider][data-at-limit]::before{background:var(--warning-edge)}
+  #paper .paper-table-edges>.append-column,#paper .paper-table-edges>.append-row{z-index:2}
+  #paper .paper-table-edges[data-dividing]{opacity:1}
+  #paper .paper-table-edges[data-dividing] button,
+  #paper .paper-table-edges[data-sizing]>[data-divider]{display:none}
+  #paper .paper-table-edges [data-divider] output{
+    top:auto;right:auto;left:50%;transform:translate(-50%,-125%);pointer-events:none;
+    font-variant-numeric:tabular-nums
+  }
+}
+#paper .paper-table-edges[data-space-right] output{left:calc(100% + 17px);right:auto}
+#paper .paper-table-edges[data-active-edge=left] output{left:11px;right:auto}
+#paper .paper-table-edges[data-active-edge=left][data-space-left] output{right:calc(100% + 17px);left:auto}
+#paper .definition-table:has(>.paper-table-edges[data-active-edge=left])::after{left:0}
+#paper .definition-table:has(>.paper-table-edges[data-active-edge=right])::after{right:0}
+#paper .definition-table:has(>.paper-table-edges[data-sizing])::after{
+  content:'';position:absolute;top:-10px;bottom:-10px;
+  border-right:1px dashed var(--selection-edge);pointer-events:none
+}
+
+/* The guide is visual only. Resize and move handles keep their whole hit areas. */
+.paper-insert-guide,.paper-gap-add{
+  position:fixed;z-index:14;box-sizing:border-box
+}
+.paper-insert-guide{
+  pointer-events:none;background:var(--action);box-shadow:0 0 0 1px var(--surface);margin:-1px 0 0 -1px
+}
+.definition-viewport .paper-gap-add:not([hidden]){
+  display:grid;place-items:center;transform:translate(-50%,-50%);width:28px;height:28px;
+  min-width:0;min-height:0;padding:0;border-radius:50%;border:2px solid var(--surface);
+  background:var(--action);color:var(--action-ink,#fff);font:600 20px/1 system-ui;cursor:pointer;
+  box-shadow:0 0 0 1px var(--selection-border),0 2px 6px #10224b26
+}
+.definition-viewport .paper-gap-add:is(:hover,:focus-visible){box-shadow:0 0 0 3px var(--selection-border)}
+.definition-viewport :is(.paper-gap-add,.paper-insert-guide)[hidden]{display:none}
+@media (hover:hover) and (pointer:fine){
+  /* Retain the existing append commands for keyboard and touch. */
+  #paper .paper-table-edges>button:is(.append-column,.append-row):not(:focus-visible){
+    opacity:0;pointer-events:none!important
+  }
+  #paper .paper-table-edges>button.append-column:focus-visible{left:calc(100% + 10px)}
+}
+@media print{.paper-insert-guide,.paper-gap-add{display:none!important}}

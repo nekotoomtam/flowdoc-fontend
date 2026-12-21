@@ -1,3 +1,5 @@
+import {previewDatePlaceholder,visitDateFields} from './trial-date-fields.mjs';
+
 const blankLabel=key=>'‹'+key+'›';
 
 export function previewInput(sample,paths=[],definition){
@@ -38,6 +40,9 @@ export function markBlankRuns(resolved,marks){
       }
     }
   }
+  unbindBlankAnchors(hosts,omittedAnchors);
+}
+function unbindBlankAnchors(hosts,omittedAnchors){
   if(omittedAnchors.size)for(const host of hosts)for(const node of Object.values(host??{})){
     if(node.type==='text-block')node.children=node.children.map(child=>child.type==='reference'&&omittedAnchors.has(child.target)
       ?{id:child.id,type:'text',text:child.text}:child);
@@ -63,12 +68,13 @@ function sourceFields(definition,resolved){
       const fragment=section[band];
       if(!fragment)continue;
       const bandHost=host(authored[band].fragment,authored[band]);
-      for(const id of Object.keys(fragment.nodes))hosts.set(id,{source:fragment.sourceMap[id],host:bandHost});
+      for(const id of Object.keys(fragment.nodes))hosts.set(id,{fragment,host:bandHost,band});
     }
   }
   const formats=new Map(Object.entries(definition.areaFormats??{}).map(([id,f])=>[id,host(f.fragment,f)]));
   function sourceFor(id){
-    const band=hosts.get(id),source=band?.source??resolved.sourceMap[id],section=sections.get(source?.sectionId);
+    const band=hosts.get(id),composed=band?.fragment??resolved;
+    const source=composed.sourceMap[id],section=sections.get(source?.sectionId);
     if(!section)return;
     const {index,authored}=section;
     let owner=band?.host??section.body,local;
@@ -80,7 +86,7 @@ function sourceFields(definition,resolved){
       local=[...scopePath(field?'section':'global',index), (field??global)[0],source.areaEntryIndex,'data'];
     }
     const block=owner?.fragment.nodes[source.sourceId];
-    return block&&{block,owner,source,index,local,repeatedBand:Boolean(band)};
+    return block&&{block,composed,owner,source,index,local,sectionId:authored.id,band:band?.band,repeatedBand:Boolean(band)};
   }
   function inputPath(context,field){
     const {owner,source,index,local}=context;
@@ -105,6 +111,33 @@ function sourceFields(definition,resolved){
   return {sourceFor,inputPath};
 }
 
+// Preview occurrences are composed node IDs, with an inline suffix only
+// when a paragraph has more than one field reference.
+export function authoredTrialField(definition,resolved,sample,key,occurrence){
+  const {sourceFor,inputPath}=sourceFields(definition,resolved);
+  let context=sourceFor(occurrence), inline;
+  if(!context){
+    const split=occurrence.lastIndexOf('::inline:');
+    if(split<0)return;
+    context=sourceFor(occurrence.slice(0,split));
+    inline=occurrence.slice(split+'::inline:'.length);
+  }
+  if(context?.block.type!=='text-block')return;
+  const fields=context.block.children.map((child,index)=>({child,index})).filter(({child})=>child.type==='field-ref');
+  const matching=fields.filter(({child})=>(inline===undefined?fields.length===1:child.id===inline)&&
+    JSON.stringify(inputPath(context,child))===key);
+  if(matching.length!==1)return;
+  const {child,index}=matching[0],path=inputPath(context,child);
+  const itemIndex=path.at(-2);
+  const collection=Number.isInteger(itemIndex)
+    ?path.slice(0,-2).reduce((current,part)=>current?.[part],sample):undefined;
+  return {
+    ref:{sectionId:context.sectionId,formatId:context.source.areaFormatId,band:context.band,
+      nodeId:context.source.sourceId,part:'inline:'+(child.id??index)},
+    repeat:Array.isArray(collection)?{number:itemIndex+1,count:collection.length}:undefined,
+  };
+}
+
 // Numeric inputs must stay numeric while Core binds and evaluates formulas.
 // Add display labels only in the ephemeral, composed Preview.
 export function markBlankNumbers(definition,resolved,paths=[]){
@@ -118,7 +151,8 @@ export function markBlankNumbers(definition,resolved,paths=[]){
       if(!context)continue;
       const authored=context.block.children??[];
       if(authored.length!==node.children.length)continue;
-      for(const [i,field] of authored.entries()){
+      for(let i=authored.length-1;i>=0;i--){
+        const field=authored[i];
         if(field.type==='field-ref'&&node.children[i].type==='text'&&empty.has(JSON.stringify(inputPath(context,field)))){
           node.children[i].text=blankLabel(field.key);
         }
@@ -127,9 +161,54 @@ export function markBlankNumbers(definition,resolved,paths=[]){
   }
 }
 
+// Core still validates real date values. Replace only the composed runs that
+// originated from a field explicitly marked blank in this Preview request.
+export function markBlankDates(definition,resolved,sample,paths=[],omit=false){
+  if(!Array.isArray(paths)||paths.length>50000)throw Error('invalid_blank_dates');
+  if(!paths.length)return;
+  const allowed=new Set();
+  visitDateFields(definition,sample,(values,key,path)=>{
+    if(values[key]===previewDatePlaceholder)allowed.add(JSON.stringify(path));
+  });
+  const empty=new Set(paths.map(path=>{
+    const key=JSON.stringify(path);
+    if(!allowed.has(key))throw Error('invalid_blank_date_path');
+    return key;
+  }));
+  const {sourceFor,inputPath}=sourceFields(definition,resolved);
+  const hosts=[resolved.nodes,...resolved.sections.flatMap(s=>[s.header?.nodes,s.footer?.nodes])];
+  const omittedAnchors=new Set();
+  for(const host of hosts)for(const node of Object.values(host??{})){
+    if(node.type!=='text-block')continue;
+    const context=sourceFor(node.id);
+    if(!context)continue;
+    const refs=new Map(context.block.children.filter(ref=>ref.type==='field-ref'&&
+      empty.has(JSON.stringify(inputPath(context,ref)))).map(ref=>[ref.id,ref]));
+    if(!refs.size)continue;
+    let marked=0;
+    const count=node.children.length;
+    node.children=node.children.filter(child=>{
+      const ref=child.type==='text'&&refs.get(context.composed.sourceMap[child.id]?.sourceId);
+      if(!ref)return true;
+      marked++;
+      if(omit){
+        delete context.composed.sourceMap[child.id];
+        return false;
+      }
+      child.text=blankLabel(ref.key);
+      return true;
+    });
+    if(marked>0&&marked===count){
+      delete node.props.toc;
+      if(node.props.anchorId!==undefined){omittedAnchors.add(node.props.anchorId);delete node.props.anchorId;}
+    }
+  }
+  unbindBlankAnchors(hosts,omittedAnchors);
+}
+
 const normalizeText=value=>value.replace(/\r\n?/g,'\n').replace(/\t/g,' ');
 
-function mixedTextBinding(context,inputPath,sample,id){
+function mixedTextBinding(context,inputPath,sample,id,dateFields){
   const children=context?.block.type==='text-block'?context.block.children:[];
   if(children.length<2||!children.some(child=>child.type==='field-ref'))return;
   const fields=[];
@@ -141,11 +220,18 @@ function mixedTextBinding(context,inputPath,sample,id){
     }
     if(child.type!=='field-ref')return;
     const path=inputPath(context,child);
+    const key=JSON.stringify(path),from=text.length;
+    if(dateFields.has(key)){
+      const bound=context.composed.nodes[id]?.children??[];
+      for(const leaf of bound)if(leaf.type==='text'&&context.composed.sourceMap[leaf.id]?.sourceId===child.id)
+        text+=normalizeText(leaf.text);
+      fields.push({from,to:text.length,key,id:child.id,readOnly:true});
+      continue;
+    }
     const value=path?.reduce((current,key)=>current&&Object.hasOwn(current,key)?current[key]:undefined,sample);
     if(typeof value!=='string')return;
-    const from=text.length;
     text+=value===''?blankLabel(child.key):normalizeText(value);
-    fields.push({from,to:text.length,key:JSON.stringify(path),id:child.id,blank:value===''});
+    fields.push({from,to:text.length,key,id:child.id,blank:value===''});
   }
   for(const field of fields)field.occurrence=fields.length===1?id:id+'::inline:'+field.id;
   return {text,fields,end:0,commands:[],valid:true};
@@ -169,8 +255,8 @@ function mixedGlyphParts(line,ranges){
     const range=ranges.find(edit=>edit.from===from&&edit.to===to);
     // Never put a click target over a neighboring static glyph or field.
     const widthPt=end.x-start.x;
-    const edit=range&&widthPt>0?{...range.edit,contentWidth:widthPt}:undefined;
-    return {from,to,glyphStart:start.index,glyphEnd:end.index,xPt:start.x,widthPt,edit};
+    const edit=range?.edit&&widthPt>0?{...range.edit,contentWidth:widthPt}:undefined;
+    return {from,to,glyphStart:start.index,glyphEnd:end.index,xPt:start.x,widthPt,edit,locate:range?.locate};
   });
 }
 
@@ -224,13 +310,15 @@ function frameInputZones(resolved,draw,sourceFor,lines,mixedLines){
 export function trialBindings(definition,resolved,sample,draw,openOccurrence){
   const {sourceFor,inputPath}=sourceFields(definition,resolved);
   const contexts=new Map(),cache=new Map(),mixedCache=new Map(),lines=new Map(),mixedLines=new Map(),locations=new Map();
+  const dateFields=new Set();
+  visitDateFields(definition,sample,(_values,_key,path)=>dateFields.add(JSON.stringify(path)));
   function lookup(id,context){
     const block=context?.block;
     const field=block?.type==='text-block'&&block.children.length===1?block.children[0]:undefined;
     if(field?.type!=='field-ref')return;
     const {owner,source}=context;
     const path=inputPath(context,field);
-    if(!path)return;
+    if(!path||dateFields.has(JSON.stringify(path)))return;
     const value=path.reduce((current,key)=>current&&Object.hasOwn(current,key)?current[key]:undefined,sample);
     if(typeof value!=='string')return;
     const cell=owner.fragment.nodes[owner.parents.get(source.sourceId)];
@@ -256,7 +344,7 @@ export function trialBindings(definition,resolved,sample,draw,openOccurrence){
       if(!cache.has(binding))cache.set(binding,lookup(id,context));
       const edit=cache.get(binding);
       if(!edit){
-        if(!mixedCache.has(binding))mixedCache.set(binding,mixedTextBinding(context,inputPath,sample,id));
+        if(!mixedCache.has(binding))mixedCache.set(binding,mixedTextBinding(context,inputPath,sample,id,dateFields));
         const mixed=mixedCache.get(binding);
         if(!mixed?.valid)continue;
         let start=mixed.end;
@@ -298,11 +386,13 @@ export function trialBindings(definition,resolved,sample,draw,openOccurrence){
       for(const field of mixed.fields){
         const from=Math.max(field.from,start),to=Math.min(field.to,start+line.text.length);
         if(from>=to)continue;
-        ranges.push({from:from-start,to:to-start,edit:{key:field.key,occurrence:field.occurrence,
+        const bounds={from:from-start,to:to-start};
+        if(field.readOnly)ranges.push({...bounds,locate:field.key});
+        else ranges.push({...bounds,edit:{key:field.key,occurrence:field.occurrence,
           start:field.blank?0:from-field.from,end:field.blank?0:to-field.from,blank:field.blank,align:'left'}});
       }
       const parts=mixedGlyphParts(line,ranges);
-      if(!parts?.some(part=>part.edit))continue;
+      if(!parts?.some(part=>part.edit||part.locate))continue;
       mixedLines.set(line,parts);
       for(const {edit} of parts){
         if(!edit)continue;
@@ -336,8 +426,9 @@ export function trialBindings(definition,resolved,sample,draw,openOccurrence){
       const inline=mixedLines.get(part);
       if(inline){
         for(const span of inline){
-          if(!span.edit)continue;
-          const {key}=span.edit,{xPt,yPt,heightPt}=part.bounds;
+          const key=span.edit?.key??span.locate;
+          if(!key)continue;
+          const {xPt,yPt,heightPt}=part.bounds;
           marks.push({keys:[key],xPt:xPt+span.xPt,yPt,widthPt:span.widthPt,heightPt});
           fieldPages[key]??=index;
         }

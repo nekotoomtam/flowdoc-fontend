@@ -3,7 +3,8 @@ import type {Trial} from './editor-trial';
 
 type Snapshot=Pick<Trial,'data'|'sections'|'images'>;
 type Format='pdf'|'docx';
-type Context={url:string;docKey:string;revision:number;fingerprint:string;headers?:Record<string,string>;snapshot:()=>Promise<Snapshot>};
+type Context={url:string;docKey:string;revision:number;fingerprint:string;headers?:Record<string,string>;snapshot:()=>Promise<Snapshot>;
+  onUnauthorized?:(response:Response)=>boolean};
 const mediaType={pdf:'application/pdf',docx:wordMediaType};
 
 export function installTrialExport(menu:HTMLDetailsElement,status:HTMLElement,context:()=>Context|undefined){
@@ -29,8 +30,13 @@ export function installTrialExport(menu:HTMLDetailsElement,status:HTMLElement,co
         body:JSON.stringify({format,expectedRevision:task.revision,fingerprint:task.fingerprint,trial}),
         signal:AbortSignal.timeout(180000)});
       if(!response.ok){
-        const error=await response.json();
+        if(response.status===401){
+          if(task.onUnauthorized?.(response)){status.hidden=true;return;}
+          throw Error('เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้งแล้วลองดาวน์โหลดใหม่');
+        }
+        if(response.status===403)throw Error('คุณไม่มีสิทธิ์ดาวน์โหลดไฟล์นี้ กรุณาตรวจสอบบัญชีที่ใช้งาน');
         if(response.status===410)throw Error('ลิงก์หมดอายุหรือถูกยกเลิกแล้ว กรุณาขอลิงก์ใหม่');
+        const error=(await response.json().catch(()=>null))??{};
         if(error.error==='STALE_CURRENT')throw Error('โครงมีฉบับใหม่แล้ว กรุณาเปิดฉบับล่าสุดก่อนออกไฟล์');
         if(error.error==='font_not_ready')throw Error('ฟอนต์ของโครงยังไม่พร้อมสำหรับออกไฟล์');
         if(error.error==='invalid_image')throw Error('ตรวจไฟล์รูปที่แนบแล้วลองใหม่');

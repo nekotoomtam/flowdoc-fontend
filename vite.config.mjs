@@ -7,7 +7,10 @@ import {phase1Bridge} from './scripts/phase1-bridge.mjs';
 const workerManifest = JSON.parse(readFileSync(new URL('./public/worker-engine/manifest.json', import.meta.url), 'utf8'));
 
 export default defineConfig({
-  define: { __FLOWDOC_WORKER_CORE_VERSION__: JSON.stringify(workerManifest.coreVersion) },
+  define: {
+    __FLOWDOC_WORKER_CORE_VERSION__: JSON.stringify(workerManifest.coreVersion),
+    __FLOWDOC_WORKER_FILES__: JSON.stringify(workerManifest.artifacts),
+  },
   plugins: [engineBridge(), libraryBridge(), phase1Bridge()],
   server: {host: '127.0.0.1', port: 5173, strictPort: true},
   build: {

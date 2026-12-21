@@ -3,7 +3,7 @@ import test from 'node:test';
 import {build} from 'esbuild';
 
 const result=await build({entryPoints:['src/editor-insert-points.ts'],bundle:true,platform:'node',format:'esm',loader:{'.css':'empty'},write:false});
-const {gapPosition,popupPosition,localTarget,insideLocal,localTools,reconcileSlots}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
+const {gapPosition,popupPosition,nearestGap,localTarget,insideLocal,localTools,reconcileSlots}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
 
 test('a divider preserves existing triggers and tab order when a cell returns or scrolls out',()=>{
   const nodes=[],writes=[];
@@ -40,10 +40,18 @@ test('the insert chooser stays within the paper viewport at both ends',()=>{
 });
 
 test('empty lanes use the existing center, filled cells keep the upper text area clear',()=>{
-  assert.deepEqual(localTarget(100,132,300,true),{y:116,size:26,caption:true});
-  assert.deepEqual(localTarget(100,142,100,false),{y:132,size:20,caption:false});
+  assert.deepEqual(localTarget(100,132,300,true),{y:116,size:28,caption:true});
+  assert.deepEqual(localTarget(100,142,100,false),{y:130,size:24,caption:false});
   assert.equal(localTarget(100,132,65,true).caption,false);
   assert.equal(localTarget(100,132,16,false),undefined);
+});
+test('close paper gaps choose the nearest visible boundary, including the rim of a 28px button',()=>{
+  const gaps=[{top:100},{top:122}];
+  assert.equal(nearestGap(gaps,86),gaps[0]);
+  assert.equal(nearestGap(gaps,113),gaps[1]);
+  assert.equal(nearestGap(gaps,136),gaps[1]);
+  assert.equal(nearestGap(gaps,140),undefined);
+  assert.equal(nearestGap([],112),undefined);
 });
 test('a shared edge targets just one cell even on adjacent rows',()=>{
   const cell={left:10,top:20,right:130,bottom:50};
@@ -60,7 +68,12 @@ test('inside menus cannot create page layouts while the page still can',()=>{
 
 test('the route to + tolerates crossing dividers but releases when aiming for another gap',async()=>{
   const bundle=await build({entryPoints:['src/editor-table-insert.ts'],bundle:true,platform:'node',format:'esm',write:false});
-  const {approaching}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+  const {approaching,rowInsertX}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+  const cell={left:100,right:160};
+  assert.equal(rowInsertX(cell,158),126);
+  assert.equal(rowInsertX(cell,130),undefined);
+  assert.equal(rowInsertX(cell,101),133);
+  assert.equal(rowInsertX({left:100,right:141},115),undefined);
   const start={x:100,y:300},right={x:740,y:302},above={x:105,y:60};
   assert.ok(approaching({x:450,y:292},start,right));
   assert.ok(approaching({x:738,y:314},start,right));

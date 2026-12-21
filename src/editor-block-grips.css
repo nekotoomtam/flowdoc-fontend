@@ -1,10 +1,10 @@
-/* A separate rail outside the insert button (-28px) and row grip (-30px).
-   Reuse the table selector, so a table never has two whole-block targets. */
+/* The middle track sits between the outer + and the row grip.
+   A table reuses its selector as the whole-block grip. */
 body.paper-authoring #paper .definition-body>.definition-block>button[data-block-grip]{
   position:absolute;z-index:6;display:grid;place-items:center;
-  left:calc(-1 * var(--block-outset,56px));right:auto;top:min(50%,15px);bottom:auto;
+  left:calc(-1 * var(--block-outset,62px));right:auto;top:min(50%,15px);bottom:auto;
   transform:translateY(-50%);margin:0;box-sizing:border-box;
-  width:23px;height:min(25px,100%);min-height:15px;min-width:0;
+  width:26px;height:min(28px,100%);min-height:15px;min-width:0;
   border:1px solid transparent;border-radius:6px;padding:0;font-size:0;
   background:var(--selection);color:var(--selection-text);cursor:grab;
   opacity:.78;pointer-events:auto;touch-action:none;user-select:none

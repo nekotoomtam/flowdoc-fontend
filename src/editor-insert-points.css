@@ -8,14 +8,17 @@
 }
 .paper-insert-points .paper-insert-trigger{
   position:absolute;pointer-events:auto;display:grid;place-content:center;
-  left:-28px;top:-11px;box-sizing:border-box;min-width:0;min-height:0;
-  width:22px;height:22px;padding:0;margin:0;border-radius:50%;
+  left:-94px;top:-14px;box-sizing:border-box;min-width:0;min-height:0;
+  width:28px;height:28px;padding:0;margin:0;border-radius:50%;
   background:var(--base);border:1px solid var(--selection-border);color:var(--pin);
-  font:500 18px/1 system-ui;box-shadow:0 1px 3px #10224b14;cursor:pointer;
+  font:600 20px/1 system-ui;box-shadow:0 1px 3px #10224b14;cursor:pointer;
 }
-.paper-insert-slot.inset .paper-insert-trigger{left:0}
+/* Three independent tracks in the page margin: add, move block, move row.
+   When the outer track is clipped, stay clear of the left resize edge. */
+.paper-insert-slot.inset .paper-insert-trigger{left:min(28px,50%)}
+.paper-insert-slot[data-nested=false]:not(.inset)::before{left:-68px}
 .paper-insert-points[data-mode=idle] .paper-insert-slot:not([data-last=true]) .paper-insert-trigger{opacity:0}
-.paper-insert-points[data-mode=idle] .paper-insert-slot.inset:not(:focus-within,[data-near],[data-last=true]) .paper-insert-trigger{pointer-events:none}
+.paper-insert-points[data-mode=idle] .paper-insert-slot:not(:focus-within,[data-near],[data-last=true],:has([aria-expanded=true])) .paper-insert-trigger{pointer-events:none}
 .paper-insert-points[data-mode=idle] .paper-insert-slot[data-last=true] .paper-insert-trigger{opacity:.72}
 .paper-insert-points .paper-insert-slot:is(:hover,:focus-within,[data-near],:has([aria-expanded=true])) .paper-insert-trigger,
 .paper-insert-points:not([data-mode=idle]) .paper-insert-trigger{
@@ -86,7 +89,7 @@
   font-size:16px;line-height:1;border-color:var(--pin)
 }
 .paper-insert-points .paper-insert-slot.local[data-nested]:not([data-empty]) .paper-insert-trigger{
-  left:max(50%,100% - 22px)
+  left:max(50%,100% - 24px)
 }
 .paper-insert-points .paper-insert-slot.local .paper-insert-trigger.with-caption{
   width:max-content;max-width:100%;padding:0 12px;border-radius:16px;font:600 12px/1.4 system-ui;
@@ -96,6 +99,6 @@
 .paper-insert-points[data-mode=idle] .paper-insert-slot.local:not([data-empty],[data-near],:focus-within,:has([aria-expanded=true])) .paper-insert-trigger{
   opacity:0;pointer-events:none
 }
-.paper-insert-points .paper-insert-slot.before-table:not(.inset) .paper-insert-trigger{top:-24px}
-.paper-insert-points .paper-insert-slot.before-table.inset .paper-insert-trigger{left:25px;top:-24px}
+.paper-insert-points[hidden]{display:none}
+.paper-insert-points[data-mode=idle] .paper-insert-slot[data-near]{z-index:2}
 @media print{.paper-insert-points{display:none!important}}

@@ -1149,6 +1149,7 @@ function sizePaperTable(block:HTMLElement,table:HTMLTableElement,columns:HTMLTab
     const available=newTableWidth(draft.definition,item.ref);
     const percent=Math.min(100,100*total/available);
     table.style.width=percent+'%';
+    block.style.setProperty('--nested-table-width',table.style.width);
     block.style.setProperty('--table-start',((100-percent)*(node.props?.tableOffsetRatio??0))+'%');
     return {widths,total};
   }
@@ -1282,6 +1283,12 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const editable=paperAuthoring&&!paperOnly&&!draft.readOnly&&plainBodyTable(draft.definition,item.ref);
       const headers=props?.headerRowCount??0;
       const movable=editable&&rows.length-headers>=2;
+      // When both lanes contain grids, the inner gutter already has three
+      // width handles. Dock the last grid's grips on its free outer edge.
+      const lanes=item.parent&&bodyLane(item.parent)?item.parent.parent?.children:undefined;
+      const outerRight=!!(paperAuthoring&&lanes&&lanes.at(-1)===item.parent&&
+        lanes.at(-2)?.children.some(node=>node.type==='table'));
+      block.toggleAttribute('data-grips-right',outerRight);
       const drawRow=(index:number)=>{
         const row=rows[index];
         const ordinal=(paged?.page.start??0)+index+1;
@@ -1294,6 +1301,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           rowButton.title='ลากย้ายทั้งแถว หรือคลิกเพื่อเลือกแถว';
           rowButton.setAttribute('aria-description',rowButton.title);
         }
+        const handleCell=outerRight&&rowButton.hasAttribute('data-row-grip')?row.children.length-1:0;
         // Merged rows can have no authored cells of their own.
         if(!row.children.length)block.append(rowButton);
         for(const [cellIndex,cell] of row.children.entries()){
@@ -1337,7 +1345,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
             const hit=event.target as Element;
             if(hit.closest('td')===td&&!hit.closest('button'))cellControl.click();
           });
-          if(cellIndex===0)td.append(rowButton);
+          if(cellIndex===handleCell)td.append(rowButton);
           td.append(cellControl,...cell.children.map(contents));tr.append(td);
         }
         return tr;
@@ -1795,7 +1803,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         nodeAt(fragment,block.dataset.buildNode)?.props?.verticalAlign!=='bottom');
       if(peers.length>1){
         // In the normal page margin, keep a lane free for row grips and +.
-        content.style.setProperty('--block-outset','clamp(27px, '+unit(points(margin.left))+' + 5px, 56px)');
+        content.style.setProperty('--block-outset','clamp(27px, '+unit(points(margin.left))+' + 5px, 62px)');
         const siblings=new Map(root.children.filter(item=>!item.ref.band).map(item=>[item.id,item]));
         for(const block of peers){
           const item=siblings.get(block.dataset.buildNode!);

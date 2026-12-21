@@ -32,11 +32,20 @@ export function popupPosition(point:{left:number;bottom:number;top:number},width
 // its owner so adjacent rows never share a click and dividers stay usable.
 export function localTarget(top:number,bottom:number,width:number,empty:boolean){
   if(width<24||bottom-top<16)return;
-  const size=Math.min(empty?26:20,bottom-top);
+  const size=Math.min(empty?28:24,bottom-top,width);
   return {y:empty?(top+bottom)/2:bottom-size/2,size,caption:empty&&width>=146};
 }
 export function insideLocal(x:number,y:number,box:{left:number;top:number;right:number;bottom:number}){
   return x>=box.left&&x<box.right&&y>=box.top&&y<box.bottom;
+}
+// Paper gaps are in reading order. Ignore local cell slots on this path.
+export function nearestGap<T extends {top:number}>(gaps:T[],y:number){
+  let best:T|undefined,distance=16;
+  for(const gap of gaps){
+    const delta=Math.abs(gap.top-y);
+    if(delta<distance){best=gap;distance=delta;}
+  }
+  return best;
 }
 const content:InsertTool[]=['text','image','line'];
 const laneContent:InsertTool[]=[...content,'table'];
@@ -87,6 +96,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
   const tableInsert=mountTableInsert(viewport);
   const localRows=new Map<Element,HTMLElement>();
   let near:HTMLElement|undefined;
+  const paperGaps:{top:number;row:HTMLElement}[]=[];
   const showNear=(row?:HTMLElement)=>{
     if(near===row)return;
     near?.removeAttribute('data-near');
@@ -177,7 +187,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
       deferred=true;
       return;
     }
-    deferred=false;close();showNear();tableInsert.clear();localRows.clear();
+    deferred=false;close();showNear();tableInsert.clear();localRows.clear();paperGaps.length=0;
     const focus=layer.contains(document.activeElement)?(document.activeElement as HTMLElement).dataset.slot:undefined;
     if(!hooks.enabled()||!paper.getClientRects().length||paper.hasAttribute('data-moving-node')){
       slots.clear();
@@ -232,23 +242,24 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
         const where=local?'ใน'+scope:edge?(i?'ทางขวาของเซลล์':'ทางซ้ายของเซลล์'):position?(position.side==='before'?'ก่อน':'หลัง')+name:'ที่นี่';
         const label=active?'วาง'+hooks.label(active.tool)+where+(scope?' · '+scope:''):'เพิ่ม'+where;
         const beforeTable=!nested&&!!children[i]?.classList.contains('definition-table');
-        const insetSlot=!vertical&&!nested&&left<(beforeTable?57:31);
+        const insetSlot=!vertical&&!nested&&left<96;
         // A divider commit keeps the cell content and insertion rules.
         // Never transfer a captured spot to a recycled owner or new anchor.
         const old=reuse?slots.get(id):undefined;
         const same=old&&old.spot.owner===owner&&old.spot.key===key&&old.button.title===label&&
           old.spot.position?.anchor===position?.anchor&&old.spot.position?.side===position?.side&&
-          old.row.classList.contains('local')===local&&old.row.classList.contains('before-table')===beforeTable&&
+          old.row.classList.contains('local')===local&&
           old.row.classList.contains('inset')===insetSlot&&old.button.classList.contains('with-caption')===!!target?.caption;
         const unchangedCell=same&&local&&table?.contains(owner);
         if(!unchangedCell){
           const allowed=active?hooks.allowed(spot,active.tool):localTools(scope,owner.hasAttribute('data-body-column')).some(k=>hooks.allowed(spot,k));
           if(!allowed)continue;
         }
-        if(beforeTable)insets.push([children[i],insetSlot]);
+        if(beforeTable)insets.push([children[i],left<63]);
         if(same){
           nextSlots.set(id,old);rows.push(old.row);updates.push([old,geometry]);
           if(local)localRows.set(owner,old.row);
+          if(!nested)paperGaps.push({top:y,row:old.row});
           first??=old.button;
           continue;
         }
@@ -284,8 +295,8 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
           button.onclick=()=>{if(mode===active)hooks.commit(spot,active.tool,false);};
           row.onclick=event=>{if(event.target===row)button.click();};
         }
+        if(!nested&&!active)paperGaps.push({top:y,row});
         if(insetSlot)row.classList.add('inset');
-        if(beforeTable)row.classList.add('before-table');
         if(active?.tool==='table'){
           const ghost=document.createElement('span');ghost.className='paper-insert-table';
           ghost.setAttribute('aria-hidden','true');
@@ -339,7 +350,7 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
   }
   function clear(){
     slots.clear();resized=undefined;showNear();tableInsert.clear();
-    mode=undefined;close();localRows.clear();layer.replaceChildren(menu);schedule();
+    mode=undefined;close();localRows.clear();paperGaps.length=0;layer.replaceChildren(menu);schedule();
   }
   function highlight(top?:number){
     const y=top===undefined?NaN:top-layer.getBoundingClientRect().top;
@@ -349,25 +360,26 @@ export function mountInsertPoints(paper:HTMLElement,hooks:Hooks){
   }
   viewport.addEventListener('pointermove',event=>{
     if(mode||trigger||!hooks.enabled())return;
-    if(tableInsert.move(event)||event.buttons){showNear();return;}
     const target=event.target;
     if(!(target instanceof Element))return;
+    if(event.buttons){tableInsert.clear();showNear();return;}
+    if(target.closest('[data-row-grip],[data-block-grip],.definition-table-handle,[data-body-divider],.definition-cell-control')){
+      tableInsert.clear();
+      // Crossing a grip on the way to the outer + must not hide it.
+      if(near&&(near.classList.contains('local')||nearestGap(paperGaps,event.clientY-layer.getBoundingClientRect().top)?.row!==near))showNear();
+      return;
+    }
+    if(tableInsert.move(event)){showNear();return;}
     const self=target.closest<HTMLElement>('.paper-insert-slot');
     if(self){showNear(self);return;}
     const owner=target.closest('td[data-build-cell],[data-body-column]');
     if(owner){showNear(localRows.get(owner));return;}
-    // Only paper-level gaps remain. Never walk the visible table cells on hover.
-    const y=event.clientY-layer.getBoundingClientRect().top;
-    let next:HTMLElement|undefined;
-    for(const row of layer.querySelectorAll<HTMLElement>('.paper-insert-slot:not(.local,.vertical)')){
-      if(Math.abs(parseFloat(row.style.top)-y)<10){next=row;break;}
-    }
-    showNear(next);
+    showNear(nearestGap(paperGaps,event.clientY-layer.getBoundingClientRect().top)?.row);
   },{passive:true});
   viewport.addEventListener('pointerdown',event=>{
     if(mode||!(event.target instanceof Element))return;
     if(!event.target.closest('.paper-insert-trigger'))showNear();
-    if(event.target.closest('[data-divider],[data-resize-edge],[data-body-divider]')){
+    if(event.target.closest('[data-divider],[data-resize-edge],[data-body-divider],[data-row-grip],[data-block-grip]')){
       // Include keyboard-focused and empty-cell buttons during pointer capture.
       layer.hidden=true;
       const restore=()=>{

@@ -18,6 +18,17 @@ export function approaching(p:Point,from:Point,to:Point){
   return Math.hypot(p.x-from.x-dx*along,p.y-from.y-dy*along)<=10+along*8;
 }
 
+// A row button normally sits outside the grid. If that space belongs to
+// another column or a grip, use the pointed cell, clear of its resize strips.
+export function rowInsertX(cell:{left:number;right:number},x:number){
+  // Leave 7px for resizing, 14px for the radius and a 2px buffer.
+  // Never pop up directly under the pointer that revealed the button.
+  const left=cell.left+23,right=cell.right-23;
+  if(left>right)return;
+  if(right-x>=18)return Math.max(left,Math.min(right,x+32));
+  if(x-left>=18)return Math.min(right,Math.max(left,x-32));
+}
+
 export function mountTableInsert(viewport:HTMLElement){
   const guide=document.createElement('div'),button=document.createElement('button');
   guide.className='paper-insert-guide';guide.hidden=true;
@@ -58,14 +69,14 @@ export function mountTableInsert(viewport:HTMLElement){
       owner.layer.matches('[data-sizing],[data-dividing]')||table.matches('.paper-row-dragging')){
       clear();return false;
     }
-    let index:number,axis:Axis,line:number;
+    let index:number,axis:Axis,line:number,cellBounds:DOMRect|undefined;
     if(strip){
       axis='column';
       index=strip.dataset.resizeEdge?(strip.dataset.resizeEdge==='left'?0:owner.columns):Number(strip.dataset.divider)+1;
       const r=strip.getBoundingClientRect();
       line=r.left+r.width/2;
     }else if(cell){
-      const r=cell.getBoundingClientRect();
+      const r=cellBounds=cell.getBoundingClientRect();
       const left=p.x-r.left<=r.right-p.x,top=p.y-r.top<=r.bottom-p.y;
       const x=left?r.left:r.right,y=top?r.top:r.bottom;
       const dx=Math.abs(x-p.x),dy=Math.abs(y-p.y);
@@ -91,7 +102,22 @@ export function mountTableInsert(viewport:HTMLElement){
       y+16<tools.top||y-16>tools.bottom;
     const above=column&&r.top-v.top>=36&&free(r.top-20)&&!block.previousElementSibling?.matches('[data-build-node]');
     const below=column&&!above&&v.top+viewport.clientHeight-r.bottom>=36&&free(r.bottom+20)&&!block.nextElementSibling?.matches('[data-build-node]');
-    const x=above||below?line:r.right+24;
+    const lane=block.parentElement;
+    const neighbour=lane?.nextElementSibling?.hasAttribute('data-body-column');
+    const gripsRight=block.hasAttribute('data-grips-right');
+    const outside=r.right+(gripsRight?80:24);
+    const limit=v.left+viewport.clientWidth-15;
+    let x=above||below?line:outside;
+    if(!column&&cellBounds&&(neighbour||gripsRight||outside>limit)){
+      const inset=rowInsertX(cellBounds,p.x);
+      if(inset===undefined&&neighbour){clear();return false;}
+      x=inset??outside;
+    }else if(column&&!above&&!below&&neighbour){
+      // A long embedded table cannot borrow the neighbouring lane.
+      x=r.right-30;
+      if(Math.abs(x-p.x)<18)x=r.left+30;
+      if(Math.abs(x-p.x)<18||x<r.left+23||x>r.right-23){clear();return false;}
+    }
     const y=above?r.top-20:below?r.bottom+20:column?p.y:line;
     if(x<v.left+15||x>v.left+viewport.clientWidth-15||y<v.top+15||y>v.top+viewport.clientHeight-15){
       clear();return false;

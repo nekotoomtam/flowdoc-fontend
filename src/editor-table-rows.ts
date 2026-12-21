@@ -54,6 +54,8 @@ export function mountRowGrips(table:HTMLTableElement,hooks:RowHooks){
     function start(){
       hooks.begin();
       const box=table.getBoundingClientRect();
+      const handle=grip!.getBoundingClientRect();
+      const reachLeft=Math.max(44,box.left-handle.left+4),reachRight=Math.max(8,handle.right-box.right+4);
       const rects=hooks.geometry?[]:Array.from(table.rows,r=>r.getBoundingClientRect());
       const tops=rects.map(r=>r.top-box.top);
       if(rects.length)tops.push(rects.at(-1)!.bottom-box.top);
@@ -78,12 +80,12 @@ export function mountRowGrips(table:HTMLTableElement,hooks:RowHooks){
       row!.classList.add('paper-row-source');
       table.classList.add('paper-row-dragging');
       document.body.append(ghost,line);
-      return {line,ghost,label,top,count};
+      return {line,ghost,label,top,count,reachLeft,reachRight};
     }
     function target(scroll=false){
       const box=table.getBoundingClientRect(),view=viewport.getBoundingClientRect();
-      const {top,count}=drag!;
-      const aligned=x>=Math.max(view.left,box.left-44)&&x<=Math.min(view.right,box.right+8);
+      const {top,count,reachLeft,reachRight}=drag!;
+      const aligned=x>=Math.max(view.left,box.left-reachLeft)&&x<=Math.min(view.right,box.right+reachRight);
       const dy=scroll&&aligned?scrollDragEdge(viewport,view,y,box.top+top(headers),box.bottom,12):0;
       if(dy)schedule();
       const screen=(i:number)=>box.top-dy+top(i);

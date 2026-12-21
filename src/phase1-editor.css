@@ -1464,9 +1464,16 @@ body.paper-authoring #editor .definition-viewport{width:100%;box-sizing:border-b
 /* Give table, row and cell controls separate edges so the first and last cells cannot cover them. */
 /* Leave the inner gutter for the insert button and row selectors. */
 body.paper-authoring #paper .definition-table>.definition-table-handle{
-  top:0;left:calc(-45px - var(--row-grip-inset, 10px));right:auto;z-index:4;box-sizing:border-box;
-  width:22px;height:22px;min-width:0;padding:3px;display:grid;place-items:center;
+  top:0;left:calc(-52px - var(--row-grip-inset, 10px));right:auto;z-index:4;box-sizing:border-box;
+  width:26px;height:26px;min-width:0;padding:3px;display:grid;place-items:center;
   font-size:0;border-radius:5px
+}
+/* Leave the first column group's own move grip reachable. */
+body.paper-authoring #paper [data-kind=columns]:has(> [data-block-grip])>.definition-columns>[data-body-column]:first-child>.definition-table:first-of-type>.definition-table-handle{
+  top:min(32px,calc(100% - 26px))
+}
+body.paper-authoring #paper .definition-table[data-grips-right]>.definition-table-handle{
+  left:calc(var(--nested-table-width) + 37px)
 }
 body.paper-authoring #paper .definition-table>.definition-table-handle::after{
   content:"";box-sizing:border-box;width:14px;height:12px;border:1px solid currentColor;border-radius:2px;

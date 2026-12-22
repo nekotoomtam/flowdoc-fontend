@@ -1104,7 +1104,7 @@ async function mountInvitations({items:spaces,assignedTagsCustomer},settings,log
             row.onpointerenter=inspect;row.onclick=inspect;box.onfocus=inspect;
           }
           const selectors=[],applyRules=[];
-          const workspaceApiActions=new Set(apiKeyPermissions.map(([key])=>key));
+          const workspaceApiActions=new Set([...apiKeyPermissions.map(([key])=>key),'edit']);
           const legacyApiActions=new Set(['list','read','edit','versions','schema','render']);
           function scopedAction(parent,key,name){
             const items=branch(parent,name),saved=scoped.rules.find(r=>r.action===key);
@@ -1177,6 +1177,7 @@ async function mountInvitations({items:spaces,assignedTagsCustomer},settings,log
           if(scoped?.actions.includes('schema')){
             const apiPage=branch(groups,'การเชื่อมต่อ API');
             apiPage.append(node('p','กุญแจ API ใช้สิทธิ์ดูรายการ เปิดอ่าน และดูรุ่นจากคลังร่วมกับสิทธิ์ที่เลือกด้านล่าง','muted'));
+            apiPage.append(node('p','การแก้ร่างผ่าน iframe ต้องเปิดใช้การเชื่อมต่อก่อน และกุญแจต้องมีสิทธิ์เปิดอ่าน ดูรุ่นที่เผยแพร่ และแก้ไขในโครงเดียวกัน','muted'));
             scopedAction(apiPage,'schema','อ่านโครงสร้างข้อมูลผ่าน API');
             if(scoped.legacyApi)scopedAction(apiPage,'render','สร้าง PDF ผ่าน API');
           }

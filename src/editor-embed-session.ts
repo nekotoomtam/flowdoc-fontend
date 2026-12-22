@@ -1,5 +1,6 @@
 export type EditorEmbedSession = {
   sessionToken: string;
+  canSubmitReview: boolean;
   draftId: string;
   sourceVersion: number;
   templateId: string;
@@ -39,6 +40,7 @@ export async function redeemEditorEmbed(pathname: string, fragment: string) {
   }
   editorEmbedSession = {
     sessionToken: result.sessionToken,
+    canSubmitReview: result.canSubmitReview!==false,
     draftId: result.draftId,
     sourceVersion: result.sourceVersion,
     templateId: result.templateId,

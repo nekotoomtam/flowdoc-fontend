@@ -8,7 +8,7 @@ Owner: flowdoc-fontend. ขอบเขตของคู่มือนี้�
 
 ## รุ่นที่ใช้ร่วมกัน
 
-Frontend 0.1.4 ใช้กับ Core 0.6.2 และ Service 0.6.4. รุ่นและคอมมิตของ Core สำหรับ Browser Worker อยู่ใน `public/worker-engine/manifest.json`. ใช้ Service ที่ตรึง Core รุ่นเดียวกันเพื่อให้ Editor เปิดการจัดหน้าบนเบราว์เซอร์ได้เมื่อผลตรวจตรงกัน
+Frontend 0.1.5 ใช้กับ Core 0.6.2 และ Service 0.6.5. รุ่นและคอมมิตของ Core สำหรับ Browser Worker อยู่ใน `public/worker-engine/manifest.json`. ใช้ Service ที่ตรึง Core รุ่นเดียวกันเพื่อให้ Editor เปิดการจัดหน้าบนเบราว์เซอร์ได้เมื่อผลตรวจตรงกัน
 
 Service ต้องส่ง `assignedTagsCustomer` ผ่าน `/api/workspaces` สำหรับผู้รับมอบหมายจัดการแท็กทีม
 ติดตั้ง Service พร้อม Frontend ชุดนี้ หรืออัปเดต Service ก่อน หากขาดฟิลด์นี้เมนูทีมจะไม่ปรากฏ
@@ -19,6 +19,11 @@ Service ต้องส่ง `assignedTagsCustomer` ผ่าน `/api/workspac
 ตรวจสิทธิ์ที่เพิ่มและเสียไปในแต่ละโครง แล้วจึงยืนยัน หากต้องการย้อนกลับ
 ใช้ปุ่มกลับไปใช้สิทธิ์เดิมเพื่อดูผลก่อนยืนยันอีกครั้ง ตรวจทั้งห้าเส้นทางของ OpenAPI
 รวมถึงเอกสารที่ต้องถูกปฏิเสธก่อนเปิดใช้งานจริง
+
+เจ้าของ Workspace เลือก **ตั้งค่า iframe** ที่กุญแจรายตัวได้เมื่อผู้ดูแลกำหนด
+`ownerManagedOrigins` เป็น `true` ในการเชื่อมต่อของ Service รุ่น 0.6.5 ที่ใช้ migration 065
+แบบปิดระบุเว็บได้หลายรายการ แบบเปิดให้ backend ระบุเว็บเมื่อขอลิงก์
+ทั้งสองแบบใช้ลิงก์ได้กับเว็บเดียว การแก้กฎทำให้ลิงก์และเซสชันเดิมของกุญแจนั้นใช้ต่อไม่ได้
 
 สำหรับ iframe ให้ backend ขอ `launchUrl` จาก Service และเก็บ Key ไว้ฝั่งเซิร์ฟเวอร์
 หากย้าย Key ของระบบเดิม ให้ผู้ดูแลตั้งค่า `mode=transition` พร้อมบัญชีที่จับคู่ไว้ก่อน
@@ -43,10 +48,10 @@ npm run build
 
 ให้ build จาก tag ของรุ่นที่ต้องการ เมื่อติดตั้งผ่าน Workspace ให้ใช้ทั้ง `dist/` และ `experiments/permission-web/` จาก checkout เดียวกัน
 
-สำหรับเปิด Workspace ให้สร้างอิมเมจจาก checkout ของ Service 0.6.4 ด้วย Frontend ที่ build แล้ว ตัวสร้างอิมเมจจะรวมหน้าเว็บ ไฟล์สำหรับหน้าบัญชี และตัวจัดการ Preview ให้ทำงานกับระบบเข้าสู่ระบบและ API ของ Service
+สำหรับเปิด Workspace ให้สร้างอิมเมจจาก checkout ของ Service 0.6.5 ด้วย Frontend ที่ build แล้ว ตัวสร้างอิมเมจจะรวมหน้าเว็บ ไฟล์สำหรับหน้าบัญชี และตัวจัดการ Preview ให้ทำงานกับระบบเข้าสู่ระบบและ API ของ Service
 
 ```sh
-node trials/permission/preview-build.mjs <frontend-checkout> <service-image> flowdoc-workspace:frontend-0.1.4 workspace
+node trials/permission/preview-build.mjs <frontend-checkout> <service-image> flowdoc-workspace:frontend-0.1.5 workspace
 ```
 
 เมื่อตรวจชุดที่รัน ให้เข้าผ่าน Workspace เปิดโครงหนึ่งรายการ พิมพ์ข้อมูลใน Preview แล้วดาวน์โหลด PDF และ Word จากข้อมูลเดียวกัน โปรแกรม Word จัดตำแหน่งข้อความและขึ้นหน้าเองตามกติกาของ Word

@@ -1740,6 +1740,98 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     choice.append(input,text);
     return choice;
   }
+  async function configureIframe(item){
+    const url=base+'/'+encodeURIComponent(item.id)+'/iframe';
+    const {body,status}=bodyWithStatus();
+    const cancel=action('ปิด',close);
+    body.append(node('strong',shortKey(item)),status);
+    status.textContent='กำลังอ่านการตั้งค่า…';
+    present('เว็บไซต์ที่ฝัง Editor',body,[cancel],'iframe');
+    let policy;
+    try{
+      const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(12000)});
+      if(!response.ok){status.textContent=apiError(response.status);return;}
+      policy=await response.json();
+    }catch{status.textContent='โหลดการตั้งค่าไม่ได้ กรุณาลองอีกครั้ง';return;}
+    if(!dialog.open||!body.isConnected)return;
+    if(!policy.registered){
+      status.textContent='กุญแจนี้ยังไม่ได้เปิดใช้ iframe ให้ผู้ดูแลระบบเชื่อมกุญแจกับโครงที่เผยแพร่ก่อน';
+      return;
+    }
+    if(!policy.editable){
+      status.textContent='ผู้ดูแลระบบกำหนดเว็บไซต์ไว้สำหรับกุญแจนี้ ติดต่อผู้ดูแลเพื่อให้เจ้าของพื้นที่จัดการได้';
+      for(const site of policy.origins)body.append(node('p',site,'key-note'));
+      return;
+    }
+    status.textContent='';
+    const choices=node('fieldset','','key-choices key-modes');
+    choices.append(node('legend','เว็บที่ขอเปิด Editor ได้'));
+    const choice=(value,title,description)=>{
+      const label=checkOption(value,title,policy.mode===value,description);
+      const input=label.querySelector('input');
+      input.type='radio';input.name='iframe-origin-mode';
+      choices.append(label);
+      return input;
+    };
+    const closed=choice('closed','แบบปิด','เฉพาะเว็บในรายชื่อด้านล่าง');
+    const open=choice('open','แบบเปิด','ให้ระบบลูกค้าระบุเว็บทุกครั้งที่ขอลิงก์');
+    const field=node('label','','key-iframe-sites');
+    const sites=node('textarea');
+    sites.rows=4;sites.spellcheck=false;sites.autocapitalize='none';
+    sites.placeholder='https://portal.example.com\nhttps://branch.example.com';
+    sites.value=policy.origins.join('\n');
+    sites.oninput=()=>{status.textContent='';};
+    sites.setAttribute('aria-label','เว็บไซต์ที่อนุญาต');
+    field.append(node('strong','เว็บไซต์ที่อนุญาต'),node('small','หนึ่งเว็บต่อบรรทัด ใส่ https:// และพอร์ตถ้ามี เว้นว่างเพื่อหยุดการฝังทุกเว็บ','muted'),sites);
+    const warning=node('p','ระบบลูกค้าต้องตรวจเว็บไซต์และสิทธิ์ผู้ใช้ก่อนขอลิงก์ เก็บ API Key ที่เซิร์ฟเวอร์เท่านั้น','key-note');
+    const hint=node('p','ลิงก์หนึ่งใช้กับเว็บที่ระบุเท่านั้น การเปลี่ยนกฎจะยุติลิงก์และเซสชันเดิมของกุญแจนี้ โดยคงสิทธิ์เอกสารเดิม','muted');
+    const save=action('บันทึกการตั้งค่า',lockOperation(status,async()=>{
+      const payload={mode:open.checked?'open':'closed',expectedRevision:policy.revision};
+      if(closed.checked){
+        const origins=new Set();
+        for(const [index,line] of sites.value.split('\n').entries()){
+          const text=line.trim();
+          if(!text)continue;
+          const site=websiteOrigin(text);
+          if(!site){
+            status.textContent='ตรวจบรรทัดที่ '+(index+1)+' ระบุเฉพาะที่อยู่เว็บไซต์ เช่น https://portal.example.com โดยไม่ใส่เส้นทางหรือ *';
+            return;
+          }
+          origins.add(site);
+        }
+        if(origins.size>100){status.textContent='ระบุได้สูงสุด 100 เว็บไซต์';return;}
+        payload.origins=[...origins];
+      }
+      status.textContent='กำลังบันทึก…';
+      const response=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
+      if(!response.ok){
+        status.textContent=response.status===409?'การตั้งค่าเปลี่ยนแล้ว กรุณาปิดแล้วเปิดใหม่เพื่ออ่านค่าล่าสุด':
+          response.status===400?'ตรวจที่อยู่เว็บไซต์อีกครั้ง ใช้ HTTPS และไม่ใส่เส้นทาง':apiError(response.status);
+        return;
+      }
+      const saved=await response.json();
+      close();
+      feedback.textContent=item.name+' · บันทึกการฝัง Editor แล้ว · '+(saved.mode==='open'?'แบบเปิด':('แบบปิด · '+saved.origins.length+' เว็บไซต์'));
+    }),'primary');
+    function websiteOrigin(text){
+      try{
+        if(!/^https?:\/\/[^\s/?#@*,;\\]+\/?$/i.test(text))return;
+        const u=new URL(text);
+        if(u.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(u.hostname))return;
+        if(u.origin.length<=256)return u.origin;
+      }catch{return;}
+    }
+    function showChoice(){
+      field.hidden=open.checked;warning.hidden=closed.checked;status.textContent='';
+    }
+    choices.onchange=showChoice;showChoice();
+    body.append(choices,field,warning,hint,status);
+    cancel.textContent='ยกเลิก';
+    dialog.querySelector('footer').append(save);
+  }
+
+
   function changeKeyMode(item){
     const restore=item.mode==='tag';
     const title=restore?'กลับไปใช้สิทธิ์เดิม':'ย้ายไปใช้แท็ก';
@@ -2180,7 +2272,8 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
           const tools=node('div','','key-card-actions');
           const edit=action(item.mode==='tag'?'จัดการแท็ก':'แก้สิทธิ์',()=>configure(original),hasScope?'':'primary');
           const check=action('ทดสอบการเชื่อมต่อ',()=>test(original),hasScope?'primary':'');
-          if(hasScope)tools.append(check);tools.append(edit);row.append(tools);
+          if(hasScope)tools.append(check);
+          tools.append(edit,action('ตั้งค่า iframe',()=>configureIframe(original)));row.append(tools);
         }
         const details=node('details','','key-card-details');
         const detailBody=node('div','','key-details-body');
@@ -3289,6 +3382,9 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .workspace-key-dialog [hidden]{display:none!important}
     .workspace-key-dialog :is(h2,strong,small),.tag-key-members,.tag-permission-summary,.tag-key-scope{overflow-wrap:anywhere;min-width:0}
     .key-modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:6px}
+    .workspace-key-dialog .key-iframe-sites{display:grid;gap:5px;margin:14px 0}
+    .key-iframe-sites textarea{width:100%;min-width:0;resize:vertical;box-sizing:border-box;font:inherit;padding:9px;border:1px solid var(--line);border-radius:8px}
+    .workspace-key-dialog .key-note{overflow-wrap:anywhere}
     .workspace-key-dialog .key-check{cursor:pointer;border:1px solid transparent;border-radius:8px;padding:8px}
     .key-check:has(input:checked){color:var(--selection-text);background:var(--selection);border-color:var(--action)}
     .key-source{color:var(--muted);font-size:13px}

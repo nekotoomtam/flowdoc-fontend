@@ -972,7 +972,11 @@ function showCustomerReviewSubmissions(companyId:string,item:TemplateSummary){
         const title=text('strong',details.join(' · '));
         const date=new Date(row.submittedAt);
         const submittedAt=Number.isNaN(date.getTime())?'':new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short'}).format(date);
-        const metadata=text('span',[row.submittedBy,submittedAt].filter(Boolean).join(' · '));
+        const sender=row.submittedKeyId
+          ? ['ระบบ '+row.submittedBy+' ('+row.submittedKeyId.slice(0,8)+')',row.parentOrigin,'งาน '+row.externalJobId]
+          : [row.submittedBy];
+        const metadata=text('span',[...sender,submittedAt].filter(Boolean).join(' · '));
+        if(row.submittedKeyId)metadata.title='รหัสระบบ '+row.submittedKeyId;
         const query=new URLSearchParams({company:companyId,id:row.draftId,submission:row.submissionId,template:item.templateId,view:'preview'});
         const open=text('a','เปิดเพื่อตรวจร่าง');
         open.href='/phase1-editor.html?'+query;

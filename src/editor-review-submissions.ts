@@ -6,6 +6,9 @@ export type ReviewSubmission = {
   status: 'pending_review' | 'reviewed' | 'needs_resubmission' | 'superseded';
   submittedAt: string;
   submittedBy: string;
+  submittedKeyId?: string | null;
+  parentOrigin?: string | null;
+  externalJobId?: string | null;
 };
 
 const statusLabels: Record<ReviewSubmission['status'], string> = {

@@ -2340,7 +2340,7 @@ let reviewStatusLoaded=false, sendingReviewSubmission=false;
 let reviewStatusError='';
 
 function updateReviewSubmissionControls(dirty=isDirty()||!!pendingSave){
-  if(!embedded)return;
+  if(!embedded?.canSubmitReview)return;
   const latest=latestReviewSubmission;
   const currentAlreadySent=latest?.draftRevision===draft.revision&&
     (latest.status==='pending_review'||latest.status==='reviewed');
@@ -2355,7 +2355,7 @@ function updateReviewSubmissionControls(dirty=isDirty()||!!pendingSave){
 }
 
 async function loadReviewSubmission(){
-  if(!embedded||!draft||accessLost)return;
+  if(!embedded?.canSubmitReview||!draft||accessLost)return;
   reviewStatusRequest?.abort();
   const request=new AbortController();
   reviewStatusRequest=request;
@@ -2384,7 +2384,7 @@ async function loadReviewSubmission(){
 }
 
 submitReviewDraft.onclick=async()=>{
-  if(!embedded||submitReviewDraft.disabled)return;
+  if(!embedded?.canSubmitReview||submitReviewDraft.disabled)return;
   if(literalEdit&&!finishPaperLiteral(true))return;
   if(isDirty()||pendingSave)return;
   const draftRevision=draft.revision;
@@ -2408,7 +2408,7 @@ submitReviewDraft.onclick=async()=>{
   finally{sendingReviewSubmission=false;if(!readLost)updateReviewSubmissionControls();}
 };
 retryReviewStatus.onclick=()=>void loadReviewSubmission();
-if(embedded)window.addEventListener('focus',()=>{if(!sendingReviewSubmission)void loadReviewSubmission();});
+if(embedded?.canSubmitReview)window.addEventListener('focus',()=>{if(!sendingReviewSubmission)void loadReviewSubmission();});
 
 function updateDraftHeader(){
   if(!draft||paperOnly||sharedPreview)return;

@@ -1740,6 +1740,78 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     choice.append(input,text);
     return choice;
   }
+  function changeKeyMode(item){
+    const restore=item.mode==='tag';
+    const title=restore?'กลับไปใช้สิทธิ์เดิม':'ย้ายไปใช้แท็ก';
+    const {body,status}=bodyWithStatus();
+    const choices=node('fieldset','','key-choices key-doc-options');
+    body.append(node('strong',shortKey(item)));
+    if(restore){
+      body.append(node('p','จะถอนแท็กที่ผูกกับกุญแจนี้ทั้งหมด แล้วใช้สิทธิ์ที่เก็บไว้ก่อนย้าย เฉพาะโครงที่ยังได้รับอนุญาต'));
+    }else{
+      choices.append(node('legend','เลือกแท็กที่จะใช้แทนสิทธิ์เดิม'));
+      for(const tag of tags)choices.append(checkOption(tag.id,tagName(tag.name),false,
+        tag.allActions.length?'มีผลกับโครงใหม่ด้วย':''));
+      body.append(choices);
+    }
+    body.append(node('p','ใช้กุญแจเดิมได้ ระบบจะปิดสิทธิ์ของเซสชัน Editor เดิมเมื่อเปลี่ยนโหมด','muted'),status);
+    const request=async(payload,preview)=>{
+      const response=await fetch(base+'/'+encodeURIComponent(item.id)+'/migration'+(preview?'/preview':''),{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)
+      });
+      if(!response.ok){
+        const error=await response.json().catch(()=>({}));
+        status.textContent=error?.code==='EDITOR_TRANSITION_REQUIRED'
+          ?'ย้ายไม่ได้ กรุณาให้ผู้ดูแลตั้งค่า iframe ให้รองรับทั้งบัญชีและรหัสงานก่อน'
+          :response.status===409?'สิทธิ์เปลี่ยนแล้ว กรุณาโหลดข้อมูลใหม่แล้วตรวจอีกครั้ง':apiError(response.status);
+        return;
+      }
+      return response.json();
+    };
+    const compare=action('เปรียบเทียบสิทธิ์',lockOperation(status,async()=>{
+      const tagIds=Array.from(choices.querySelectorAll('input:checked'),input=>input.value);
+      if(!restore&&!tagIds.length){status.textContent='เลือกอย่างน้อยหนึ่งแท็ก';return;}
+      const payload={expectedRevision:item.revision,mode:restore?'direct':'tag',tagIds};
+      status.textContent='กำลังเปรียบเทียบสิทธิ์…';
+      const plan=await request(payload,true);
+      if(!plan)return;
+      const summary=node('div','','key-dialog-body');
+      summary.append(node('strong',shortKey(item)),node('p',(restore?'ถอนแท็ก ':'ใช้แท็ก ')+
+        (plan.tags.map(t=>tagName(t.name)).join(' · ')||'ไม่มีแท็ก')));
+      if(!restore&&plan.broad.length)summary.append(node('p','แท็กที่เลือกมีสิทธิ์ครอบคลุมโครงที่เผยแพร่ใหม่ในอนาคตด้วย','key-loss'));
+      if(plan.iframeConfigured)summary.append(node('p',restore
+        ?'เว็บต้นทางต้องกลับไปส่ง externalUserId เพื่อเปิดร่างของบัญชีเดิม ร่างตามรหัสงานจะถูกเก็บแยกไว้'
+        :'เว็บต้นทางต้องส่ง externalJobId แทน externalUserId ร่างของบัญชีเดิมจะถูกเก็บแยกไว้','key-loss'));
+      else summary.append(node('p','ยังไม่ได้ตั้งค่า iframe สำหรับกุญแจนี้','muted'));
+      const accessList=scope=>[...scope.actions.map(a=>actionsById.get(a)??a),
+        ...(scope.iframe?[scope.iframe==='account'?'Editor ตามบัญชี':'Editor ตามรหัสงาน']:[])];
+      for(const doc of plan.documents){
+        const row=node('div','','tag-key-doc');
+        const before=accessList(doc.before),after=accessList(doc.after);
+        const lost=before.filter(a=>!after.includes(a)),gained=after.filter(a=>!before.includes(a));
+        row.append(node('strong',doc.name+' · '+doc.id.slice(0,8)),
+          node('div','ก่อน · '+(before.join(' · ')||'ไม่มีสิทธิ์'),'muted'),
+          node('div','หลัง · '+(after.join(' · ')||'ไม่มีสิทธิ์')));
+        if(gained.length)row.append(node('div','เพิ่ม · '+gained.join(' · ')));
+        if(lost.length)row.append(node('div','เสียสิทธิ์ · '+lost.join(' · '),'key-loss'));
+        if(!gained.length&&!lost.length)row.append(node('small','สิทธิ์เท่าเดิม','muted'));
+        summary.append(row);
+      }
+      if(!plan.documents.some(d=>d.after.actions.length))summary.append(node('p','หลังเปลี่ยนจะไม่มีสิทธิ์เข้าถึงโครงที่เผยแพร่ผ่าน API','key-loss'));
+      status.textContent='';summary.append(status);
+      const confirm=action(restore?'ยืนยันกลับไปใช้สิทธิ์เดิม':'ยืนยันย้ายไปใช้แท็ก',lockOperation(status,async()=>{
+        status.textContent='กำลังบันทึก…';
+        const done=await request({...payload,confirmation:plan.confirmation},false);
+        if(!done)return;
+        close();remember(done.item);
+        feedback.textContent=restore?'กลับไปใช้สิทธิ์เดิมแล้ว':'ย้ายไปใช้แท็กแล้ว สามารถกลับไปใช้สิทธิ์เดิมได้';
+        await load(false);
+      }),'primary');
+      present('เปรียบเทียบสิทธิ์',summary,[action('ยกเลิก',close),action('ย้อนกลับ',()=>{status.textContent='';body.append(status);present(title,body,[action('ยกเลิก',close),compare]);}),confirm],title);
+    }),'primary');
+    present(title,body,[action('ยกเลิก',close),compare]);
+  }
+
   function configure(item){
     const selected=new URLSearchParams(location.search).get('documentId');
     const draft={
@@ -2123,6 +2195,9 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
         if(item.mode!=='tag'&&hasScope&&!isRevoked)detailBody.append(node('p','ใช้สิทธิ์ชุดนี้กับทุกโครงที่แสดง','key-scope-hint'));
         const manage=node('div','','key-card-manage');
         manage.append(details);
+        if(!isRevoked&&tagRevision&&(item.canRestoreDirect||(item.mode!=='tag'&&tags.length))){
+          manage.append(action(item.canRestoreDirect?'กลับไปใช้สิทธิ์เดิม':'ย้ายไปใช้แท็ก',()=>changeKeyMode(original)));
+        }
         if(!isRevoked)manage.append(action('เพิกถอน',()=>revoke(item),'key-remove'));
         card.append(manage);group.append(card);
       }

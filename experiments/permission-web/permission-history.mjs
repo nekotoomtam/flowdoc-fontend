@@ -1,4 +1,5 @@
 const actionNames={
+  'api-key.iframe':'เปลี่ยนเว็บที่ฝัง Editor',
   'company.review-rules':'เปลี่ยนกติกาผู้ตรวจของพื้นที่ทำงาน','tag.assign':'มอบแท็กของพื้นที่','tag.remove':'ถอนแท็กของพื้นที่','tag.create':'สร้างแท็ก','tag.edit':'แก้สิทธิ์ในแท็ก','tag.delete':'ลบแท็ก',
   'team.assign':'มอบแท็กผ่านทีม','team.remove':'ถอนแท็กผ่านทีม','team-tag.edit':'แก้สิทธิ์ในแท็กทีม',
   'invitation.create':'เชิญสมาชิกเข้าพื้นที่ทำงาน','invitation.accept':'ตอบรับคำเชิญ','invitation.cancel':'ยกเลิกคำเชิญ',
@@ -11,6 +12,7 @@ function element(tag,text){
 function factsTitle(row){
   const capability=permissions[row.capability]||row.capability;
   switch(row.kind){
+    case 'iframeOrigins':return row.value==='open'?'แบบเปิด · ระบุเว็บเมื่อขอลิงก์':'แบบปิด · '+(row.origins.join(' · ')||'ไม่อนุญาตเว็บไซต์');
     case 'independentReview':return row.value?'ผู้ตรวจต้องเป็นคนละคนกับผู้ร่วมแก้ร่าง':'ผู้ร่วมแก้ร่างตรวจเองได้';
     case 'member':return row.value==='pending'?'คำเชิญเข้าพื้นที่ทำงาน':'สมาชิกพื้นที่';
     case 'assignment':return row.value==='direct'?'สมาชิกถือแท็กของพื้นที่':'สมาชิกถือแท็กทีม';
@@ -45,7 +47,7 @@ export async function showHistory(content,base){
   for(const {id,name} of docs)doc.add(new Option(name,id));
   function actionRow(event){
     const row=element('details'),summary=element('summary'),action=actionNames[event.action]||event.action;
-    const target=[event.subject.login,event.subject.tag,event.subject.issuer].filter(Boolean).join(' · ');
+    const target=[event.subject.keyName,event.subject.login,event.subject.tag,event.subject.issuer].filter(Boolean).join(' · ');
     const docName=event.action==='review-policy'?event.subject.documents[0]?.name:null;
     summary.append(element('strong',action+' · '+(docName||target||event.actor)),
       element('small',new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'medium'}).format(new Date(event.changedAt))+' · โดย '+event.actor));

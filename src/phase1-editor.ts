@@ -1333,7 +1333,9 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const measuredBody=imported && !item.ref.band && !item.format && item.id===imported.tableId;
       // A CSS table height is a minimum. Grow with content, never pad every repeated row.
       if(measuredBody)table.style.height=unit(imported.heightPt);
-      if(draft.tableMeasurement && !(ending&&item.parent?.parent===ending) && !measuredBody && !(imported && item.ref.band==='header')){
+      // A measurement label in normal flow displaces the fixed form's footer grid.
+      const measuredBand=imported&&(item.ref.band==='header'||(imported.formLines&&item.ref.band==='footer'));
+      if(draft.tableMeasurement && !(ending&&item.parent?.parent===ending) && !measuredBody && !measuredBand){
         const size=element('span');
         size.className='structure-table-height';size.dataset.tableHeightRef=refKey(item.ref);
         block.append(size);

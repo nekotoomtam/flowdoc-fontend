@@ -1635,14 +1635,14 @@ body.paper-authoring #paper [data-paper-literal-edit]{
 
 /* A field name can be much wider than its imported value. Keep the full
    token selectable while allowing ordinary text to wrap in the same row. */
-#paper :is(tr[data-imported-record],[data-imported-form] .definition-band) .tree-paper-line .word-field{
+#paper :is(tr[data-imported-record],[data-imported-form] :is(.definition-band,[data-import-ending])) .tree-paper-line .word-field{
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;
 }
 /* Empty paragraphs between fields carry measured spacing too. */
-#paper :is(tr[data-imported-record],[data-imported-form] .definition-band) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror){
+#paper :is(tr[data-imported-record],[data-imported-form] :is(.definition-band,[data-import-ending])) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror){
   min-height:0;
 }
-#paper :is(tr[data-imported-record],[data-imported-form] .definition-band) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror):has(.word-field:only-child){
+#paper :is(tr[data-imported-record],[data-imported-form] :is(.definition-band,[data-import-ending])) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror):has(.word-field:only-child){
   padding:0;
 }
 

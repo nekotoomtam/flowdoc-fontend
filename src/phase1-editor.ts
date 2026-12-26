@@ -407,7 +407,7 @@ function afterPaint(name: string, started: number, detail?: unknown, firstFrame?
 }
 function inlineText(inline:Inline){
   if(inline.type==='field-ref')return '{{'+inline.key+'}}';
-  if(inline.type==='system-page-field')return '{{'+(inline.field==='total'?'จำนวนหน้า':'เลขหน้า')+'}}';
+  if(inline.type==='system-page-field')return '{{'+(inline.field==='sectionTotal'?'รวมในส่วน':inline.field==='total'?'จำนวนหน้า':'เลขหน้า')+'}}';
   if(inline.type==='line-break')return 'ขึ้นบรรทัดใหม่';
   return inline.text||kinds[inline.type]||inline.type;
 }

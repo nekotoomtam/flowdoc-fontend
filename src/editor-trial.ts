@@ -185,7 +185,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     const controls=new Map<string,Control>();
     const computedInputs=new Map<string,'quantity'|'unit'>();
     for(const field of Object.values(schema.fields)){
-      if(!field.computed)continue;
+      if(!field.computed||field.computed.calculation==='packageTotalInWords')continue;
       computedInputs.set(field.computed.inputs.quantity,'quantity');
       computedInputs.set(field.computed.inputs.unit,'unit');
     }

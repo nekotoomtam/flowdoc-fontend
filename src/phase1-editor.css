@@ -1626,3 +1626,9 @@ body.paper-authoring #paper [data-paper-literal-edit]{
 #paper .definition-area[data-import-ending]{margin-bottom:0;position:relative}
 #paper [data-import-ending]>.area-picker{position:absolute;bottom:100%;left:0;z-index:2}
 #paper [data-import-ending]:not(:hover)>.area-picker:not(:focus-visible){opacity:0;pointer-events:none}
+
+/* Compact native page fields occupy one measured line in an imported band. */
+#paper [data-imported-table] .definition-text:has(> [data-kind="system-page-field"]) :is(.definition-inline,.tag-slot){
+  vertical-align:top;line-height:inherit;height:1em;min-height:0;margin-block:0;
+}
+#paper [data-imported-table] .definition-text:has(> [data-kind="system-page-field"]){height:1lh;white-space:nowrap}

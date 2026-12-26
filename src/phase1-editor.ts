@@ -63,7 +63,7 @@ import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, H
 
 type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;detailRowId?:string;columnCount?:number;recordRows?:string[];frames?:number[][];formLines?:number[][];filledGrid?:boolean;illustrated?:boolean;heightPt:number;recordGapPt?:number;endingId?:string;closingGapPt?:number;overlapPt?:number};
 type ImportedBackground={png:string;box:[number,number,number,number]};
-type Draft = {importBackgrounds?:Record<string,ImportedBackground>;importedTables?:ImportedTableSize[];fontReadiness?:FontReadiness;sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
+type Draft = {templateImageKeys?:Record<string,string>;importBackgrounds?:Record<string,ImportedBackground>;importedTables?:ImportedTableSize[];fontReadiness?:FontReadiness;sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;sectionRef:{current:Section;canEditContent:()=>boolean};format?:Format;children:Outline[];parent?:Outline;rowIndex?:number;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
 type DrawPage = {
@@ -1213,7 +1213,8 @@ function releasePaperSubtree(item:Outline){
 }
 // Imported images belong to the temporary sample. Keep the editable image node intact.
 function paintImportedImage(control:HTMLElement){
-  const id=draft.importSample?.data?.[control.dataset.importImageKey!];
+  const key=control.dataset.importImageKey!;
+  const id=draft.importSample?.data?.[key]??draft.templateImageKeys?.[key];
   const bytes=typeof id==='string'?draft.importImages?.[id]:undefined;
   control.querySelector('img')?.remove();
   if(!bytes||!(/^(iVBORw0KGgo|\/9j\/)/.test(bytes)))return;
@@ -1247,9 +1248,16 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   const imported=sheetTables?.[0];
   if(imported)sheet.dataset.importedTable=imported.tableId;
   if(imported?.formLines)sheet.dataset.importedForm='';
-  const ending=!formatWorkspace&&imported?.endingId?root.children.find((item,index)=>item.id===imported.endingId&&
+  // A saved image in a single closing format is visible even without import measurements.
+  const containsImage=(item:Outline):boolean=>{
+    const source=item.node?.props?.source;
+    return item.type==='image'&&source?.scope==='global'||
+      item.children.some(containsImage);
+  };
+  const ending=formatWorkspace?undefined:root.children.find((item,index)=>
     item.type==='area'&&item.children.length===1&&item.node?.props?.verticalAlign==='bottom'&&
-    root.children[index-1]?.id===imported.tableId):undefined;
+    (imported?.endingId?item.id===imported.endingId&&root.children[index-1]?.id===imported.tableId:
+      root.children[index-1]?.type==='table'&&containsImage(item)));
   const overlap=ending?imported?.overlapPt??0:0;
   const ruledEnding=ending&&imported&&hasTableEnding(root.sectionRef.current,imported.tableId)&&
     !source.fragment?.nodes[imported.tableId]?.props?.extendVerticalBordersToBodyEnd&&
@@ -1703,7 +1711,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');
       icon.innerHTML='<path d="M3 4h18v16H3z M4 18l6-7 3 3 3-4 4 6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="16" cy="8" r="1.5" fill="currentColor"/>';
       image.append(icon);
-      if(imported&&props?.source?.scope==='global'){
+      if(props?.source?.scope==='global'){
         image.dataset.importImageKey=props.source.key;
         paintImportedImage(image);
       }
@@ -6515,7 +6523,7 @@ async function saveStructure(returnAfterSave?:TrialReturn){
       ...(result.value.docKey?{docKey:result.value.docKey}:{})}:savedDefinition;
     await readSectionBackgrounds().catch(()=>{sectionBackgroundEnabled=false;sectionBackgrounds={};});
     if(readLost)return;
-    showDraft({...result.value,definition,importedTables:result.value.importedTables??draft.importedTables,excelPreview:result.value.excelPreview??draft.excelPreview,importSample:draft.importSample,importImages:draft.importImages,importBackgrounds:draft.importBackgrounds},keep);
+    showDraft({...result.value,definition,importedTables:result.value.importedTables??draft.importedTables,excelPreview:result.value.excelPreview??draft.excelPreview,templateImageKeys:draft.templateImageKeys,importSample:draft.importSample,importImages:draft.importImages,importBackgrounds:draft.importBackgrounds},keep);
     if(embedded)void loadReviewSubmission();
     if(showingPreview)openPreview();
     status.textContent=newer?'ยืนยันการบันทึกครั้งก่อนแล้ว · ยังมีการแก้ไขใหม่ที่ต้องบันทึก':'บันทึกร่างแล้ว · ครั้งที่ '+draft.revision;
@@ -6911,7 +6919,13 @@ async function load(forPreview=false) {
     });
     const sample=company&&!submissionId&&data.excelPreview?fetch(endpoint+'/temporary-data',{cache:'no-store',signal:AbortSignal.timeout(8000)})
       .then(async response=>{if(response.ok){
-        const values=await response.json();draft.importSample=values.importSample;draft.importImages=values.importImages;draft.importBackgrounds=values.importBackgrounds;refreshImportedImages();
+        const values=await response.json();
+        const assets=values.templateAssets;
+        draft.templateImageKeys=assets?.keys;
+        draft.importSample=values.importSample;
+        draft.importImages=assets?.images??values.importImages;
+        draft.importBackgrounds=assets?.backgrounds??values.importBackgrounds;
+        refreshImportedImages();
       }}).catch(()=>{status.textContent='โหลดข้อมูลตัวอย่างไม่ได้ ยังแก้โครงได้';}):undefined;
     if(data.importSourcePages)q<HTMLDetailsElement>('variable-panel').open=true;
     try{await Promise.all([backgrounds,sample]);}
@@ -9197,7 +9211,8 @@ function openPreview(){
         else await loadPreview(snapshot,current,usable,structure,fields);
       }
     }
-  },(key,label)=>{void locateFormField(key,label);},sample?{data:sample.data,sections:hasRecords?[records[recordIndex]]:records,images:recoveryTrial?.images??draft.importImages}:undefined,
+  },(key,label)=>{void locateFormField(key,label);},sample?{data:sample.data,sections:hasRecords?[records[recordIndex]]:records,images:recoveryTrial?.images??draft.importImages}:
+    draft.templateImageKeys?{data:draft.templateImageKeys,images:draft.importImages}:undefined,
   ()=>workerActive?24:80,setWaitingPaperField,retained);
 }
 let previewIssueRequest:AbortController|undefined;

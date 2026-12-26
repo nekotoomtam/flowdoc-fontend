@@ -382,3 +382,7 @@ body>.topbar .brand{font:700 19px/1.3 system-ui}
 @media(max-width:800px), (hover:none) and (pointer:coarse){
   .library-gallery [data-desktop-build]{display:none!important}
 }
+
+#import-pdf-assets{margin:10px 0;padding:8px 12px;border:1px solid #ccd6ed;border-radius:8px}
+#import-pdf-assets label,#import-pdf-assets small{display:block;margin:4px 0}
+#import-pdf-assets input{width:auto;vertical-align:middle}

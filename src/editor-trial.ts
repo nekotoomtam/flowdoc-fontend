@@ -61,7 +61,7 @@ async function fileBytes(file:File){
   for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
   return btoa(binary);
 }
-export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string,waitingOnForm?:boolean)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],pendingTail:()=>TrialTailEdit|undefined)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections:ImportedRecord[];images?:ImportImages},inputDelay=()=>80,onInvalid=()=>{},retained?:RetainedTrial){
+export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string,waitingOnForm?:boolean)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],pendingTail:()=>TrialTailEdit|undefined)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections?:ImportedRecord[];images?:ImportImages},inputDelay=()=>80,onInvalid=()=>{},retained?:RetainedTrial){
   const fieldName=paperFieldNames(definition);
   const error=node('p');error.className='trial-error';error.setAttribute('role','alert');
   let editVersion=0,structureVersion=0,bindings=new Map<string,HTMLTextAreaElement>(),running=false;
@@ -410,7 +410,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     for(const section of definition.sections){
       if(!uses.some(use=>use.section===section))uses.push({section});
     }
-  }else if(initial){
+  }else if(initial?.sections){
     for(const seed of initial.sections){
       const section=definition.sections.find(item=>item.sectionKey===seed.sectionKey);
       if(!section)throw Error('ไม่พบ Section ของรายการในโครง');

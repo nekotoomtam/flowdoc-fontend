@@ -91,6 +91,8 @@ export function setupPdfImportDialog() {
   const status = dialog.querySelector<HTMLElement>('#import-pdf-status')!;
   const quote = dialog.querySelector<HTMLElement>('#import-pdf-quote')!;
   const fileName = dialog.querySelector('#import-pdf-name')!;
+  const keepImages = dialog.querySelector<HTMLInputElement>('#import-pdf-images')!;
+  const keepBackground = dialog.querySelector<HTMLInputElement>('#import-pdf-background')!;
   const pages = dialog.querySelector<HTMLInputElement>('#import-pdf-pages')!;
   const pageError = dialog.querySelector<HTMLElement>('#import-pdf-page-error')!;
   const pageCount = dialog.querySelector('#import-pdf-page-count')!;
@@ -249,6 +251,7 @@ export function setupPdfImportDialog() {
       return;
     }
 
+    keepImages.checked = keepBackground.checked = false;
     status.textContent = 'กำลังนับหน้า PDF…';
     const controller = new AbortController();
     fileSession = controller;
@@ -331,7 +334,9 @@ export function setupPdfImportDialog() {
       for (let page = start; page <= end; page++) selected.push(page);
     }
     const pageKey = selected.join(',');
-    if (request?.pages !== pageKey) request = {pages: pageKey, id: crypto.randomUUID()};
+    const assets = layoutReview ? [keepImages.checked?'images':'',keepBackground.checked?'background':''].filter(Boolean).join(',') : '';
+    const requestKey = pageKey + '|' + assets;
+    if (request?.pages !== requestKey) request = {pages: requestKey, id: crypto.randomUUID()};
     let needsReview = false;
     creating = true;progress.hidden=false;selection.hidden=true;phase(0);delete status.dataset.error;
     choose.disabled = true;
@@ -386,7 +391,7 @@ export function setupPdfImportDialog() {
         activity.hidden=false;renderActivity();
         const ticker=window.setInterval(renderActivity,1000);
         try{
-        let response = await fetch(endpoint, {method:'POST',headers:{'Content-Type':'application/pdf','X-Selected-Pages':pageKey},body:uploadFile});
+        let response = await fetch(endpoint, {method:'POST',headers:{'Content-Type':'application/pdf','X-Selected-Pages':pageKey,...(assets?{'X-Keep-Pdf-Assets':assets}:{})},body:uploadFile});
         for (;;) {
           const result = await response.json().catch(() => {throw Error(INVALID_IMPORT_STATUS);});
           if (!result || typeof result !== 'object' || Array.isArray(result)) throw Error(INVALID_IMPORT_STATUS);
@@ -520,6 +525,7 @@ export function setupPdfImportDialog() {
     draftBase=companyBase?companyBase+'/drafts':'/api/editor-phase1/drafts';
     liveImport=selected?canImport:labLiveImport;
     layoutReview=Boolean(selected&&canImport&&mode==='layout-review');
+    dialog.querySelector<HTMLElement>('#import-pdf-assets')!.hidden=!layoutReview;
     open.hidden=Boolean(selected&&!canImport);
     if(liveImport){
       confirm.textContent=startButtonLabel();

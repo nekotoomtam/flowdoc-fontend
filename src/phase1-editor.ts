@@ -61,7 +61,7 @@ import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructur
 import {frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
-type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;detailRowId?:string;columnCount?:number;recordRows?:string[];frames?:number[][];formLines?:number[][];filledGrid?:boolean;heightPt:number;recordGapPt?:number;endingId?:string;closingGapPt?:number;overlapPt?:number};
+type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;detailRowId?:string;columnCount?:number;recordRows?:string[];frames?:number[][];formLines?:number[][];filledGrid?:boolean;illustrated?:boolean;heightPt:number;recordGapPt?:number;endingId?:string;closingGapPt?:number;overlapPt?:number};
 type ImportedBackground={png:string;box:[number,number,number,number]};
 type Draft = {importBackgrounds?:Record<string,ImportedBackground>;importedTables?:ImportedTableSize[];fontReadiness?:FontReadiness;sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;sectionRef:{current:Section;canEditContent:()=>boolean};format?:Format;children:Outline[];parent?:Outline;rowIndex?:number;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
@@ -1599,7 +1599,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const style=draft.definition.styles[props?.textStyleId??''] as {fontSize?:Length;lineHeightPt?:number;fontWeight?:string;font?:{weight?:number}}|undefined;
       const release=(style as FamilyStyle|undefined)?.font?.releaseId;
       if(release)block.style.fontFamily='var(--release-'+CSS.escape(release)+', inherit)';
-      else if(imported?.formLines&&style?.fontWeight==='bold'&&!style.font)
+      else if((imported?.formLines||imported?.illustrated)&&style?.fontWeight==='bold'&&!style.font)
         block.style.fontFamily='ImportedFormBold,FlowDocLab,sans-serif';
       for(const [key,s] of Object.entries(draft.definition.styles)){
         const id=(s as FamilyStyle).font?.releaseId;

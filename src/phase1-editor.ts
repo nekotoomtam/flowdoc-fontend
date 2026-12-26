@@ -1413,6 +1413,11 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
             if(paperAuthoring&&ownsGuide&&!hasBorder(edge))guideEdges.push(side);
             const padding=cellProps?.padding?.[side];
             let inset=padding?points(padding):defaultCellPadding;
+            // Imported padding runs from stroke center to content. Collapsed
+            // HTML cells already include half the shared stroke on each side.
+            if(measuredBody&&imported.filledGrid&&padding&&hasBorder(edge)&&(side==='top'||side==='bottom')){
+              inset=Math.max(0,inset-points(edgeWidth(edge))/2);
+            }
             if(measuredBody&&headers===1&&imported.recordGapPt){
               if(index===0&&side==='bottom')inset=Math.max(0,inset-imported.recordGapPt);
               if(index===1&&side==='top'&&row.id===imported.rowId)inset+=imported.recordGapPt;

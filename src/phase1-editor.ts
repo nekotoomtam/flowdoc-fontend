@@ -60,7 +60,7 @@ import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructur
 import {frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
-type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;detailRowId?:string;columnCount?:number;recordRows?:string[];frames?:number[][];heightPt:number;recordGapPt?:number;endingId?:string;closingGapPt?:number;overlapPt?:number};
+type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;detailRowId?:string;columnCount?:number;recordRows?:string[];frames?:number[][];formLines?:number[][];heightPt:number;recordGapPt?:number;endingId?:string;closingGapPt?:number;overlapPt?:number};
 type ImportedBackground={png:string;box:[number,number,number,number]};
 type Draft = {importBackgrounds?:Record<string,ImportedBackground>;importedTables?:ImportedTableSize[];fontReadiness?:FontReadiness;sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;sectionRef:{current:Section;canEditContent:()=>boolean};format?:Format;children:Outline[];parent?:Outline;rowIndex?:number;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
@@ -1231,6 +1231,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     return source.repeats?.some(rule=>rule.tableId===size.tableId&&rule.rowTemplateId===size.rowId);
   });
   if(imported)sheet.dataset.importedTable=imported.tableId;
+  if(imported?.formLines)sheet.dataset.importedForm='';
   const ending=!formatWorkspace&&imported?.endingId?root.children.find((item,index)=>item.id===imported.endingId&&
     item.type==='area'&&item.children.length===1&&item.node?.props?.verticalAlign==='bottom'&&
     root.children[index-1]?.id===imported.tableId):undefined;
@@ -1364,7 +1365,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         const row=rows[index];
         const ordinal=(paged?.page.start??0)+index+1;
         const tr=element('tr');tr.dataset.authoredRow=String(ordinal);
-        if(measuredBody&&(imported.detailRowId||imported.recordRows)&&index>=headers)tr.dataset.importedRecord='';
+        if(measuredBody&&(imported.detailRowId||imported.recordRows||imported.formLines)&&index>=headers)tr.dataset.importedRecord='';
         if(measuredBody&&index<headers){
           // Give surplus height to the body, keeping the header at its intrinsic height.
           tr.style.height='1px';
@@ -1621,7 +1622,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           if(part.type==='field-ref'){
             control.classList.add('definition-token');
             control.textContent=tagLabel(part);
-            if(imported?.detailRowId||imported?.recordRows)control.title=control.textContent;
+            if(imported?.detailRowId||imported?.recordRows||imported?.formLines)control.title=control.textContent;
           }
           if(registerControl)paperNodes.set(part,control);
           paragraph.append(span);
@@ -1970,12 +1971,16 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     }
     registerControl=index===0;
     page.append(...bands.map(bandSlot));
-    if(index===0&&!formatWorkspace&&imported?.frames?.length&&bands.some(item=>item.ref.band==='header')){
+    if(index===0&&!formatWorkspace&&(imported?.frames?.length||imported?.formLines?.length)&&bands.some(item=>item.ref.band==='header')){
       const layer=svg('svg',{'data-import-frames':'','aria-hidden':'true',viewBox:'0 0 '+width+' '+height});
       Object.assign(layer.style,{position:'absolute',top:'0',left:'0',width:unit(width),height:unit(height),
         pointerEvents:'none',fill:'none'});
-      for(const [x,y,right,bottom,weight,r,g,b] of imported.frames){
+      for(const [x,y,right,bottom,weight,r,g,b] of imported.frames??[]){
         layer.append(svg('rect',{x,y,width:right-x,height:bottom-y,stroke:'rgb('+r+','+g+','+b+')','stroke-width':weight}));
+      }
+      for(const [x1,y1,x2,y2,weight,r,g,b,...dash] of imported.formLines??[]){
+        layer.append(svg('line',{x1,y1,x2,y2,stroke:'rgb('+r+','+g+','+b+')','stroke-width':weight,
+          ...(dash.length?{'stroke-dasharray':dash.join(' ')}:{})}));
       }
       page.append(layer);
     }

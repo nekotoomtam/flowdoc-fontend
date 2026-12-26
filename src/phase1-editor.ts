@@ -60,7 +60,7 @@ import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructur
 import {frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
-type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;heightPt:number;recordGapPt?:number;endingId?:string;overlapPt?:number};
+type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;detailRowId?:string;heightPt:number;recordGapPt?:number;endingId?:string;overlapPt?:number};
 type Draft = {importedTables?:ImportedTableSize[];fontReadiness?:FontReadiness;sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;sectionRef:{current:Section;canEditContent:()=>boolean};format?:Format;children:Outline[];parent?:Outline;rowIndex?:number;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
@@ -1209,9 +1209,15 @@ function refreshImportedImages(){
 function drawSectionPaper(root: Outline, preferred?: Format) {
   const sheet=element('div');sheet.className='definition-sheet';sheet.dataset.sectionId=root.id;
   const source=root.sectionRef.current.source;
-  const imported=draft.importedTables?.find(size=>size.sectionId===root.sectionRef.current.id&&
-    source.fragment?.rootIds.includes(size.tableId)&&source.repeats?.some(rule=>
-      rule.tableId===size.tableId&&rule.rowTemplateId===size.rowId));
+  const imported=draft.importedTables?.find(size=>{
+    if(size.sectionId!==root.sectionRef.current.id||!source.fragment?.rootIds.includes(size.tableId))return false;
+    if(size.detailRowId){
+      const table=source.fragment.nodes[size.tableId];
+      return table?.type==='table'&&table.rowIds?.length===3&&table.rowIds[1]===size.rowId&&
+        table.rowIds[2]===size.detailRowId&&table.columns?.length===5&&table.props?.headerRowCount===1;
+    }
+    return source.repeats?.some(rule=>rule.tableId===size.tableId&&rule.rowTemplateId===size.rowId);
+  });
   if(imported)sheet.dataset.importedTable=imported.tableId;
   const ending=!formatWorkspace&&imported?.endingId?root.children.find((item,index)=>item.id===imported.endingId&&
     item.type==='area'&&item.children.length===1&&item.node?.props?.verticalAlign==='bottom'&&

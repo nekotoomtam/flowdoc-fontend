@@ -1576,6 +1576,8 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const style=draft.definition.styles[props?.textStyleId??''] as {fontSize?:Length;lineHeightPt?:number;fontWeight?:string;font?:{weight?:number}}|undefined;
       const release=(style as FamilyStyle|undefined)?.font?.releaseId;
       if(release)block.style.fontFamily='var(--release-'+CSS.escape(release)+', inherit)';
+      else if(imported?.formLines&&style?.fontWeight==='bold'&&!style.font)
+        block.style.fontFamily='ImportedFormBold,FlowDocLab,sans-serif';
       for(const [key,s] of Object.entries(draft.definition.styles)){
         const id=(s as FamilyStyle).font?.releaseId;
         if(id)block.style.setProperty('--inline-family-'+CSS.escape(key),'var(--release-'+CSS.escape(id)+', inherit)');

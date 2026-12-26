@@ -1645,3 +1645,6 @@ body.paper-authoring #paper [data-paper-literal-edit]{
 #paper :is(tr[data-imported-record],[data-imported-form] .definition-band) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror):has(.word-field:only-child){
   padding:0;
 }
+
+/* Match the PDF face instead of synthesizing bold from the regular editor font. */
+@font-face{font-family:ImportedFormBold;src:url('/assets/preview-sarabun-bold.ttf') format('truetype');font-weight:700}

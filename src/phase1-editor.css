@@ -1616,3 +1616,6 @@ body.paper-authoring #paper [data-paper-literal-edit]{
 #paper-find output{margin-right:auto;color:var(--selection-text);font-size:14px}
 #paper-find small{display:block;color:var(--muted);margin-top:12px}
 @media(max-width:1380px){#paper-find-open span{display:none}}
+
+/* Imported PDF bands and headings carry measured line heights. Keep their grid free of the generic 1.4em floor. */
+#paper .definition-sheet[data-imported-table] :is(.definition-band-header,tr[data-imported-heading]) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror){min-height:0}

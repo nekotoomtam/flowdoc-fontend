@@ -60,7 +60,8 @@ import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructur
 import {frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
-type Draft = {fontReadiness?:FontReadiness;sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
+type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;heightPt:number;recordGapPt?:number};
+type Draft = {importedTables?:ImportedTableSize[];fontReadiness?:FontReadiness;sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;sectionRef:{current:Section;canEditContent:()=>boolean};format?:Format;children:Outline[];parent?:Outline;rowIndex?:number;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
 type DrawPage = {
@@ -1192,6 +1193,11 @@ function releasePaperSubtree(item:Outline){
 }
 function drawSectionPaper(root: Outline, preferred?: Format) {
   const sheet=element('div');sheet.className='definition-sheet';sheet.dataset.sectionId=root.id;
+  const source=root.sectionRef.current.source;
+  const imported=draft.importedTables?.find(size=>size.sectionId===root.sectionRef.current.id&&
+    source.fragment?.rootIds.includes(size.tableId)&&source.repeats?.some(rule=>
+      rule.tableId===size.tableId&&rule.rowTemplateId===size.rowId));
+  if(imported)sheet.dataset.importedTable=imported.tableId;
   setSheetBackground(sheet,root.sectionRef.current.id);
   const switcher=element('div');switcher.className='definition-section-tools structure-tools';
   const layout=draft.definition.pageLayouts?.[root.sectionRef.current.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
@@ -1273,7 +1279,10 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       tableHandle.title='เลือกตาราง '+tableNumber;
       tableHandle.setAttribute('aria-label',tableHandle.title);
       block.classList.add('definition-table');
-      if(draft.tableMeasurement){
+      const measuredBody=imported && !item.ref.band && !item.format && item.id===imported.tableId;
+      // A CSS table height is a minimum. Grow with content, never pad every repeated row.
+      if(measuredBody)table.style.height=unit(imported.heightPt);
+      if(draft.tableMeasurement && !measuredBody && !(imported && item.ref.band==='header')){
         const size=element('span');
         size.className='structure-table-height';size.dataset.tableHeightRef=refKey(item.ref);
         block.append(size);
@@ -1305,6 +1314,11 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         const row=rows[index];
         const ordinal=(paged?.page.start??0)+index+1;
         const tr=element('tr');tr.dataset.authoredRow=String(ordinal);
+        if(measuredBody&&index<headers){
+          // Give surplus height to the body, keeping the header at its intrinsic height.
+          tr.style.height='1px';
+          tr.dataset.importedHeading='';
+        }
         const rowButton=choose(row,row.label,'definition-marker definition-row');
         tr.dataset.rowRef=refKey(row.ref);
         rowButton.setAttribute('aria-label','เลือกแถว '+ordinal);
@@ -1344,7 +1358,12 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
             const ownsGuide=edge===side?!guideOutline:side==='right'||side==='bottom';
             if(paperAuthoring&&ownsGuide&&!hasBorder(edge))guideEdges.push(side);
             const padding=cellProps?.padding?.[side];
-            td.style.setProperty('padding-'+side,padding?length(padding):unit(defaultCellPadding));
+            let inset=padding?points(padding):defaultCellPadding;
+            if(measuredBody&&headers===1&&imported.recordGapPt){
+              if(index===0&&side==='bottom')inset=Math.max(0,inset-imported.recordGapPt);
+              if(index===1&&side==='top'&&row.id===imported.rowId)inset+=imported.recordGapPt;
+            }
+            td.style.setProperty('padding-'+side,unit(inset));
           }
           if(guideEdges.length)td.dataset.guideEdges=guideEdges.join(' ');
           const cellControl=choose(cell,cell.label,'definition-cell-control');

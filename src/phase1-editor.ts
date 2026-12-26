@@ -61,7 +61,8 @@ import {frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,l
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
 type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;detailRowId?:string;columnCount?:number;recordRows?:string[];frames?:number[][];heightPt:number;recordGapPt?:number;endingId?:string;closingGapPt?:number;overlapPt?:number};
-type Draft = {importedTables?:ImportedTableSize[];fontReadiness?:FontReadiness;sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
+type ImportedBackground={png:string;box:[number,number,number,number]};
+type Draft = {importBackgrounds?:Record<string,ImportedBackground>;importedTables?:ImportedTableSize[];fontReadiness?:FontReadiness;sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;sectionRef:{current:Section;canEditContent:()=>boolean};format?:Format;children:Outline[];parent?:Outline;rowIndex?:number;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
 type DrawPage = {
@@ -308,12 +309,17 @@ let sectionBackgroundEnabled=false,sectionPublicationEnabled=false;
 const sectionBackgroundUrl=(key='')=>endpoint+'/section-backgrounds'+(key?'/'+encodeURIComponent(key):'');
 function sectionBackgroundImage(id:string|undefined){
   const setting=id&&sectionBackgrounds[id];
-  return setting?sectionBackgroundUrl(setting.sha256):undefined;
+  if(setting)return sectionBackgroundUrl(setting.sha256);
+  const source=id?draft.importBackgrounds?.[id]:undefined;
+  return source?'data:image/png;base64,'+source.png:undefined;
 }
 function setSheetBackground(sheet:HTMLElement,id:string|undefined){
   const background=sectionBackgroundImage(id);
   sheet.style.backgroundImage=background?'url("'+background+'")':'';
-  sheet.style.backgroundSize=background?'100% 100%':'';
+  const box=id&&!sectionBackgrounds[id]?draft.importBackgrounds?.[id]?.box:undefined;
+  sheet.style.backgroundRepeat=box?'no-repeat':'';
+  sheet.style.backgroundPosition=box?unit(box[0])+' '+unit(box[1]):'';
+  sheet.style.backgroundSize=box?unit(box[2]-box[0])+' '+unit(box[3]-box[1]):background?'100% 100%':'';
 }
 function updateSheetBackgrounds(){
   for(const [outline,section] of sectionSheets){
@@ -1203,6 +1209,7 @@ function paintImportedImage(control:HTMLElement){
   control.append(img);
 }
 function refreshImportedImages(){
+  updateSheetBackgrounds();
   q('paper').querySelectorAll<HTMLElement>('[data-import-image-key]').forEach(paintImportedImage);
 }
 
@@ -6449,7 +6456,7 @@ async function saveStructure(returnAfterSave?:TrialReturn){
       ...(result.value.docKey?{docKey:result.value.docKey}:{})}:savedDefinition;
     await readSectionBackgrounds().catch(()=>{sectionBackgroundEnabled=false;sectionBackgrounds={};});
     if(readLost)return;
-    showDraft({...result.value,definition,excelPreview:result.value.excelPreview??draft.excelPreview,importSample:draft.importSample,importImages:draft.importImages},keep);
+    showDraft({...result.value,definition,excelPreview:result.value.excelPreview??draft.excelPreview,importSample:draft.importSample,importImages:draft.importImages,importBackgrounds:draft.importBackgrounds},keep);
     if(embedded)void loadReviewSubmission();
     if(showingPreview)openPreview();
     status.textContent=newer?'ยืนยันการบันทึกครั้งก่อนแล้ว · ยังมีการแก้ไขใหม่ที่ต้องบันทึก':'บันทึกร่างแล้ว · ครั้งที่ '+draft.revision;
@@ -6845,7 +6852,7 @@ async function load(forPreview=false) {
     });
     const sample=company&&!submissionId&&data.excelPreview?fetch(endpoint+'/temporary-data',{cache:'no-store',signal:AbortSignal.timeout(8000)})
       .then(async response=>{if(response.ok){
-        const values=await response.json();draft.importSample=values.importSample;draft.importImages=values.importImages;refreshImportedImages();
+        const values=await response.json();draft.importSample=values.importSample;draft.importImages=values.importImages;draft.importBackgrounds=values.importBackgrounds;refreshImportedImages();
       }}).catch(()=>{status.textContent='โหลดข้อมูลตัวอย่างไม่ได้ ยังแก้โครงได้';}):undefined;
     if(data.importSourcePages)q<HTMLDetailsElement>('variable-panel').open=true;
     try{await Promise.all([backgrounds,sample]);}
@@ -7429,7 +7436,11 @@ function showPage(page:DrawPage,index:number) {
     canvasInk.get(surface)?.();
   }else{
     sheet.append(svg('rect',{width:page.widthPt,height:page.heightPt,fill:color(page.backgroundColor)}));
-    if(background)sheet.append(svg('image',{href:background,width:page.widthPt,height:page.heightPt,preserveAspectRatio:'none','data-section-background':page.sectionDefinitionId!}));
+    if(background){
+      const id=page.sectionDefinitionId!;
+      const [x,y,r,b]=(!sectionBackgrounds[id]&&draft.importBackgrounds?.[id]?.box)||[0,0,page.widthPt,page.heightPt];
+      sheet.append(svg('image',{href:background,x,y,width:r-x,height:b-y,preserveAspectRatio:'none','data-section-background':id}));
+    }
     for(const f of page.fills??[])sheet.append(svg('rect',{x:f.xPt,y:f.yPt,width:f.widthPt,height:f.heightPt,fill:color(f.color)}));
     paintBorders(sheet,page);
     if(!background&&page.glyphs&&!(page.sampleImages??[]).some(image=>image.resourceId)&&page.lines.every(line=>line.glyphUses)){
@@ -9018,7 +9029,7 @@ clearExcelDialog.addEventListener('close',async()=>{
       const res=await fetch(endpoint+'/temporary-data',{method:'DELETE'});
       if(!res.ok)throw Error('temporary_data_clear_failed');
     }
-    delete draft.importSample;delete draft.importImages;refreshImportedImages();cancelPreview();trialDefinition=undefined;recordIndex=0;pageIndex=0;openPreview();
+    delete draft.importSample;delete draft.importImages;delete draft.importBackgrounds;refreshImportedImages();cancelPreview();trialDefinition=undefined;recordIndex=0;pageIndex=0;openPreview();
     workbookStatus.textContent='ล้างข้อมูลชั่วคราวแล้ว';
   }catch{workbookStatus.textContent='ล้างข้อมูลไม่สำเร็จ ลองอีกครั้ง';}
   finally{excelClear.disabled=false;}

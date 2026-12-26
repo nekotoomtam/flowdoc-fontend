@@ -77,3 +77,21 @@ test('Preview Word supplies missing header types and stamps existing headers whi
   for(const header of headers)assert.match(await header.async('string'),/ฉบับทดลอง · PREVIEW/);
   assert.deepEqual(await marked.file('word/media/flowdoc-preview-watermark.png').async('nodebuffer'),artwork);
 });
+
+test('an imported background uses its source rectangle beneath the content and the trial mark',async t=>{
+  const {source,target}=await files(t);
+  const original=await PDFDocument.create();
+  const page=original.addPage([612,792]);
+  const stream=original.context.flateStream('q\n1 1 1 rg\n0 0 612 792 re f\nQ\n% original ink\n');
+  page.node.addContentStream(original.context.register(stream));
+  await writeFile(source,await original.save());
+  const background={format:'png',sha256:'example',bytes:artwork,box:[0,0,611.55,790.55]};
+  await stampPreviewPdf(source,target,artwork,{maxBytes:2**20,pageBackgrounds:[background]});
+  const pdf=await PDFDocument.load(await readFile(target));
+  const paint=pdf.getPages()[0].node.normalizedEntries().Contents.asArray()
+    .map(ref=>pdf.context.lookup(ref)).filter(stream=>stream instanceof PDFRawStream)
+    .map(stream=>Buffer.from(decodePDFRawStream(stream).decode()).toString('ascii')).join('\n');
+  assert.match(paint,/611\.55 0 0 790\.55 0 1\.4[45][0-9]* cm[\s\S]*SectionBackground[^\n]+ Do[\s\S]*original ink[\s\S]* Do/);
+  await assert.rejects(stampPreviewPdf(source,target,artwork,{maxBytes:2**20,
+    pageBackgrounds:[{...background,box:[0,0,700,792]}]}),/Invalid background/);
+});

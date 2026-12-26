@@ -77,7 +77,11 @@ export async function stampPreviewPdf(source,target,artwork,{maxBytes,signal,pag
         const embed=background.format==='jpeg'?pdf.embedJpg.bind(pdf):pdf.embedPng.bind(pdf);
         embedded.set(background.sha256,await embed(background.bytes));
       }
-      paintPdfBackground(page,embedded.get(background.sha256),{x,y,width,height});
+      const [left,top,right,bottom]=background.box??[0,0,width,height];
+      if(![left,top,right,bottom].every(Number.isFinite)||left<0||top<0||right<=left||bottom<=top||
+         right>width+1||bottom>height+1)throw Error('Invalid background rectangle');
+      paintPdfBackground(page,embedded.get(background.sha256),{
+        x:x+left,y:y+height-bottom,width:right-left,height:bottom-top});
     }
     if(pageBorders?.[index])paintMeasuredBorders(page,media,pageBorders[index]);
     const markWidth=Math.min(width,height)*scale;

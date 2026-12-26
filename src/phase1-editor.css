@@ -283,6 +283,9 @@ body:not(.paper-authoring) #paper .definition-area:hover, body:not(.paper-author
   position:static;max-height:none;max-width:none;min-width:0;box-shadow:none;
   border:0;padding:3px 0;margin-top:4px
 }
+#paper-paint .table-rule-ending{display:grid;gap:5px;margin:10px 0;font-size:14px;font-weight:600}
+#paper-paint .table-rule-ending select{width:100%;min-height:38px;padding:5px 9px;border:1px solid var(--control-line);border-radius:8px;background:white;color:inherit;font:inherit;font-weight:400}
+#paper-paint .table-rule-ending small{color:var(--muted);font-weight:400}
 #paper-paint:not(:empty){margin-top:10px}
 #actions,#actions>div{display:grid;gap:5px;min-width:0;align-items:stretch}
 #actions:empty{display:none}

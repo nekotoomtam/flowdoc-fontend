@@ -19,7 +19,7 @@ type Stroke={style?:StrokeStyle;width?:Length;color?:string};
 export type DocNode = {
   id:string; type:string; role?:{role:string};
   props?:{outline?:boolean;areaId?:string;verticalAlign?:string;colSpan?:number;rowSpan?:number;columnIndex?:number;
-    anchorId?:unknown;tableOffsetRatio?:number;headerRowCount?:number;extendVerticalBordersToBodyEnd?:boolean;repeatHeaderRows?:boolean;allowBreak?:boolean;textStyleId?:string;heightMode?:'content'|'fixed';
+    anchorId?:unknown;tableOffsetRatio?:number;headerRowCount?:number;extendVerticalBordersToBodyEnd?:boolean;extendVerticalBordersToEnding?:boolean;repeatHeaderRows?:boolean;allowBreak?:boolean;textStyleId?:string;heightMode?:'content'|'fixed';
     borders?:Partial<Record<TableEdge,Stroke>>;borderStyle?:StrokeStyle;
     width?:Length;height?:Length;minHeight?:Length;gap?:Length;border?:{width?:Length;color?:string};
     borderWidth?:Length;borderColor?:string;headerFillColor?:string;fillColor?:string;
@@ -71,6 +71,7 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'label-value-table';at:Ref;labelWidth:number;tableWidth:number}
   | {kind:'block-metrics';at:Ref;size:number;leading:number;bold:boolean}
   | {kind:'cell-outline';at:Ref;enabled:boolean}
+  | {kind:'table-rule-end';at:Ref;extend:boolean}
   | {kind:'table-edges';at:Ref;styles:Partial<Record<TableEdge,StrokeStyle|'inherit'>>}
   | {kind:'table-column';at:Ref}
   | {kind:'paper-table';at:Ref;action:'resize';percent:number;edge?:'left'|'right'}
@@ -298,6 +299,14 @@ function tableLane(f:Fragment,id:string){
     const column=group.columns?.find(c=>c.childIds?.includes(id));
     if(column)return {group,column};
   }
+}
+export function hasTableEnding(section:Section,id:string){
+  const f=section.source.fragment;
+  const index=f?.rootIds.indexOf(id)??-1;
+  if(!f||index<0||index!==f.rootIds.length-2)return false;
+  const table=f.nodes[id],ending=f.nodes[f.rootIds[index+1]];
+  return table?.type==='table'&&(table.columns?.length??0)>1&&!table.props?.extendVerticalBordersToBodyEnd&&
+    ending?.type==='area'&&ending.props?.verticalAlign==='bottom';
 }
 export function plainBodyTable(def:Definition,at:Ref){
   if(at.part||at.band||at.formatId||!at.nodeId)return;
@@ -1870,6 +1879,14 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     const {node}=resolve(def,change.at);
     if(!node||!['text-block','image','line'].includes(node.type))return fail('เลือกข้อความ ภาพ หรือเส้น');
     (node.props??={})[node.type==='text-block'?'textAlign':'align']=change.align;
+    selection=change.at;
+  }else if(change.kind==='table-rule-end'){
+    const {node}=resolve(def,change.at);
+    const section=def.sections.find(s=>s.id===change.at.sectionId);
+    if(!section||change.at.band||change.at.formatId||node?.type!=='table'||!hasTableEnding(section,node.id))
+      return fail('เลือกตารางก่อนส่วนสรุปที่ชิดท้ายหน้า');
+    if(change.extend)(node.props??={}).extendVerticalBordersToEnding=true;
+    else if(node.props)delete node.props.extendVerticalBordersToEnding;
     selection=change.at;
   }else if(change.kind==='table-edges'){
     const {node}=resolve(def,change.at);

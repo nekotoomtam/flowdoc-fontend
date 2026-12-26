@@ -58,7 +58,7 @@ import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 import type {RetainedTrial,Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
 
 import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
-import {frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
+import {hasTableEnding,frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
 type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;detailRowId?:string;columnCount?:number;recordRows?:string[];frames?:number[][];formLines?:number[][];filledGrid?:boolean;illustrated?:boolean;heightPt:number;recordGapPt?:number;endingId?:string;closingGapPt?:number;overlapPt?:number};
@@ -1251,6 +1251,10 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     item.type==='area'&&item.children.length===1&&item.node?.props?.verticalAlign==='bottom'&&
     root.children[index-1]?.id===imported.tableId):undefined;
   const overlap=ending?imported?.overlapPt??0:0;
+  const ruledEnding=ending&&imported&&hasTableEnding(root.sectionRef.current,imported.tableId)&&
+    !source.fragment?.nodes[imported.tableId]?.props?.extendVerticalBordersToBodyEnd&&
+    (source.fragment?.nodes[imported.tableId]?.props?.borders?.insideVertical?.style??
+     source.fragment?.nodes[imported.tableId]?.props?.borderStyle??'single')!=='none';
   setSheetBackground(sheet,root.sectionRef.current.id);
   const switcher=element('div');switcher.className='definition-section-tools structure-tools';
   const layout=draft.definition.pageLayouts?.[root.sectionRef.current.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
@@ -1286,7 +1290,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       if(item===ending){
         // A closing format can start inside the ruled table. Reserve that space only once.
         block.dataset.importEnding='';
-        block.style.marginTop=unit(imported?.closingGapPt??-overlap);
+        block.style.marginTop=unit(ruledEnding?0:imported?.closingGapPt??-overlap);
         areaControl.classList.add('area-picker');
         areaControl.title='เลือกส่วนท้าย '+item.label;
         if(!paperAuthoring&&!draft.readOnly&&!paperOnly)areaControl.addEventListener('click',()=>openArea(item));
@@ -1348,7 +1352,12 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const imported=sheetTables?.find(size=>size.tableId===item.id)??sheetTables?.[0];
       const measuredBody=imported && !item.ref.band && !item.format && item.id===imported.tableId;
       // A CSS table height is a minimum. Grow with content, never pad every repeated row.
-      if(measuredBody)table.style.height=unit(imported.heightPt);
+      if(measuredBody&&ruledEnding){
+        // Keep the closing area stationary in both modes. Only the grid grows.
+        const span=unit(Math.max(0,imported.heightPt-overlap+(imported.closingGapPt??0)));
+        block.style.minHeight=span;
+        if(props?.extendVerticalBordersToEnding)table.style.height=span;
+      }else if(measuredBody)table.style.height=unit(imported.heightPt);
       // A measurement label in normal flow displaces the fixed form's footer grid.
       const measuredBand=imported&&(item.ref.band==='header'||((imported.formLines||imported.filledGrid)&&item.ref.band==='footer'));
       if(draft.tableMeasurement && !(ending&&item.parent?.parent===ending) && !measuredBody && !measuredBand){
@@ -1438,7 +1447,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
               if(index===0&&side==='bottom')inset=Math.max(0,inset-imported.recordGapPt);
               if(index===1&&side==='top'&&row.id===imported.rowId)inset+=imported.recordGapPt;
             }
-            if(measuredBody&&overlap&&side==='bottom'&&endRow===item.node?.rowIds?.length)inset+=overlap;
+            if(measuredBody&&!ruledEnding&&overlap&&side==='bottom'&&endRow===item.node?.rowIds?.length)inset+=overlap;
             td.style.setProperty('padding-'+side,unit(inset));
           }
           if(guideEdges.length)td.dataset.guideEdges=guideEdges.join(' ');
@@ -4032,6 +4041,21 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
     const position=[rowNumber?'แถว '+rowNumber+(rowNumber<=(table.node?.props?.headerRowCount??0)?' (หัวตาราง)':''):'',
       column?'คอลัมน์ '+column+(cell?.node?.props?.colSpan&&cell.node.props.colSpan>1?' ครอบ '+cell.node.props.colSpan+' คอลัมน์':''):''].filter(Boolean);
     note(position.length?'อยู่ในตาราง · '+position.join(' · '):'ตาราง',rows+' แถวต้นแบบ × '+columns+' คอลัมน์');
+    if(!draft.readOnly&&!table.ref.band&&!table.ref.formatId&&hasTableEnding(table.sectionRef.current,table.id)){
+      const label=element('label','เส้นแบ่งคอลัมน์');
+      label.className='table-rule-ending';
+      const choice=element('select');
+      choice.setAttribute('aria-label','จุดสิ้นสุดเส้นแบ่งคอลัมน์');
+      choice.append(new Option('จบที่แถวสุดท้าย','row'),new Option('ยืดถึงส่วนสรุป','summary'));
+      const p=table.node?.props;
+      choice.value=p?.extendVerticalBordersToEnding?'summary':'row';
+      const hidden=(p?.borders?.insideVertical?.style??p?.borderStyle??'single')==='none';
+      choice.disabled=hidden;
+      choice.onchange=()=>stage({kind:'table-rule-end',at:table.ref,extend:choice.value==='summary'});
+      label.append(choice);
+      if(hidden)label.append(element('small','เปิดเส้นแบ่งคอลัมน์ในเส้นขอบตารางก่อน'));
+      paint.append(label);
+    }
     if(item!==cell){
       actions.append(element('strong','แก้ตาราง'));
       {
@@ -8196,6 +8220,7 @@ function requiresServiceFields(definition:Definition){
     return !!schema&&Object.values(schema.fields).some(field=>field.computed||field.formula||dependsOnService(field.items));
   }
   return dependsOnService(definition.globalSchema)||definition.sections.some(s=>
+    s.source.fragment?.rootIds.some(id=>s.source.fragment?.nodes[id]?.props?.extendVerticalBordersToEnding)||
     s.source.rowGroups?.some(group=>group.summary)||[s.inputSchema,s.header?.inputSchema,s.footer?.inputSchema].some(dependsOnService))||
     Object.values(definition.areaFormats??{}).some(format=>format.rowGroups?.some(group=>group.summary)||dependsOnService(format.inputSchema));
 }

@@ -156,3 +156,17 @@ test('accepts full page width and rejects overflow, invalid numbers and widths w
   for (const at of [body, ending]) table(definition, at).columns.at(-1).width = pt(198);
   assert.ok(linkedColumnIssue(definition)?.message.trim());
 });
+
+test('ending rule choice is local to the table before the bottom area and reversible',()=>{
+  const fragment=tableFragment('grid',[100,120]);
+  fragment.nodes.end={id:'end',type:'area',props:{areaId:'closing',verticalAlign:'bottom'}};
+  fragment.rootIds.push('end');
+  const def={sections:[{id:sectionId,source:{kind:'authored',fragment}}],globalSchema:schema()};
+  const change={kind:'table-rule-end',at:{sectionId,nodeId:'grid'},extend:true};
+  const edited=applyStructureChange(def,change).definition;
+  assert.equal(edited.sections[0].source.fragment.nodes.grid.props.extendVerticalBordersToEnding,true);
+  assert.equal(fragment.nodes.grid.props.extendVerticalBordersToEnding,undefined);
+  assert.deepEqual(applyStructureChange(edited,{...change,extend:false}).definition,def);
+  fragment.nodes.end.props.verticalAlign='top';
+  assert.throws(()=>applyStructureChange(def,change));
+});

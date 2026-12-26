@@ -60,7 +60,7 @@ import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructur
 import {frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
-type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;heightPt:number;recordGapPt?:number};
+type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;heightPt:number;recordGapPt?:number;endingId?:string;overlapPt?:number};
 type Draft = {importedTables?:ImportedTableSize[];fontReadiness?:FontReadiness;sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;sectionRef:{current:Section;canEditContent:()=>boolean};format?:Format;children:Outline[];parent?:Outline;rowIndex?:number;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
@@ -1191,6 +1191,21 @@ function releasePaperSubtree(item:Outline){
   paperNodes.delete(item);liveTextControls.delete(item);
   item.children.forEach(releasePaperSubtree);
 }
+// Imported images belong to the temporary sample. Keep the editable image node intact.
+function paintImportedImage(control:HTMLElement){
+  const id=draft.importSample?.data?.[control.dataset.importImageKey!];
+  const bytes=typeof id==='string'?draft.importImages?.[id]:undefined;
+  control.querySelector('img')?.remove();
+  if(!bytes||!(/^(iVBORw0KGgo|\/9j\/)/.test(bytes)))return;
+  const img=element('img');img.alt='';img.draggable=false;
+  img.onerror=()=>img.remove();
+  img.src='data:image/'+(bytes.startsWith('/')?'jpeg':'png')+';base64,'+bytes;
+  control.append(img);
+}
+function refreshImportedImages(){
+  q('paper').querySelectorAll<HTMLElement>('[data-import-image-key]').forEach(paintImportedImage);
+}
+
 function drawSectionPaper(root: Outline, preferred?: Format) {
   const sheet=element('div');sheet.className='definition-sheet';sheet.dataset.sectionId=root.id;
   const source=root.sectionRef.current.source;
@@ -1198,6 +1213,10 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     source.fragment?.rootIds.includes(size.tableId)&&source.repeats?.some(rule=>
       rule.tableId===size.tableId&&rule.rowTemplateId===size.rowId));
   if(imported)sheet.dataset.importedTable=imported.tableId;
+  const ending=!formatWorkspace&&imported?.endingId?root.children.find((item,index)=>item.id===imported.endingId&&
+    item.type==='area'&&item.children.length===1&&item.node?.props?.verticalAlign==='bottom'&&
+    root.children[index-1]?.id===imported.tableId):undefined;
+  const overlap=ending?imported?.overlapPt??0:0;
   setSheetBackground(sheet,root.sectionRef.current.id);
   const switcher=element('div');switcher.className='definition-section-tools structure-tools';
   const layout=draft.definition.pageLayouts?.[root.sectionRef.current.pageLayoutId??draft.definition.book.defaultPageLayoutId]?.page;
@@ -1230,6 +1249,19 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     if(item.type==='area'){
       block.classList.add('definition-area');
       const areaControl=choose(item,'Area '+item.label,'definition-area-control');
+      if(item===ending){
+        // A closing format can start inside the ruled table. Reserve that space only once.
+        block.dataset.importEnding='';
+        block.style.marginTop=unit(-overlap);
+        areaControl.classList.add('area-picker');
+        areaControl.title='เลือกส่วนท้าย '+item.label;
+        if(!paperAuthoring&&!draft.readOnly&&!paperOnly)areaControl.addEventListener('click',()=>openArea(item));
+        const format=item.children[0];
+        const panel=element('div');panel.className='definition-format';
+        panel.append(choose(format),...format.children.map(contents));
+        block.append(areaControl,panel);
+        return block;
+      }
       if(!draft.readOnly&&!paperOnly){
         areaControl.classList.add('area-picker');areaControl.textContent=areaCaption(item)+(props?.verticalAlign==='bottom'?' · ชิดล่าง':'');
         areaControl.title='เลือก Format ใน Area '+item.label;
@@ -1282,7 +1314,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const measuredBody=imported && !item.ref.band && !item.format && item.id===imported.tableId;
       // A CSS table height is a minimum. Grow with content, never pad every repeated row.
       if(measuredBody)table.style.height=unit(imported.heightPt);
-      if(draft.tableMeasurement && !measuredBody && !(imported && item.ref.band==='header')){
+      if(draft.tableMeasurement && !(ending&&item.parent?.parent===ending) && !measuredBody && !(imported && item.ref.band==='header')){
         const size=element('span');
         size.className='structure-table-height';size.dataset.tableHeightRef=refKey(item.ref);
         block.append(size);
@@ -1363,6 +1395,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
               if(index===0&&side==='bottom')inset=Math.max(0,inset-imported.recordGapPt);
               if(index===1&&side==='top'&&row.id===imported.rowId)inset+=imported.recordGapPt;
             }
+            if(measuredBody&&overlap&&side==='bottom'&&endRow===item.node?.rowIds?.length)inset+=overlap;
             td.style.setProperty('padding-'+side,unit(inset));
           }
           if(guideEdges.length)td.dataset.guideEdges=guideEdges.join(' ');
@@ -1615,6 +1648,10 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');
       icon.innerHTML='<path d="M3 4h18v16H3z M4 18l6-7 3 3 3-4 4 6" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="16" cy="8" r="1.5" fill="currentColor"/>';
       image.append(icon);
+      if(imported&&props?.source?.scope==='global'){
+        image.dataset.importImageKey=props.source.key;
+        paintImportedImage(image);
+      }
       const align=(props as {align?:string}|undefined)?.align;
       if(align==='center')image.style.marginInline='auto';
       if(align==='right')image.style.marginLeft='auto';
@@ -6786,7 +6823,7 @@ async function load(forPreview=false) {
     });
     const sample=company&&!submissionId&&data.excelPreview?fetch(endpoint+'/temporary-data',{cache:'no-store',signal:AbortSignal.timeout(8000)})
       .then(async response=>{if(response.ok){
-        const values=await response.json();draft.importSample=values.importSample;draft.importImages=values.importImages;
+        const values=await response.json();draft.importSample=values.importSample;draft.importImages=values.importImages;refreshImportedImages();
       }}).catch(()=>{status.textContent='โหลดข้อมูลตัวอย่างไม่ได้ ยังแก้โครงได้';}):undefined;
     if(data.importSourcePages)q<HTMLDetailsElement>('variable-panel').open=true;
     try{await Promise.all([backgrounds,sample]);}
@@ -8894,7 +8931,7 @@ recordPicker.onchange=async()=>{
   const next=Number(recordPicker.value);recordPicker.disabled=true;
   try{
     const {sample,images}=await currentWorkbook();
-    draft.importSample=sample;draft.importImages=images;recordIndex=next;
+    draft.importSample=sample;draft.importImages=images;refreshImportedImages();recordIndex=next;
     cancelPreview();trialDefinition=undefined;pageIndex=0;openPreview();
   }catch(e){recordPicker.value=String(recordIndex);workbookStatus.textContent=String(e);}
   finally{recordPicker.disabled=false;}
@@ -8941,7 +8978,7 @@ q<HTMLInputElement>('excel-file').onchange=async event=>{
     const {importData}=await import('./preview-workbook');
     const {sample,images}=await importData(draft.templateId,file,draft.definition);
     if(sample.sections.some(r=>!draft.definition.sections.some(s=>s.sectionKey===r.sectionKey)))throw Error('ชุดข้อมูลอ้างถึง Section ที่ไม่มีในโครง');
-    draft.importSample=sample;draft.importImages=images;recordIndex=0;
+    draft.importSample=sample;draft.importImages=images;refreshImportedImages();recordIndex=0;
     cancelPreview();trialDefinition=undefined;pageIndex=0;openPreview();
     workbookStatus.textContent='กำลังแสดงข้อมูลจาก '+file.name;
   }catch(e){workbookStatus.textContent=String(e);}
@@ -8959,7 +8996,7 @@ clearExcelDialog.addEventListener('close',async()=>{
       const res=await fetch(endpoint+'/temporary-data',{method:'DELETE'});
       if(!res.ok)throw Error('temporary_data_clear_failed');
     }
-    delete draft.importSample;delete draft.importImages;cancelPreview();trialDefinition=undefined;recordIndex=0;pageIndex=0;openPreview();
+    delete draft.importSample;delete draft.importImages;refreshImportedImages();cancelPreview();trialDefinition=undefined;recordIndex=0;pageIndex=0;openPreview();
     workbookStatus.textContent='ล้างข้อมูลชั่วคราวแล้ว';
   }catch{workbookStatus.textContent='ล้างข้อมูลไม่สำเร็จ ลองอีกครั้ง';}
   finally{excelClear.disabled=false;}

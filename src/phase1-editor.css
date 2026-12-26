@@ -1618,4 +1618,11 @@ body.paper-authoring #paper [data-paper-literal-edit]{
 @media(max-width:1380px){#paper-find-open span{display:none}}
 
 /* Imported PDF bands and headings carry measured line heights. Keep their grid free of the generic 1.4em floor. */
-#paper .definition-sheet[data-imported-table] :is(.definition-band-header,tr[data-imported-heading]) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror){min-height:0}
+#paper .definition-sheet[data-imported-table] :is(.definition-band-header,tr[data-imported-heading],[data-import-ending]) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror){min-height:0}
+
+#paper .definition-image[data-import-image-key] img{display:block;width:100%;height:100%;object-fit:fill;pointer-events:none}
+#paper .definition-image:has(>img){background:transparent;border:0;grid-template:100% / 100%}
+#paper .definition-image:has(>img)>svg{display:none}
+#paper .definition-area[data-import-ending]{margin-bottom:0;position:relative}
+#paper [data-import-ending]>.area-picker{position:absolute;bottom:100%;left:0;z-index:2}
+#paper [data-import-ending]:not(:hover)>.area-picker:not(:focus-visible){opacity:0;pointer-events:none}

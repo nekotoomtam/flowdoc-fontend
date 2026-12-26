@@ -1352,6 +1352,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         const row=rows[index];
         const ordinal=(paged?.page.start??0)+index+1;
         const tr=element('tr');tr.dataset.authoredRow=String(ordinal);
+        if(measuredBody&&imported.detailRowId&&index>=headers)tr.dataset.importedRecord='';
         if(measuredBody&&index<headers){
           // Give surplus height to the body, keeping the header at its intrinsic height.
           tr.style.height='1px';
@@ -1608,6 +1609,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           if(part.type==='field-ref'){
             control.classList.add('definition-token');
             control.textContent=tagLabel(part);
+            if(imported?.detailRowId)control.title=control.textContent;
           }
           if(registerControl)paperNodes.set(part,control);
           paragraph.append(span);

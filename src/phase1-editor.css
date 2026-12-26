@@ -1632,3 +1632,16 @@ body.paper-authoring #paper [data-paper-literal-edit]{
   vertical-align:top;line-height:inherit;height:1em;min-height:0;margin-block:0;
 }
 #paper [data-imported-table] .definition-text:has(> [data-kind="system-page-field"]){height:1lh;white-space:nowrap}
+
+/* A field name can be much wider than its imported value. Keep the full
+   token selectable while allowing ordinary text to wrap in the same row. */
+#paper tr[data-imported-record] .tree-paper-line .word-field{
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;
+}
+/* Empty paragraphs between fields carry measured spacing too. */
+#paper tr[data-imported-record] .tree-paper-line :is(.paper-paragraph-display,.ProseMirror){
+  min-height:0;
+}
+#paper tr[data-imported-record] .tree-paper-line :is(.paper-paragraph-display,.ProseMirror):has(.word-field:only-child){
+  padding:0;
+}

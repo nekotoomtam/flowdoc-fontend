@@ -60,7 +60,7 @@ import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructur
 import {frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
-type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;detailRowId?:string;columnCount?:number;recordRows?:string[];heightPt:number;recordGapPt?:number;endingId?:string;closingGapPt?:number;overlapPt?:number};
+type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;detailRowId?:string;columnCount?:number;recordRows?:string[];frames?:number[][];heightPt:number;recordGapPt?:number;endingId?:string;closingGapPt?:number;overlapPt?:number};
 type Draft = {importedTables?:ImportedTableSize[];fontReadiness?:FontReadiness;sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;sectionRef:{current:Section;canEditContent:()=>boolean};format?:Format;children:Outline[];parent?:Outline;rowIndex?:number;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
@@ -1963,6 +1963,15 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     }
     registerControl=index===0;
     page.append(...bands.map(bandSlot));
+    if(index===0&&!formatWorkspace&&imported?.frames?.length&&bands.some(item=>item.ref.band==='header')){
+      const layer=svg('svg',{'data-import-frames':'','aria-hidden':'true',viewBox:'0 0 '+width+' '+height});
+      Object.assign(layer.style,{position:'absolute',top:'0',left:'0',width:unit(width),height:unit(height),
+        pointerEvents:'none',fill:'none'});
+      for(const [x,y,right,bottom,weight,r,g,b] of imported.frames){
+        layer.append(svg('rect',{x,y,width:right-x,height:bottom-y,stroke:'rgb('+r+','+g+','+b+')','stroke-width':weight}));
+      }
+      page.append(layer);
+    }
     page.dataset.authoringPage=String(index+1);
     page.setAttribute('aria-label',root.label+' · หน้า '+(index+1));
     page.addEventListener('click',event=>{

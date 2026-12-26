@@ -1230,7 +1230,7 @@ function refreshImportedImages(){
 function drawSectionPaper(root: Outline, preferred?: Format) {
   const sheet=element('div');sheet.className='definition-sheet';sheet.dataset.sectionId=root.id;
   const source=root.sectionRef.current.source;
-  const imported=draft.importedTables?.find(size=>{
+  const sheetTables=draft.importedTables?.filter(size=>{
     if(size.sectionId!==root.sectionRef.current.id||!source.fragment?.rootIds.includes(size.tableId))return false;
     if(size.recordRows){
       const table=source.fragment.nodes[size.tableId];
@@ -1244,6 +1244,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     }
     return source.repeats?.some(rule=>rule.tableId===size.tableId&&rule.rowTemplateId===size.rowId);
   });
+  const imported=sheetTables?.[0];
   if(imported)sheet.dataset.importedTable=imported.tableId;
   if(imported?.formLines)sheet.dataset.importedForm='';
   const ending=!formatWorkspace&&imported?.endingId?root.children.find((item,index)=>item.id===imported.endingId&&
@@ -1344,6 +1345,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       tableHandle.title='เลือกตาราง '+tableNumber;
       tableHandle.setAttribute('aria-label',tableHandle.title);
       block.classList.add('definition-table');
+      const imported=sheetTables?.find(size=>size.tableId===item.id)??sheetTables?.[0];
       const measuredBody=imported && !item.ref.band && !item.format && item.id===imported.tableId;
       // A CSS table height is a minimum. Grow with content, never pad every repeated row.
       if(measuredBody)table.style.height=unit(imported.heightPt);

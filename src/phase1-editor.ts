@@ -1,3 +1,4 @@
+import {importedCountGroups,updateImportedCounts} from './editor-import-totals';
 import {advancesPaperEdit,paperCaretLine,paperCaretStops,paperFieldBox,paperFieldShape,paperOffsetMap,recordPaperEdit} from './paper-selection.mjs';
 import {installMeasuredPaper} from './editor-measured-paper';
 import {paperContainer,paperScopes,paragraphTargetsOwner,previewBox,previewCaption} from './editor-paper-targets';
@@ -275,6 +276,16 @@ showSpacingColumns.onclick=()=>{
 const rootRows=new Map<Outline,HTMLLIElement>();
 const paperNodes = new Map<Outline, HTMLElement>();
 let savedDefinition:Definition|undefined;
+function countGroups(){
+  return importedCountGroups(savedDefinition,draft.importedTables);
+}
+function countRole(ref:Ref){
+  if(!ref.nodeId||ref.band||ref.formatId)return;
+  for(const group of countGroups())if(group.sectionId===ref.sectionId)for(const sum of group.sums){
+    if(sum.target===ref.nodeId)return 'total';
+    if(sum.inputs.includes(ref.nodeId))return 'input';
+  }
+}
 let cellAdd:ReturnType<typeof mountCellAdd>|undefined;
 let draft: Draft, selection: Outline | undefined;
 const sectionSheets=new Map<Outline,HTMLElement>();
@@ -748,6 +759,9 @@ function trackParagraphInput(host:HTMLElement,ref:Ref,literal?:{chunks:LocalText
 }
 function activateParagraph(item:Outline,block:HTMLElement){
   if(isSaving||hasConflict||draft.readOnly||sampleView)return;
+  if(countRole(item.ref)==='total'){
+    status.textContent='ยอดรวมคำนวณอัตโนมัติ · แก้ตัวเลขในแถวด้านบนของกลุ่มนี้';return;
+  }
   if(liveHost&&block.contains(liveHost))return;
   closePaperParagraph();
   select(item,false);
@@ -812,7 +826,7 @@ function activateParagraph(item:Outline,block:HTMLElement){
     if(liveHost!==host||view.composing||view.state.doc.eq(stagedDoc))return;
     stagedDoc=view.state.doc;
     const parts=line.parts();
-    if(stageTypedRuns(item.ref,parts))return;
+    if(!countRole(item.ref)&&stageTypedRuns(item.ref,parts))return;
     const result=applyStructureChange(draft.definition,{kind:'paragraph-parts',at:item.ref,parts});
     const selectionBeforeRender=view.state.selection;
     editingTransaction=true;
@@ -3118,8 +3132,10 @@ function stageDefinition(definition:Definition,keep:Ref,action:string,recordUndo
   const started=performance.now();
   if(recordUndo)rememberStructureEdit(action==='table-insert-column');
   cancelPreview();
-  showDraft({...draft,definition},keep);
+  const counts=updateImportedCounts(definition,countGroups());
+  showDraft({...draft,definition:counts.definition},keep);
   finishStructureEdit(action,started);
+  if(counts.invalid)status.textContent='ยอดรวมยังไม่พร้อม · ใส่จำนวนเต็มตั้งแต่ 0 ในช่องจำนวนของกลุ่ม';
 }
 function finishStructureEdit(action:string,started:number){
   status.textContent=workingPreview()?'แก้บนกระดาษแล้ว · เปิด Preview ได้ก่อนบันทึก':'แก้บนกระดาษแล้ว · กดบันทึกร่างก่อนเปิด Preview';
@@ -6389,6 +6405,9 @@ async function saveStructure(returnAfterSave?:TrialReturn){
   if((!isDirty()&&!pendingSave)||isSaving||hasConflict||draft.readOnly&&!paged||!!invalidInspector)return;
   if(paged&&(isLoading||!paged.edits.size||!templateId))return;
   if(paged)sliceRequest?.abort();
+  if(!pendingSave&&updateImportedCounts(draft.definition,countGroups()).invalid){
+    status.textContent='บันทึกไม่ได้ · ตรวจช่องจำนวนในกลุ่มที่ยอดรวมเป็น — แล้วใส่จำนวนเต็มตั้งแต่ 0';return;
+  }
   const linkedIssue=!paged&&linkedColumnIssue(draft.definition);
   if(linkedIssue&&!pendingSave){
     const table=outlines.get(refKey(linkedIssue.at));
@@ -6470,7 +6489,7 @@ async function saveStructure(returnAfterSave?:TrialReturn){
       ...(result.value.docKey?{docKey:result.value.docKey}:{})}:savedDefinition;
     await readSectionBackgrounds().catch(()=>{sectionBackgroundEnabled=false;sectionBackgrounds={};});
     if(readLost)return;
-    showDraft({...result.value,definition,excelPreview:result.value.excelPreview??draft.excelPreview,importSample:draft.importSample,importImages:draft.importImages,importBackgrounds:draft.importBackgrounds},keep);
+    showDraft({...result.value,definition,importedTables:result.value.importedTables??draft.importedTables,excelPreview:result.value.excelPreview??draft.excelPreview,importSample:draft.importSample,importImages:draft.importImages,importBackgrounds:draft.importBackgrounds},keep);
     if(embedded)void loadReviewSubmission();
     if(showingPreview)openPreview();
     status.textContent=newer?'ยืนยันการบันทึกครั้งก่อนแล้ว · ยังมีการแก้ไขใหม่ที่ต้องบันทึก':'บันทึกร่างแล้ว · ครั้งที่ '+draft.revision;

@@ -60,7 +60,7 @@ import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructur
 import {frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
-type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;detailRowId?:string;heightPt:number;recordGapPt?:number;endingId?:string;overlapPt?:number};
+type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;detailRowId?:string;columnCount?:number;recordRows?:string[];heightPt:number;recordGapPt?:number;endingId?:string;closingGapPt?:number;overlapPt?:number};
 type Draft = {importedTables?:ImportedTableSize[];fontReadiness?:FontReadiness;sourceVersion?:number;originalTemplateId?:string;submissionId?:string;submissionStatus?:ReviewSubmission['status'];excelPreview?:boolean;importImages?:import('./editor-trial').ImportImages;importSample?:import('./editor-trial').ImportedSample;tableMeasurement?:boolean;reviewBlocked?:boolean;canReview?:boolean;readOnly?:boolean;canSharePreview?:boolean;importSourcePages?:number[];templateId:string;docKey?:string;name:string;revision:number;fingerprint:string;definition:Definition};
 type Outline = {id:string;ref:Ref;label:string;type:string;sectionRef:{current:Section;canEditContent:()=>boolean};format?:Format;children:Outline[];parent?:Outline;rowIndex?:number;node?:DocNode;band?:Band;inline?:Inline;detail?:string};
 type FieldMark={keys:string[];xPt:number;yPt:number;widthPt:number;heightPt:number};
@@ -1211,6 +1211,11 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   const source=root.sectionRef.current.source;
   const imported=draft.importedTables?.find(size=>{
     if(size.sectionId!==root.sectionRef.current.id||!source.fragment?.rootIds.includes(size.tableId))return false;
+    if(size.recordRows){
+      const table=source.fragment.nodes[size.tableId];
+      return table?.type==='table'&&table.props?.headerRowCount===1&&table.columns?.length===size.columnCount&&
+        table.rowIds?.length===size.recordRows.length+1&&size.recordRows.every((id,i)=>table.rowIds?.[i+1]===id);
+    }
     if(size.detailRowId){
       const table=source.fragment.nodes[size.tableId];
       return table?.type==='table'&&table.rowIds?.length===3&&table.rowIds[1]===size.rowId&&
@@ -1258,7 +1263,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       if(item===ending){
         // A closing format can start inside the ruled table. Reserve that space only once.
         block.dataset.importEnding='';
-        block.style.marginTop=unit(-overlap);
+        block.style.marginTop=unit(imported?.closingGapPt??-overlap);
         areaControl.classList.add('area-picker');
         areaControl.title='เลือกส่วนท้าย '+item.label;
         if(!paperAuthoring&&!draft.readOnly&&!paperOnly)areaControl.addEventListener('click',()=>openArea(item));
@@ -1352,7 +1357,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         const row=rows[index];
         const ordinal=(paged?.page.start??0)+index+1;
         const tr=element('tr');tr.dataset.authoredRow=String(ordinal);
-        if(measuredBody&&imported.detailRowId&&index>=headers)tr.dataset.importedRecord='';
+        if(measuredBody&&(imported.detailRowId||imported.recordRows)&&index>=headers)tr.dataset.importedRecord='';
         if(measuredBody&&index<headers){
           // Give surplus height to the body, keeping the header at its intrinsic height.
           tr.style.height='1px';
@@ -1609,7 +1614,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
           if(part.type==='field-ref'){
             control.classList.add('definition-token');
             control.textContent=tagLabel(part);
-            if(imported?.detailRowId)control.title=control.textContent;
+            if(imported?.detailRowId||imported?.recordRows)control.title=control.textContent;
           }
           if(registerControl)paperNodes.set(part,control);
           paragraph.append(span);

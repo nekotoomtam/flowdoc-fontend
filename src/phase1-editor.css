@@ -1631,23 +1631,29 @@ body.paper-authoring #paper [data-paper-literal-edit]{
 #paper [data-import-ending]:not(:hover)>.area-picker:not(:focus-visible){opacity:0;pointer-events:none}
 
 /* Compact native page fields occupy one measured line in an imported band. */
-#paper [data-imported-table] .definition-text:has(> [data-kind="system-page-field"]) :is(.definition-inline,.tag-slot){
+#paper :is([data-imported-table],.definition-sheet[data-authored-grid]) .definition-text:has(> [data-kind="system-page-field"]) :is(.definition-inline,.tag-slot){
   vertical-align:top;line-height:inherit;height:1em;min-height:0;margin-block:0;
 }
-#paper [data-imported-table] .definition-text:has(> [data-kind="system-page-field"]){height:1lh;white-space:nowrap}
+#paper :is([data-imported-table],.definition-sheet[data-authored-grid]) .definition-text:has(> [data-kind="system-page-field"]){height:1lh;white-space:nowrap}
 
 /* A field name can be much wider than its imported value. Keep the full
    token selectable while allowing ordinary text to wrap in the same row. */
-#paper :is(tr[data-imported-record],[data-imported-form] :is(.definition-band,[data-import-ending])) .tree-paper-line .word-field{
+#paper :is(tr[data-imported-record],table[data-authored-grid],[data-imported-form] :is(.definition-band,[data-import-ending])) .tree-paper-line .word-field{
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;
 }
 /* Empty paragraphs between fields carry measured spacing too. */
-#paper :is(tr[data-imported-record],[data-imported-form] :is(.definition-band,[data-import-ending])) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror){
+#paper :is(tr[data-imported-record],table[data-authored-grid],[data-imported-form] :is(.definition-band,[data-import-ending])) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror){
   min-height:0;
 }
-#paper :is(tr[data-imported-record],[data-imported-form] :is(.definition-band,[data-import-ending])) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror):has(.word-field:only-child){
+#paper :is(tr[data-imported-record],table[data-authored-grid],[data-imported-form] :is(.definition-band,[data-import-ending])) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror):has(.word-field:only-child){
   padding:0;
 }
 
 /* Match the PDF face instead of synthesizing bold from the regular editor font. */
 @font-face{font-family:ImportedFormBold;src:url('/assets/preview-sarabun-bold.ttf') format('truetype');font-weight:700}
+
+/* Measurements are editor hints, never a row in the authored grid. */
+#paper .definition-sheet[data-authored-grid] :is(.definition-band,.definition-table:has(>table[data-authored-grid])) .structure-table-height{
+  position:absolute;right:0;bottom:100%;z-index:2;pointer-events:none;visibility:hidden
+}
+#paper .definition-sheet[data-authored-grid] .definition-table:hover>.structure-table-height{visibility:visible}

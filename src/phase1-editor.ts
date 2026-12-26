@@ -1247,6 +1247,12 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   });
   const imported=sheetTables?.[0];
   if(imported)sheet.dataset.importedTable=imported.tableId;
+  // Explicitly ruled tables use the document's padding and text metrics.
+  // The number of rows in a sample is unrelated to a row group template.
+  const authoredGrid=(node?:DocNode)=>node?.type==='table'&&node.props?.borderStyle==='single'&&
+    !!node.props.borderWidth&&!!node.props.headerRowCount&&node.props.repeatHeaderRows;
+  const hasGrid=!imported&&source.fragment?.rootIds.some(id=>authoredGrid(source.fragment?.nodes[id]));
+  if(hasGrid)sheet.dataset.authoredGrid='';
   if(imported?.formLines)sheet.dataset.importedForm='';
   // A saved image in a single closing format is visible even without import measurements.
   const containsImage=(item:Outline):boolean=>{
@@ -1358,6 +1364,8 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       tableHandle.setAttribute('aria-label',tableHandle.title);
       block.classList.add('definition-table');
       const imported=sheetTables?.find(size=>size.tableId===item.id)??sheetTables?.[0];
+      const nativeGrid=hasGrid&&!item.ref.band&&!item.format&&authoredGrid(item.node);
+      if(nativeGrid)table.dataset.authoredGrid='';
       const measuredBody=imported && !item.ref.band && !item.format && item.id===imported.tableId;
       // A CSS table height is a minimum. Grow with content, never pad every repeated row.
       if(measuredBody&&ruledEnding){
@@ -1448,7 +1456,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
             let inset=padding?points(padding):defaultCellPadding;
             // Imported padding runs from stroke center to content. Collapsed
             // HTML cells already include half the shared stroke on each side.
-            if(measuredBody&&imported.filledGrid&&padding&&hasBorder(edge)&&(side==='top'||side==='bottom')){
+            if((nativeGrid||measuredBody&&imported.filledGrid)&&padding&&hasBorder(edge)&&(side==='top'||side==='bottom')){
               inset=Math.max(0,inset-points(edgeWidth(edge))/2);
             }
             if(measuredBody&&headers===1&&imported.recordGapPt){

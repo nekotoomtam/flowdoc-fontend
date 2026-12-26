@@ -76,6 +76,16 @@ test('Preview Word supplies missing header types and stamps existing headers whi
   assert.equal(headers.length,2);
   for(const header of headers)assert.match(await header.async('string'),/ฉบับทดลอง · PREVIEW/);
   assert.deepEqual(await marked.file('word/media/flowdoc-preview-watermark.png').async('nodebuffer'),artwork);
+  const image={format:'png',sha256:'example',bytes:artwork,box:[10,20,110,220]};
+  await stampPreviewDocx(source,target+'-bg',artwork,{maxBytes:2**20,wordBackgrounds:[image]});
+  const stamped=await JSZip.loadAsync(await readFile(target+'-bg'));
+  const parts=await Promise.all(stamped.file(/^word\/[^/]+\.xml$/).map(file=>file.async('string')));
+  const xml=parts.join('');
+  assert.match(xml,/<wp:posOffset>127000<\/wp:posOffset>/);
+  assert.match(xml,/<wp:posOffset>254000<\/wp:posOffset>/);
+  assert.match(xml,/<wp:extent cx="1270000" cy="2540000"/);
+  await assert.rejects(stampPreviewDocx(source,target+'-bad',artwork,{maxBytes:2**20,
+    wordBackgrounds:[{...image,box:[0,0,700,792]}]}),/Invalid Word background/);
 });
 
 test('an imported background uses its source rectangle beneath the content and the trial mark',async t=>{

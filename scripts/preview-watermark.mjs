@@ -135,15 +135,15 @@ function sectionDimensions(section){
   return [width*635,height*635];
 }
 
-function anchoredMark(id,imageId,width,height,background=false){
+function anchoredMark(id,imageId,width,height,background=false,x=0,y=0){
   const rotation=background?0:(360-angle)*60000;
-  const position=background?'<wp:posOffset>0</wp:posOffset>':'<wp:align>center</wp:align>';
+  const position=value=>background?'<wp:posOffset>'+value+'</wp:posOffset>':'<wp:align>center</wp:align>';
   const name=background?'FlowDoc Section background':'FlowDoc Preview';
   return parse(`<w:r xmlns:w="${word}" xmlns:r="${rel}" xmlns:wp="${drawing}" xmlns:a="${graphic}" xmlns:pic="${picture}">
     <w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="${background?1:0}" locked="0" layoutInCell="0" allowOverlap="1">
       <wp:simplePos x="0" y="0"/>
-      <wp:positionH relativeFrom="page">${position}</wp:positionH>
-      <wp:positionV relativeFrom="page">${position}</wp:positionV>
+      <wp:positionH relativeFrom="page">${position(x)}</wp:positionH>
+      <wp:positionV relativeFrom="page">${position(y)}</wp:positionV>
       <wp:extent cx="${width}" cy="${height}"/>
       <wp:wrapNone/>
       <wp:docPr id="${id}" name="${name}" descr="${background?'Section background':'ฉบับทดลอง · PREVIEW'}"/>
@@ -174,7 +174,11 @@ async function applyWordBackgrounds(zip,sections,effectiveHeaders,rels,contentTy
           registerType(contentTypes,'Override',{PartName:'/'+name,ContentType:'image/'+image.format});
           media.set(image.sha256,name);
         }
-        const key=JSON.stringify([original.path,image.sha256,dimensions]);
+        const [left,top,right,bottom]=image.box??[0,0,dimensions[0]/12700,dimensions[1]/12700];
+        if(![left,top,right,bottom].every(Number.isFinite)||left<0||top<0||right<=left||bottom<=top||
+          right>dimensions[0]/12700+1||bottom>dimensions[1]/12700+1)throw Error('Invalid Word background rectangle');
+        const [x,y,width,height]=[left,top,right-left,bottom-top].map(pt=>Math.round(pt*12700));
+        const key=JSON.stringify([original.path,image.sha256,width,height,x,y]);
         if(!variants.has(key)){
           const dir=posix.dirname(original.path);
           let suffix=variants.size+1,path;
@@ -188,7 +192,7 @@ async function applyWordBackgrounds(zip,sections,effectiveHeaders,rels,contentTy
             header.documentElement.appendChild(paragraph);
           }
           for(const drawingProperty of nodes(header,drawing,'docPr'))drawingProperty.setAttribute('id',String(nextDrawingId()));
-          paragraph.appendChild(header.importNode(anchoredMark(nextDrawingId(),imageId,...dimensions,true),true));
+          paragraph.appendChild(header.importNode(anchoredMark(nextDrawingId(),imageId,width,height,true,x,y),true));
           zip.file(path,serializer.serializeToString(header));
           zip.file(relationships(path),serializer.serializeToString(headerRels));
           registerType(contentTypes,'Override',{PartName:'/'+path,ContentType:'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml'});

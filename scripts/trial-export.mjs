@@ -45,7 +45,7 @@ export function createTrialExports(root,readDraft,resourcesFor,resolveDraft=draf
       for(const section of composed.value.sections??[]){
         const setting=settings[section.definitionId];
         if(!setting){
-          const source=format==='pdf'&&!sharedDraft&&importBackgrounds?.[section.definitionId];
+          const source=!sharedDraft&&importBackgrounds?.[section.definitionId];
           if(source){
             const bytes=Buffer.from(source.png,'base64');
             sectionImages.set(section.sectionId,{bytes,format:'png',box:source.box,

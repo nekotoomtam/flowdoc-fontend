@@ -8194,8 +8194,8 @@ function requiresServiceFields(definition:Definition){
     return !!schema&&Object.values(schema.fields).some(field=>field.computed||field.formula||dependsOnService(field.items));
   }
   return dependsOnService(definition.globalSchema)||definition.sections.some(s=>
-    [s.inputSchema,s.header?.inputSchema,s.footer?.inputSchema].some(dependsOnService))||
-    Object.values(definition.areaFormats??{}).some(format=>dependsOnService(format.inputSchema));
+    s.source.rowGroups?.some(group=>group.summary)||[s.inputSchema,s.header?.inputSchema,s.footer?.inputSchema].some(dependsOnService))||
+    Object.values(definition.areaFormats??{}).some(format=>format.rowGroups?.some(group=>group.summary)||dependsOnService(format.inputSchema));
 }
 let trialStructureHasFormulas=false;
 let nextServicePreview:(()=>Promise<void>)|undefined;

@@ -156,3 +156,29 @@ test('a grid inserted in the 40% lane follows its width and retains manual propo
   const cell=f.nodes[f.nodes[tab.nodeId].rowIds[0]].cellIds[0];
   assert.throws(()=>applyStructureChange(grid.definition,{kind:'node',at:{...section,nodeId:cell},type:'table',tableSize:{rows:2,columns:2}}));
 });
+
+test('group detail merges across 3–5 in one change, retaining fields, then splits and rejoins',()=>{
+  const d=blank();
+  d.sections[0].inputSchema.fields.cargo={type:'array',items:{fields:{details:{type:'array',items:empty()}}}};
+  const table=applyStructureChange(d,{kind:'node',type:'table',at:section,tableSize:{columns:5,rows:2}});
+  const grouped=applyStructureChange(table.definition,{kind:'group',at:table.selection,scope:'section',key:'cargo',member:'details'});
+  const source=grouped.definition.sections[0].source;
+  const nodes=source.fragment.nodes,row=nodes[grouped.selection.nodeId],cells=row.cellIds;
+  const at={...section,nodeId:cells[2]};
+  const content=i=>nodes[nodes[cells[i]].childIds[0]];
+  content(2).children=[{type:'field-ref',scope:'item',key:'description'}];
+  content(4).children=[{type:'text',text:'tail'}];
+  const merge={kind:'merge',at,through:5};
+  const joined=applyStructureChange(grouped.definition,merge).definition;
+  const result=joined.sections[0].source.fragment.nodes;
+  assert.deepEqual(result[cells[2]].childIds,[content(2).id,content(4).id]);
+  assert.equal(result[cells[2]].props.colSpan,3);
+  assert.equal(result[row.id].cellIds.length,3);
+  assert.equal(cells.length,5);
+  assert.deepEqual(joined.sections[0].source.rowGroups,source.rowGroups);
+  const split=applyStructureChange(joined,{kind:'split',at}).definition;
+  assert.equal(split.sections[0].source.fragment.nodes[row.id].cellIds.length,5);
+  assert.deepEqual(applyStructureChange(split,merge).definition,joined);
+  for(const cmd of [{kind:'merge-down',at},{...merge,through:6},{...merge,at:{...section,nodeId:nodes[source.rowGroups[0].rowTemplateIds[0]].cellIds[2]}}])
+    assert.throws(()=>applyStructureChange(grouped.definition,cmd));
+});

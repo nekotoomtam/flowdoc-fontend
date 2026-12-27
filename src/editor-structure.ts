@@ -87,7 +87,7 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'insert-tag';at:Ref;offset:number;scope:string;key:string}
   | {kind:'binding';at:Ref;scope:string;key:string;numberDisplay?:NumberDisplay;dateDisplay?:DateDisplay}
   | {kind:'group';at:Ref;scope:'global'|'section'|'local';key:string;member:string}
-  | {kind:'merge'|'merge-down'|'split';at:Ref}
+  | {kind:'merge'|'merge-down'|'split';at:Ref;through?:number}
   | {kind:'reorder';at:Ref;delta:-1|1;targetId?:string} | {kind:'move';at:Ref;to:Ref;bindings?:Record<string,string>} | {kind:'delete';at:Ref};
 const schema=():Schema=>({type:'object',fields:{}});
 const uid=()=>crypto.randomUUID();
@@ -228,16 +228,36 @@ function addGroup(def:Definition,change:Extract<Change,{kind:'group'}>){
     pagination:{keepStart:true}});
   return {...change.at,nodeId:rowTemplateIds[1]};
 }
-function changeCellSpan(def:Definition,at:Ref,kind:'merge'|'merge-down'|'split'){
+export function memberSpanOptions(def:Definition,at:Ref){
+  const {host,node,fragment:f}=resolve(def,at);
+  if(!f||node?.type!=='table-cell'||!host.rowGroups?.length)return;
+  const row=owner(f,node.id),table=row&&owner(f,row.id);
+  if(!row||!table||!host.rowGroups.some(g=>g.tableId===table.id&&g.memberRepeat.rowTemplateId===row.id))return;
+  const index=row.cellIds!.indexOf(node.id);
+  const start=(node.props?.columnIndex??index)+1;
+  let end=start+(node.props?.colSpan??1)-1;
+  const options:[string,string][]=[];
+  for(const id of row.cellIds!.slice(index+1)){
+    const cell=f.nodes[id];
+    if((cell.props?.columnIndex??end)!==end||(cell.props?.rowSpan??1)!==1)break;
+    end+=cell.props?.colSpan??1;
+    options.push([String(end),'คอลัมน์ '+start+'–'+end]);
+  }
+  return options;
+}
+function changeCellSpan(def:Definition,at:Ref,kind:'merge'|'merge-down'|'split',through?:number){
   const {host,node,fragment:f}=resolve(def,at);
   if(node?.type!=='table-cell'||!f)return fail('เลือกเซลล์ก่อน');
   const row=owner(f,node.id),table=row&&owner(f,row.id);
-  if(!row||!table||host.repeats?.some(r=>r.tableId===table.id)||host.rowGroups?.some(r=>r.tableId===table.id)||
+  const member=memberSpanOptions(def,at);
+  if(member&&(kind==='merge-down'||(node.props?.rowSpan??1)>1))return fail('ผสานได้เฉพาะภายในแถวรายละเอียดเดียวกัน');
+  if(through!==undefined&&(kind!=='merge'||!member?.some(([end])=>Number(end)===through)))return fail('เลือกคอลัมน์ปลายทางในแถวรายละเอียด');
+  if(!row||!table||host.repeats?.some(r=>r.tableId===table.id)||(!member&&host.rowGroups?.some(r=>r.tableId===table.id))||
     table.rowIds!.some(id=>f.nodes[id].cellIds!.some(cell=>host.cellRepeats?.some(r=>r.cellId===cell))))
     return fail('เลือกเซลล์ในตารางคงที่ก่อนผสาน');
   const rows=table.rowIds!.map(id=>f.nodes[id]);
   const rowIndex=rows.indexOf(row);
-  for(const r of rows){
+  for(const r of member?[row]:rows){
     let col=0;
     for(const id of r.cellIds!){
       const props=f.nodes[id].props??={};
@@ -268,7 +288,14 @@ function changeCellSpan(def:Definition,at:Ref,kind:'merge'|'merge-down'|'split')
     if([...node.childIds!,...neighbor.childIds!].some(k=>f.nodes[k].type==='area'))return fail('ย้าย Area ออกจากเซลล์ก่อนผสาน');
     if(down)props.rowSpan=height+(neighbor.props!.rowSpan??1);
     else props.colSpan=width+(neighbor.props!.colSpan??1);
-    node.childIds!.push(...neighbor.childIds!);
+    for(const id of neighbor.childIds!){
+      const child=f.nodes[id];
+      // A newly split cell contains one empty editor placeholder, not a new line of cargo.
+      if(member&&neighbor.childIds!.length===1&&child.type==='text-block'&&!child.children?.length&&
+        child.role?.role==='paragraph'&&Object.keys(child.props??{}).every(k=>k==='textStyleId')&&
+        child.props?.textStyleId===Object.keys(def.styles)[0])delete f.nodes[id];
+      else node.childIds!.push(id);
+    }
     target.cellIds!.splice(target.cellIds!.indexOf(neighbor.id),1);delete f.nodes[neighbor.id];
   }
   return at;
@@ -2010,7 +2037,12 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
   }else if(change.kind==='group'){
     selection=addGroup(def,change);
   }else if(change.kind==='merge'||change.kind==='merge-down'||change.kind==='split'){
-    selection=changeCellSpan(def,change.at,change.kind);
+    selection=changeCellSpan(def,change.at,change.kind,change.through);
+    if(change.through!==undefined){
+      const cell=resolve(def,change.at).node!;
+      while(cell.props!.columnIndex!+(cell.props!.colSpan??1)<change.through)
+        changeCellSpan(def,change.at,'merge');
+    }
   }else if(change.kind==='delete'){
     selection=remove(def,change.at);
   }else if(change.kind==='move'){

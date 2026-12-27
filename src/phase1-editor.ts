@@ -57,7 +57,7 @@ import {visibleDraft,openingDraft,sameOpeningRows,rangeDraft} from './preview-fi
 import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 import type {RetainedTrial,Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
 
-import {FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
+import {memberSpanOptions,FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
 import {hasTableEnding,frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
@@ -4590,9 +4590,18 @@ function showActions(item:Outline){
     },'edit','borders');
   }
   if(item.type==='table-cell'){
-    add('ผสานกับเซลล์ขวา',()=>tryStage({kind:'merge',at}));
-    add('ผสานกับเซลล์ล่าง',()=>tryStage({kind:'merge-down',at}));
-    add('แยกเซลล์',()=>tryStage({kind:'split',at}));
+    const options=memberSpanOptions(draft.definition,at);
+    if(options){
+      if(options.length)quick.append(add('ผสานในแถว',()=>ask('ผสานเซลล์ในแถวรายละเอียด',
+        [{key:'through',label:'ช่วงที่ผสาน',options}],
+        values=>stage({kind:'merge',at,through:Number(values.through)}),
+        'ใช้กับทุกแถวรายละเอียดของกลุ่มนี้ เนื้อหาจะเรียงต่อกันในช่องซ้ายสุด')));
+      if((item.node?.props?.colSpan??1)>1)quick.append(add('แยกเซลล์',()=>tryStage({kind:'split',at})));
+    }else{
+      add('ผสานกับเซลล์ขวา',()=>tryStage({kind:'merge',at}));
+      add('ผสานกับเซลล์ล่าง',()=>tryStage({kind:'merge-down',at}));
+      add('แยกเซลล์',()=>tryStage({kind:'split',at}));
+    }
   }
   const targets=destinations(item);
   if(targets.length){

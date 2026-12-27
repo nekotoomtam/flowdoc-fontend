@@ -1374,7 +1374,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         const span=unit(Math.max(0,imported.heightPt-overlap+(imported.closingGapPt??0)));
         block.style.minHeight=span;
         if(props?.extendVerticalBordersToEnding)table.style.height=span;
-      }else if(measuredBody)table.style.height=unit(imported.heightPt);
+      }else if(measuredBody&&!bodyGrid?.props?.extendVerticalBordersToBodyEnd)table.style.height=unit(imported.heightPt);
       // A measurement label in normal flow displaces the fixed form's footer grid.
       const measuredBand=(item.ref.band==='footer'&&bodyGrid?.props?.extendVerticalBordersToBodyEnd)||
         (imported&&(item.ref.band==='header'||((imported.formLines||imported.filledGrid)&&item.ref.band==='footer')));
@@ -1465,7 +1465,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
               if(index===0&&side==='bottom')inset=Math.max(0,inset-imported.recordGapPt);
               if(index===1&&side==='top'&&row.id===imported.rowId)inset+=imported.recordGapPt;
             }
-            if(measuredBody&&!ruledEnding&&overlap&&side==='bottom'&&endRow===item.node?.rowIds?.length)inset+=overlap;
+            if(measuredBody&&!ruledEnding&&!props?.extendVerticalBordersToBodyEnd&&overlap&&side==='bottom'&&endRow===item.node?.rowIds?.length)inset+=overlap;
             td.style.setProperty('padding-'+side,unit(inset));
           }
           if(guideEdges.length)td.dataset.guideEdges=guideEdges.join(' ');
@@ -1851,6 +1851,27 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     const content=element('div');content.className='definition-band-content';content.dataset.addOwner=refKey(item.ref);
     content.append(...item.children.map(contents));
     view.append(handle,content);
+    const limit=band.sizing?.mode==='fixed'?band.sizing.height:band.sizing?.maxHeight;
+    if(limit&&!paperCover&&!draft.readOnly){
+      content.dataset.limitPt=String(points(limit));
+      const warning=element('div');
+      warning.setAttribute('role','alert');warning.hidden=true;
+      warning.style.cssText='background:#fff1db;color:#852900;padding:4px 8px;font-size:13px;line-height:1.45';
+      view.append(warning);
+      const bandSizeObserver=new ResizeObserver(entries=>{
+        for(const {target,contentRect} of entries){
+          const page=target.closest<HTMLElement>('.definition-sheet');
+          const note=target.nextElementSibling as HTMLElement;
+          if(!page||!note||!page.offsetWidth)continue;
+          const cap=Number(target.getAttribute('data-limit-pt'));
+          const used=contentRect.height*Number(page.dataset.widthPt)/page.getBoundingClientRect().width;
+          note.hidden=used<=cap+.1;
+          if(!note.hidden)note.textContent=(target.closest('.definition-band-header')?'หัวกระดาษ':'ท้ายกระดาษ')+
+            ' สูงประมาณ '+Math.ceil(used)+' pt เกิน '+cap+' pt · ลดข้อความหรือเพิ่มความสูงในขนาดและระยะ';
+        }
+      });
+      bandSizeObserver.observe(content);
+    }
     const slot=element('div');slot.className='definition-band-slot definition-band-'+item.ref.band;
     slot.style.minHeight=length(margin[edge]);
     slot.style.paddingTop=length(header?offset:band.gap);
@@ -1985,6 +2006,12 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     }
     const grid=bodyGrid;
     if(!focused&&grid?.props?.extendVerticalBordersToBodyEnd){
+      // Let the header and footer consume their actual heights before positioning the closing area.
+      const closing=blocks.find(block=>block.hasAttribute('data-import-ending'));
+      if(closing){
+        content.style.display='flex';content.style.flexDirection='column';
+        closing.style.marginTop='auto';
+      }
       const edge=grid.props.borders?.insideVertical;
       let x=points(margin.left);
       for(const column of grid.columns?.slice(0,-1)??[]){
@@ -3447,16 +3474,44 @@ function bandSettings(item:Outline){
     {key:'offset',label:'จากขอบ'+(footer?'ล่าง':'บน')+' (pt)',numeric:true,value:get(band.placement?.offset??margin?.[edge])},
     {key:'mode',label:'ความสูงของแถบ',value:sizing?.height?'fixed':'content',options:[['content','ตามเนื้อหา'],['fixed','กำหนดความสูง']]},
     {key:'height',label:'ความสูง (pt)',numeric:true,value:sizing?.height?get(sizing.height):'40'},
+    {key:'minHeight',label:'ความสูงขั้นต่ำ (pt)',numeric:true,value:sizing?.minHeight?get(sizing.minHeight):''},
+    {key:'maxHeight',label:'ความสูงสูงสุด (pt)',numeric:true,value:sizing?.maxHeight?get(sizing.maxHeight):''},
     {key:'gap',label:'ระยะถึงเนื้อหา (pt)',numeric:true,value:get(band.gap)}],
     values=>{
-      const pt=(key:string)=>{const value=Number(values[key]);if(!Number.isFinite(value)||value<0||value>420)throw Error('ตรวจระยะ 0–420 pt');return {value,unit:'pt'};};
-      const nextSizing=values.mode==='fixed'?{mode:'fixed',height:pt('height')}:sizing?.height?{mode:'content'}:sizing;
-      stageDefinition(applyPart(draft.definition,at,'band',{...band,
-        placement:{mode:'page',left:pt('left'),right:pt('right'),offset:pt('offset')},
-        ...(nextSizing?{sizing:nextSizing}:{}),gap:pt('gap')}),at,'band-settings');
-    },undefined,controls=>{
-      const mode=controls.get('mode')!,height=controls.get('height')!;
-      const update=()=>{height.disabled=mode.value!=='fixed';height.closest('label')!.hidden=height.disabled;};
+      const pt=(key:string):Length=>{const value=Number(values[key]);if(!Number.isFinite(value)||value<0||value>420)throw Error('ตรวจระยะ 0–420 pt');return {value,unit:'pt'};};
+      const minimum=(draft.definition.styles[band.baseTextStyleId??''] as {lineHeightPt?:number})?.lineHeightPt??0;
+      const size=(key:string):Length=>{
+        const value=Number(values[key]);
+        if(!Number.isFinite(value)||value<=0||value<minimum)throw Error('ความสูงต้องไม่น้อยกว่าหนึ่งบรรทัด ('+minimum+' pt)');
+        return {unit:'pt',value};
+      };
+      const next={...band};
+      if(values.mode==='fixed')next.sizing={mode:'fixed',height:size('height')};
+      else{
+        const minHeight=values.minHeight?size('minHeight'):undefined;
+        const maxHeight=values.maxHeight?size('maxHeight'):undefined;
+        if(minHeight&&maxHeight&&minHeight.value>maxHeight.value)throw Error('ความสูงขั้นต่ำต้องไม่เกินความสูงสูงสุด');
+        next.sizing={mode:'content',...(minHeight?{minHeight}:{}),...(maxHeight?{maxHeight}:{})};
+      }
+      // Setting a height must not switch an inherited page margin to explicit placement.
+      if(values.left!==get(band.placement?.left??margin?.left)||values.right!==get(band.placement?.right??margin?.right)||
+        values.offset!==get(band.placement?.offset??margin?.[edge]))
+        next.placement={mode:'page',left:pt('left'),right:pt('right'),offset:pt('offset')};
+      if(values.gap!==get(band.gap))next.gap=pt('gap');
+      stageDefinition(applyPart(draft.definition,at,'band',next),at,'band-settings');
+    },'ตามเนื้อหา · เว้นว่างได้ หากเกินความสูงสูงสุด ให้ลดข้อความหรือเพิ่มพื้นที่ก่อนส่งออก',controls=>{
+      const mode=controls.get('mode')!;
+      for(const key of ['minHeight','maxHeight']){
+        const input=controls.get(key) as HTMLInputElement;
+        input.required=false;input.placeholder=key==='minHeight'?'ตามเนื้อหา':'ตามพื้นที่หน้า';
+      }
+      const update=()=>{
+        for(const key of ['height','minHeight','maxHeight']){
+          const control=controls.get(key)!;
+          control.disabled=(key==='height')!==(mode.value==='fixed');
+          control.closest('label')!.style.display=control.disabled?'none':'';
+        }
+      };
       mode.addEventListener('change',update);update();
     });
 }
@@ -4536,7 +4591,7 @@ function showActions(item:Outline){
   }
   if(isBandNode(item))quick.append(add('แสดงบนหน้า · '+({first:'หน้าแรก',last:'หน้าสุดท้าย',all:'ทุกหน้า'}[bandItemPages(item)]),()=>editBandItemPages(item)));
   if(item.type==='header'||item.type==='footer'){
-    add('ขนาดและระยะของแถบ',()=>bandSettings(item),'edit','band','ขนาดและระยะ');
+    quick.append(add('ขนาดและระยะของแถบ',()=>bandSettings(item),'edit','band','ขนาดและระยะ'));
     add('+ เพิ่มเลขหน้า',()=>ask('เพิ่มเลขหน้า',[{key:'field',label:'ชนิด',options:[['current','เลขหน้าปัจจุบัน'],['total','จำนวนหน้าทั้งหมด'],['sectionTotal','จำนวนหน้าของ Section']]}],
       v=>stage({kind:'node',at,type:'page-field',pageField:v.field as 'current'|'total'|'sectionTotal'})),'add');
   }
@@ -8947,6 +9002,8 @@ async function loadPreview(trial?:Trial,current=()=>true,usable=current,structur
           knownBandOverflow?previewOverflowMessage:
           layoutIssue?.reason==='group-label-does-not-fit'?'ป้ายหัวกลุ่มข้อมูลวางในพื้นที่ที่กำหนดไม่พอ · ตรวจขนาดป้ายและพื้นที่ของกลุ่ม':
           layoutIssue?.reason==='omitted-destination'?'จัดหน้าตัวอย่างไม่ได้เพราะจุดอ้างอิงที่ผูกไว้ไม่อยู่ในผลจัดหน้า · ตรวจตำแหน่งอ้างอิงในโครง':
+          layoutIssue?.path?.startsWith('header.nodes.')?'จัดหัวกระดาษไม่พอดี · ตรวจความสูงในขนาดและระยะ หรือลดข้อความหัวกระดาษ':
+          layoutIssue?.path?.startsWith('footer.nodes.')?'จัดท้ายกระดาษไม่พอดี · ตรวจความสูงในขนาดและระยะ หรือลดข้อความท้ายกระดาษ':
           layoutIssue?'จัดหน้าตัวอย่างจากโครงและข้อมูลชุดนี้ไม่ได้ · ตรวจขนาดข้อความ พื้นที่ และระยะเว้นในโครง':
           detail?'ตรวจค่าตัวแปร · '+detail:'จัดหน้าทดลองไม่สำเร็จ';
         layoutRecoveryButton.hidden=!layoutIssue||directPreview||compactPreviewOnly()||sharedPreview||!!draft.readOnly;

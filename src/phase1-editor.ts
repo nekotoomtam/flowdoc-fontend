@@ -58,7 +58,7 @@ import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 import type {RetainedTrial,Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
 
 import {memberSpanOptions,FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
-import {hasTableEnding,frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
+import {canReachFooter,hasTableEnding,frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
 type ImportedTableSize = {sectionId:string;tableId:string;rowId:string;detailRowId?:string;columnCount?:number;recordRows?:string[];frames?:number[][];formLines?:number[][];filledGrid?:boolean;illustrated?:boolean;heightPt:number;recordGapPt?:number;endingId?:string;closingGapPt?:number;overlapPt?:number};
@@ -1231,6 +1231,7 @@ function refreshImportedImages(){
 function drawSectionPaper(root: Outline, preferred?: Format) {
   const sheet=element('div');sheet.className='definition-sheet';sheet.dataset.sectionId=root.id;
   const source=root.sectionRef.current.source;
+  const bodyGrid=source.fragment?.nodes[source.fragment.rootIds[0]];
   const sheetTables=draft.importedTables?.filter(size=>{
     if(size.sectionId!==root.sectionRef.current.id||!source.fragment?.rootIds.includes(size.tableId))return false;
     if(size.recordRows){
@@ -1375,7 +1376,8 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         if(props?.extendVerticalBordersToEnding)table.style.height=span;
       }else if(measuredBody)table.style.height=unit(imported.heightPt);
       // A measurement label in normal flow displaces the fixed form's footer grid.
-      const measuredBand=imported&&(item.ref.band==='header'||((imported.formLines||imported.filledGrid)&&item.ref.band==='footer'));
+      const measuredBand=(item.ref.band==='footer'&&bodyGrid?.props?.extendVerticalBordersToBodyEnd)||
+        (imported&&(item.ref.band==='header'||((imported.formLines||imported.filledGrid)&&item.ref.band==='footer')));
       if(draft.tableMeasurement && !(ending&&item.parent?.parent===ending) && !measuredBody && !measuredBand){
         const size=element('span');
         size.className='structure-table-height';size.dataset.tableHeightRef=refKey(item.ref);
@@ -1447,7 +1449,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
               const style=edgeStyle(edge);
               td.style.setProperty('border-'+side+'-style',({single:'solid',dashSmallGap:'dashed',thickThinWideGap:'double'} as Partial<Record<StrokeStyle,string>>)[style]??style);
               td.style.setProperty('border-'+side+'-width',length(edgeWidth(edge)));
-              td.style.setProperty('border-'+side+'-color',hex(stroke(edge)?.color??props?.borderColor??'000000'));
+              td.style.setProperty('border-'+side+'-color',edge==='insideVertical'&&item.node===bodyGrid&&props?.extendVerticalBordersToBodyEnd?'transparent':hex(stroke(edge)?.color??props?.borderColor??'000000'));
             }
             // Each shared edge is painted by one cell. Use the span's actual edge.
             const ownsGuide=edge===side?!guideOutline:side==='right'||side==='bottom';
@@ -1979,6 +1981,21 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
             if(moved)alignPaperDrop(moved,line,delta>0);
           }
         });
+      }
+    }
+    const grid=bodyGrid;
+    if(!focused&&grid?.props?.extendVerticalBordersToBodyEnd){
+      const edge=grid.props.borders?.insideVertical;
+      let x=points(margin.left);
+      for(const column of grid.columns?.slice(0,-1)??[]){
+        x+=points(column.width);
+        const rule=element('div');
+        rule.dataset.bodyRule='';rule.setAttribute('aria-hidden','true');
+        rule.style.cssText='position:absolute;pointer-events:none;transform:translateX(-50%)';
+        rule.style.left=unit(x);rule.style.top=length(top)||'0';rule.style.bottom=length(bottom)||'0';
+        rule.style.width=unit(points(edge?.width??grid.props.borderWidth)||.5);
+        rule.style.backgroundColor=hex(edge?.color??grid.props.borderColor??'000000');
+        content.append(rule);
       }
     }
     if(root.sectionRef.current.bodySideBorders&&!focused){
@@ -4095,17 +4112,21 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
     const position=[rowNumber?'แถว '+rowNumber+(rowNumber<=(table.node?.props?.headerRowCount??0)?' (หัวตาราง)':''):'',
       column?'คอลัมน์ '+column+(cell?.node?.props?.colSpan&&cell.node.props.colSpan>1?' ครอบ '+cell.node.props.colSpan+' คอลัมน์':''):''].filter(Boolean);
     note(position.length?'อยู่ในตาราง · '+position.join(' · '):'ตาราง',rows+' แถวต้นแบบ × '+columns+' คอลัมน์');
-    if(!draft.readOnly&&!table.ref.band&&!table.ref.formatId&&hasTableEnding(table.sectionRef.current,table.id)){
+    const summary=hasTableEnding(table.sectionRef.current,table.id);
+    const footer=table.node?.props?.extendVerticalBordersToBodyEnd||canReachFooter(draft.definition,table.sectionRef.current,table.id);
+    if(!draft.readOnly&&!table.ref.band&&!table.ref.formatId&&(summary||footer)){
       const label=element('label','เส้นแบ่งคอลัมน์');
       label.className='table-rule-ending';
       const choice=element('select');
       choice.setAttribute('aria-label','จุดสิ้นสุดเส้นแบ่งคอลัมน์');
-      choice.append(new Option('จบที่แถวสุดท้าย','row'),new Option('ยืดถึงส่วนสรุป','summary'));
+      choice.append(new Option('จบที่แถวสุดท้าย','row'));
+      if(summary)choice.append(new Option('ยืดถึงส่วนสรุป','summary'));
+      if(footer)choice.append(new Option('ยืดถึงท้ายกระดาษ (Footer)','footer'));
       const p=table.node?.props;
-      choice.value=p?.extendVerticalBordersToEnding?'summary':'row';
+      choice.value=p?.extendVerticalBordersToBodyEnd?'footer':p?.extendVerticalBordersToEnding?'summary':'row';
       const hidden=(p?.borders?.insideVertical?.style??p?.borderStyle??'single')==='none';
       choice.disabled=hidden;
-      choice.onchange=()=>stage({kind:'table-rule-end',at:table.ref,extend:choice.value==='summary'});
+      choice.onchange=()=>stage({kind:'table-rule-end',at:table.ref,extend:choice.value==='footer'?'footer':choice.value==='summary'});
       label.append(choice);
       if(hidden)label.append(element('small','เปิดเส้นแบ่งคอลัมน์ในเส้นขอบตารางก่อน'));
       paint.append(label);
@@ -4579,15 +4600,36 @@ function showActions(item:Outline){
     add(enabled?'แสดงหัวตารางเฉพาะหน้าแรก':'แสดงหัวตารางซ้ำเมื่อขึ้นหน้าใหม่',()=>stage({kind:'repeat-heading',at,enabled:!enabled}));
   }
   if(item.type==='table'){
-    add('เส้นขอบตาราง',()=>{
+    quick.append(add('เส้นขอบตาราง',()=>{
       const captions:Record<TableEdge,string>={top:'ขอบบน',right:'ขอบขวา',bottom:'ขอบล่าง',left:'ขอบซ้าย',insideHorizontal:'เส้นแบ่งแถว',insideVertical:'เส้นแบ่งคอลัมน์',headerBottom:'เส้นใต้หัวตาราง'};
       const options:[string,string][]=[['','ตามค่าของตาราง'],['single','เส้นทึบ'],['none','ไม่มีเส้น'],['dashed','เส้นประ'],['dotted','เส้นจุด'],['double','เส้นคู่'],['dashSmallGap','เส้นประถี่'],['thickThinWideGap','เส้นหนาคู่เส้นบาง']];
-      ask('เส้นขอบตาราง',tableEdges.map(key=>({key,label:captions[key],options:options.map(([v,t])=>[v||'inherit',t]),value:item.node?.props?.borders?.[key]?.style??'inherit'})),values=>{
-        const styles:Partial<Record<TableEdge,StrokeStyle|'inherit'>>={};
-        for(const side of tableEdges)styles[side]=values[side] as StrokeStyle|'inherit';
-        stage({kind:'table-edges',at,styles});
+      const fields=tableEdges.flatMap<FormField>(key=>{
+        const stroke=item.node?.props?.borders?.[key];
+        return [
+          {key,label:captions[key],options:options.map(([v,t])=>[v||'inherit',t]),value:stroke?.style??'inherit'},
+          {key:'width-'+key,label:'หนา (pt)',numeric:true,value:stroke?.width?String(+points(stroke.width).toFixed(6)):''}
+        ];
       });
-    },'edit','borders');
+      ask('เส้นขอบตาราง',fields,values=>{
+        const styles:Partial<Record<TableEdge,StrokeStyle|'inherit'>>={};
+        const widths:Partial<Record<TableEdge,number|null>>={};
+        for(const side of tableEdges){
+          styles[side]=values[side] as StrokeStyle|'inherit';
+          const key='width-'+side;
+          if(values[key]!==fields.find(field=>field.key===key)?.value)widths[side]=values[key]?Number(values[key]):null;
+        }
+        stage({kind:'table-edges',at,styles,widths});
+      },'เว้นว่างเพื่อใช้ความหนาตามตาราง หรือกำหนด 0.25–12 pt ทีละ 0.125 pt',controls=>{
+        for(const side of tableEdges){
+          const width=controls.get('width-'+side) as HTMLInputElement;
+          width.required=false;width.min='0.25';width.max='12';width.step='0.125';width.placeholder='ตามตาราง';
+          width.setAttribute('aria-label','ความหนา'+captions[side]+' (pt)');
+          const label=controls.get(side)!.parentElement!,row=element('div');
+          row.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) 105px;gap:10px';
+          label.before(row);row.append(label,width.parentElement!);
+        }
+      });
+    },'edit','borders'));
   }
   if(item.type==='table-cell'){
     const options=memberSpanOptions(draft.definition,at);

@@ -71,8 +71,8 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'label-value-table';at:Ref;labelWidth:number;tableWidth:number}
   | {kind:'block-metrics';at:Ref;size:number;leading:number;bold:boolean}
   | {kind:'cell-outline';at:Ref;enabled:boolean}
-  | {kind:'table-rule-end';at:Ref;extend:boolean}
-  | {kind:'table-edges';at:Ref;styles:Partial<Record<TableEdge,StrokeStyle|'inherit'>>}
+  | {kind:'table-rule-end';at:Ref;extend:boolean|'footer'}
+  | {kind:'table-edges';at:Ref;styles:Partial<Record<TableEdge,StrokeStyle|'inherit'>>;widths?:Partial<Record<TableEdge,number|null>>}
   | {kind:'table-column';at:Ref}
   | {kind:'paper-table';at:Ref;action:'resize';percent:number;edge?:'left'|'right'}
   | {kind:'paper-table';at:Ref;action:'align';align:'left'|'center'|'right'}
@@ -332,7 +332,7 @@ export function hasTableEnding(section:Section,id:string){
   const index=f?.rootIds.indexOf(id)??-1;
   if(!f||index<0||index!==f.rootIds.length-2)return false;
   const table=f.nodes[id],ending=f.nodes[f.rootIds[index+1]];
-  return table?.type==='table'&&(table.columns?.length??0)>1&&!table.props?.extendVerticalBordersToBodyEnd&&
+  return table?.type==='table'&&(table.columns?.length??0)>1&&
     ending?.type==='area'&&ending.props?.verticalAlign==='bottom';
 }
 export function plainBodyTable(def:Definition,at:Ref){
@@ -817,7 +817,7 @@ type LinkedGrid={body:LinkedTable;ending:LinkedTable;available:number};
 
 const linkedWidthTolerance=1e-6;
 
-function linkedGrid(def:Definition,section:Section):LinkedGrid|undefined{
+function linkedGrid(def:Definition,section:Section,requireEnabled=true):LinkedGrid|undefined{
   const fragment=section.source.fragment;
   if(!fragment||fragment.rootIds.length!==2)return;
   const [bodyId,endingId]=fragment.rootIds;
@@ -835,13 +835,30 @@ function linkedGrid(def:Definition,section:Section):LinkedGrid|undefined{
       return {at:{sectionId:section.id,formatId,nodeId:table.id},table,fragment:format.fragment};
   };
   const body=tableFor(root),ending=tableFor(endingRoot);
-  if(!body?.table.props?.extendVerticalBordersToBodyEnd||!ending)return;
+  if(!body||!ending||(requireEnabled&&!body.table.props?.extendVerticalBordersToBodyEnd))return;
   const page=def.pageLayouts?.[section.pageLayoutId??def.book.defaultPageLayoutId]?.page;
   const size=paperSizes[page?.size??'A4'];
   if(!size)return;
   const available=size[page?.orientation==='landscape'?1:0]
     -widthPoints(page?.margin?.left,0)-widthPoints(page?.margin?.right,0);
   return {body,ending,available};
+}
+
+// Mirror Core's column-rule scope before offering the footer endpoint.
+export function canReachFooter(def:Definition,section:Section,id:string){
+  const f=section.source.fragment,footer=section.footer;
+  if(!f||f.rootIds[0]!==id||section.role==='cover'||!footer||footer.fragment.nodes[footer.fragment.rootIds[0]]?.type!=='table'||
+    (section.footerMode??'all')!=='all'||footer.firstPageOnly?.length||footer.placement||footer.sizing?.mode==='fixed'||
+    widthPoints(footer.gap,0)>0||(section.header&&((section.headerMode??'all')!=='all'||section.header.firstPageOnly?.length)))return false;
+  const table=f.nodes[id],p=table?.props;
+  const plain=(t:DocNode,fragment:Fragment)=>!!t.rowIds?.length&&t.rowIds.every(row=>
+    fragment.nodes[row]?.cellIds?.every(cell=>(fragment.nodes[cell]?.props?.colSpan??1)===1));
+  if(table?.type!=='table'||(table.columns?.length??0)<2||p?.tableOffsetRatio||
+    (p?.borders?.insideVertical?.style??p?.borderStyle??'single')!=='single'||!plain(table,f))return false;
+  if(f.rootIds.length===1)return true;
+  const pair=linkedGrid(def,section,false);
+  return !!pair&&plain(pair.ending.table,pair.ending.fragment)&&
+    !checkLinkedWidths(pair,linkedWidths(pair.body),linkedWidths(pair.ending));
 }
 
 export function linkedGridFor(def:Definition,at:Ref){
@@ -1918,16 +1935,31 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
   }else if(change.kind==='table-rule-end'){
     const {node}=resolve(def,change.at);
     const section=def.sections.find(s=>s.id===change.at.sectionId);
-    if(!section||change.at.band||change.at.formatId||node?.type!=='table'||!hasTableEnding(section,node.id))
+    if(!section||change.at.band||change.at.formatId||node?.type!=='table')
+      return fail('เลือกตารางในเนื้อหาเอกสาร');
+    const props=node.props??={};
+    if(change.extend==='footer'&&!canReachFooter(def,section,node.id))
+      return fail('ใช้เส้นแบ่งทึบและตารางที่ตรงกับส่วนท้ายก่อน');
+    if(change.extend===true&&!hasTableEnding(section,node.id))
       return fail('เลือกตารางก่อนส่วนสรุปที่ชิดท้ายหน้า');
-    if(change.extend)(node.props??={}).extendVerticalBordersToEnding=true;
-    else if(node.props)delete node.props.extendVerticalBordersToEnding;
+    delete props.extendVerticalBordersToBodyEnd;
+    delete props.extendVerticalBordersToEnding;
+    if(change.extend==='footer')props.extendVerticalBordersToBodyEnd=true;
+    if(change.extend===true)props.extendVerticalBordersToEnding=true;
     selection=change.at;
   }else if(change.kind==='table-edges'){
     const {node}=resolve(def,change.at);
     if(node?.type!=='table')return fail('เลือกตารางก่อน');
     const props=node.props??={};
     for(const side of tableEdges){
+      const width=change.widths?.[side];
+      if(width===null){
+        const stroke=props.borders?.[side];
+        if(stroke){delete stroke.width;if(!Object.keys(stroke).length)delete props.borders![side];}
+      }else if(width!==undefined){
+        if(width<.25||width>12||!Number.isInteger(width*8))return fail('ใช้ความหนา 0.25–12 pt เพิ่มทีละ 0.125 pt');
+        (props.borders??={})[side]={...props.borders?.[side],width:{unit:'pt',value:width}};
+      }
       const style=change.styles[side];
       if(!style)continue;
       if(style==='inherit'){
@@ -1937,6 +1969,8 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
       }
       (props.borders??={})[side]={...props.borders?.[side],style};
     }
+    if(props.extendVerticalBordersToBodyEnd&&(props.borders?.insideVertical?.style??props.borderStyle??'single')!=='single')
+      return fail('เปลี่ยนปลายเส้นให้จบที่แถวสุดท้ายก่อนเปลี่ยนเส้นแบ่งคอลัมน์จากเส้นทึบ');
     if(props.borders&&!Object.keys(props.borders).length)delete props.borders;
     selection=change.at;
   }else if(change.kind==='row-bottom-padding'){

@@ -33,7 +33,7 @@ type Group = {id:string;tableId:string;rowTemplateIds:string[];source:{scope:str
 type CellRepeat = {id?:string;cellId:string;childTemplateIds:string[];source?:{scope:string;key:string}};
 export type Host = {fragment?:Fragment;repeats?:Repeat[];rowGroups?:Group[];cellRepeats?:CellRepeat[]};
 export type Format = Host & {sizing?:{mode:'auto'|'fixed';height?:Length};key:string;label?:string;ownerAreaId:string;inputSchema:Schema;fragment:Fragment};
-export type Band = Host & {firstPageOnly?:string[];baseTextStyleId?:string;inputSchema:Schema;fragment:Fragment;placement?:{mode:string;left:Length;right:Length;offset:Length};sizing?:{mode?:'content'|'fixed';height?:Length;minHeight?:Length;maxHeight?:Length};gap?:Length};
+export type Band = Host & {firstNodeIds?:string[];lastNodeIds?:string[];finalImageIds?:string[];firstPageOnly?:string[];baseTextStyleId?:string;inputSchema:Schema;fragment:Fragment;placement?:{mode:string;left:Length;right:Length;offset:Length};sizing?:{mode?:'content'|'fixed';height?:Length;minHeight?:Length;maxHeight?:Length};gap?:Length};
 type BandMode = 'all'|'first'|'continuation'|'none';
 export type Section = {id:string;label:string;nameBase?:string;sectionKey:string;pageLayoutId?:string;
   bodySideBorders?:boolean;role?:'body'|'cover';headerMode?:BandMode;footerMode?:BandMode;
@@ -83,7 +83,7 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'repeat-row';at:Ref;scope:'local'|'section'|'global';key:string;fields?:{key:string;type:'string'|'number'|'date'}[];header:boolean}
   | {kind:'row-bottom-padding';at:Ref;bottom:Length}
   | {kind:'cell-padding';at:Ref;padding:CellPadding}
-  | {kind:'band-item-pages';at:Ref;mode:'all'|'first'}
+  | {kind:'band-item-pages';at:Ref;mode:'all'|'first'|'last'}
   | {kind:'insert-tag';at:Ref;offset:number;scope:string;key:string}
   | {kind:'binding';at:Ref;scope:string;key:string;numberDisplay?:NumberDisplay;dateDisplay?:DateDisplay}
   | {kind:'group';at:Ref;scope:'global'|'section'|'local';key:string;member:string}
@@ -596,6 +596,13 @@ function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:str
   if(type==='columns')return {...at,nodeId:next.id,part:'column:0'};
   return {...at,nodeId:next.id};
 }
+export function retainBandRules(band:Band,previous:Band=band){
+  for(const field of ['firstNodeIds','lastNodeIds','finalImageIds'] as const){
+    const ids=previous[field]?.filter(id=>Object.hasOwn(band.fragment.nodes,id)&&
+      (field!=='finalImageIds'||band.fragment.nodes[id].type==='image'));
+    if(ids?.length)band[field]=ids;else delete band[field];
+  }
+}
 export function setBandFirstPageItems(band:Band,ids:readonly string[]){
   const selected=new Set(ids);
   const roots=band.fragment.rootIds.filter(id=>selected.has(id));
@@ -615,6 +622,7 @@ function remove(def:Definition,at:Ref):Ref{
     cleanHost(host,ids);list.splice(list.indexOf(node.id),1);
     if(at.band){const band=section[at.band]!;if(band.firstPageOnly)setBandFirstPageItems(band,band.firstPageOnly);}
     for(const id of ids)delete f.nodes[id];
+    if(at.band)retainBandRules(section[at.band]!);
     if(host===section.source&&!f.rootIds.length)section.source={kind:'blank'};
     return {...at,nodeId:parent?.id};
   }
@@ -1960,11 +1968,17 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
   }else if(change.kind==='band-item-pages'){
     const {section,node}=resolve(def,change.at);
     const band=change.at.band&&section[change.at.band];
-    if(!band||!node||change.at.part||change.at.formatId||!band.fragment.rootIds.includes(node.id))
-      return fail('เลือกชิ้นงานที่อยู่ใต้หัวหรือท้ายกระดาษโดยตรง');
-    const first=band.firstPageOnly?.filter(id=>id!==node.id)??[];
-    if(change.mode==='first')first.push(node.id);
-    setBandFirstPageItems(band,first);
+    if(!band||!node||change.at.part||change.at.formatId)return fail('เลือกชิ้นงานในหัวหรือท้ายกระดาษ');
+    setBandFirstPageItems(band,band.firstPageOnly?.filter(id=>id!==node.id)??[]);
+    for(const field of ['firstNodeIds','lastNodeIds','finalImageIds'] as const){
+      const remaining=band[field]?.filter(id=>id!==node.id);
+      if(remaining?.length)band[field]=remaining;else delete band[field];
+    }
+    if(change.mode==='first')(band.firstNodeIds??=[]).push(node.id);
+    if(change.mode==='last'){
+      if(change.at.band==='footer'&&node.type==='image')(band.finalImageIds??=[]).push(node.id);
+      else (band.lastNodeIds??=[]).push(node.id);
+    }
     selection=change.at;
   }else if(change.kind==='insert-tag'){
     const {node}=resolve(def,change.at);

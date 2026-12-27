@@ -20,18 +20,23 @@ function fixture(){
     sections:[{id:'s',label:'Section',sectionKey:'s',inputSchema:{fields:{}},source:{kind:'blank'},header:band(),footer:band()}]};
 }
 
-test('changes one root page rule at a time and rejects nested pieces',()=>{
+test('switches independent page rules for roots and nested content',()=>{
   const source=fixture();
   const apply=(definition,band,nodeId,mode)=>applyStructureChange(definition,{kind:'band-item-pages',at:{sectionId:'s',band,nodeId},mode}).definition;
   const footer=apply(source,'footer','first','first');
-  assert.deepEqual(footer.sections[0].footer.firstPageOnly,['first']);
-  assert.equal(source.sections[0].footer.firstPageOnly,undefined);
+  assert.deepEqual(footer.sections[0].footer.firstNodeIds,['first']);
+  assert.equal(source.sections[0].footer.firstNodeIds,undefined);
   const both=apply(footer,'header','next','first');
-  assert.deepEqual(both.sections[0].header.firstPageOnly,['next']);
+  assert.deepEqual(both.sections[0].header.firstNodeIds,['next']);
   const cleared=apply(both,'footer','first','all');
-  assert.equal(Object.hasOwn(cleared.sections[0].footer,'firstPageOnly'),false);
-  assert.deepEqual(cleared.sections[0].header.firstPageOnly,['next']);
-  assert.throws(()=>apply(cleared,'footer','nested','first'),/โดยตรง/);
+  assert.equal(Object.hasOwn(cleared.sections[0].footer,'firstNodeIds'),false);
+  assert.deepEqual(cleared.sections[0].header.firstNodeIds,['next']);
+  const nested=apply(cleared,'footer','nested','first');
+  assert.deepEqual(nested.sections[0].footer.firstNodeIds,['nested']);
+  const last=apply(nested,'footer','nested','last');
+  assert.deepEqual(last.sections[0].footer.lastNodeIds,['nested']);
+  assert.equal(last.sections[0].footer.firstNodeIds,undefined);
+  assert.equal(apply(last,'footer','nested','all').sections[0].footer.lastNodeIds,undefined);
 });
 
 test('preserves saved page rules on band edits and removes them when the root is deleted',()=>{

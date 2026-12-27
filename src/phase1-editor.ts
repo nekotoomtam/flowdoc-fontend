@@ -4040,11 +4040,13 @@ function showCellInspector(item:Outline){
   cellInspector.replaceChildren(heading,description,options);
   cellInspector.onsubmit=event=>event.preventDefault();
 }
-function isBandRoot(item:Outline){
-  return Boolean(item.node&&!item.ref.part&&item.band?.fragment.rootIds.includes(item.id));
+function isBandNode(item:Outline){
+  return Boolean(item.node&&!item.ref.part&&item.band&&Object.hasOwn(item.band.fragment.nodes,item.id));
 }
 function bandItemPages(item:Outline){
-  return item.band?.firstPageOnly?.includes(item.id)?'first':'all';
+  const band=item.band;
+  if(band?.lastNodeIds?.includes(item.id)||band?.finalImageIds?.includes(item.id))return 'last';
+  return band?.firstPageOnly?.includes(item.id)||band?.firstNodeIds?.includes(item.id)?'first':'all';
 }
 function editBandItemPages(item:Outline){
   const current=bandItemPages(item);
@@ -4052,10 +4054,10 @@ function editBandItemPages(item:Outline){
   const mode=item.ref.band==='header'?item.sectionRef.current.headerMode:item.sectionRef.current.footerMode;
   const note=mode&&mode!=='all'?(mode==='none'?'Section นี้ซ่อน'+band+'อยู่':mode==='first'?'Section นี้แสดง'+band+'เฉพาะหน้าแรก':
     'Section นี้แสดง'+band+'เฉพาะหน้าถัดไป ถ้าเลือกหน้าแรก ชิ้นงานนี้จะไม่แสดง'):undefined;
-  ask('แสดงบนหน้า · '+item.label,[{key:'mode',label:'แสดงบนหน้า',value:current,options:[['all','ทุกหน้าที่แสดง'+band],['first','หน้าแรกของ Section']]}],values=>{
-    const mode=values.mode==='first'?'first':'all';
+  ask('แสดงบนหน้า · '+item.label,[{key:'mode',label:'แสดงบนหน้า',value:current,options:[['all','ทุกหน้าที่แสดง'+band],['first','หน้าแรกของ Section'],['last','หน้าสุดท้ายของ Section']]}],values=>{
+    const mode=values.mode==='first'||values.mode==='last'?values.mode:'all';
     if(mode!==current)stage({kind:'band-item-pages',at:item.ref,mode});
-  },note);
+  },note??'นับหน้าในส่วนเอกสารนี้ เมื่อซ่อนชิ้นงานจะคงพื้นที่เดิมไว้');
 }
 function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
   const panel=q('layout-facts'),summary=q('paper-layout-summary'),actions=q('paper-layout-actions');
@@ -4167,7 +4169,7 @@ function showLayoutFacts(item:Outline,spacing?:'before'|'after'){
     if(cell&&cell!==item)navigate('เลือกเซลล์',cell);
     if(table!==item)navigate('เลือกตาราง',table);
   }
-  if(isBandRoot(item))note('แสดงบนหน้า',bandItemPages(item)==='first'?'หน้าแรกของ Section':'ตามการตั้งค่าของ'+(item.ref.band==='header'?'หัวกระดาษ':'ท้ายกระดาษ'));
+  if(isBandNode(item))note('แสดงบนหน้า',bandItemPages(item)==='last'?'หน้าสุดท้ายของ Section':bandItemPages(item)==='first'?'หน้าแรกของ Section':'ตามการตั้งค่าของ'+(item.ref.band==='header'?'หัวกระดาษ':'ท้ายกระดาษ'));
   if(item.type==='text-block'&&!item.node?.children?.length&&props?.heightMode==='fixed'&&props.height){
     const prior=props.height;
     note('ความสูงบล็อกเว้นระยะ',displayLength(prior));
@@ -4511,7 +4513,7 @@ function showActions(item:Outline){
       add('+ แทรกหลัง',()=>chooseNode(parent,choices,{anchor:item.id,side:'after'}),'add');
     }
   }
-  if(isBandRoot(item))add('แสดงบนหน้า',()=>editBandItemPages(item));
+  if(isBandNode(item))quick.append(add('แสดงบนหน้า · '+({first:'หน้าแรก',last:'หน้าสุดท้าย',all:'ทุกหน้า'}[bandItemPages(item)]),()=>editBandItemPages(item)));
   if(item.type==='header'||item.type==='footer'){
     add('ขนาดและระยะของแถบ',()=>bandSettings(item),'edit','band','ขนาดและระยะ');
     add('+ เพิ่มเลขหน้า',()=>ask('เพิ่มเลขหน้า',[{key:'field',label:'ชนิด',options:[['current','เลขหน้าปัจจุบัน'],['total','จำนวนหน้าทั้งหมด'],['sectionTotal','จำนวนหน้าของ Section']]}],

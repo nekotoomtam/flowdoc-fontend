@@ -1,6 +1,6 @@
 import {copyRootOrder,nodeAt} from './editor-fragment-update';
 
-export type Field = {type:string; label?:string; default?:unknown; allowEmpty?:boolean; items?:Schema; areaId?:string; required?:boolean; description?:string; timeZone?:string; computed?:{calculation?:'packageQuantityInWords'|'packageTotalInWords';arrayField?:string;inputs:{quantity:string;unit:string}}; formula?:{operation:"sum";source:{areaId:string;formatKey:string;arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}};
+export type Field = {type:string; label?:string; default?:unknown; allowEmpty?:boolean; items?:Schema; areaId?:string; required?:boolean; description?:string; timeZone?:string; computed?:{calculation?:'packageQuantityInWords'|'packageTotalInWords';arrayField?:string;format?:'rectangularTank'|'cylindricalTank';inputs:{quantity:string;unit:string}}; formula?:{operation:"sum";source:{areaId:string;formatKey:string;arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}};
 export type Schema = {type?:'object'; fields:Record<string,Field>};
 export type InlineStyle = {familyStyleId?:string;bold?:boolean;italic?:boolean;underline?:boolean;fontSizePt?:number;color?:string};
 export type NumberDisplay = 'digits'|'words-th'|'words-en';

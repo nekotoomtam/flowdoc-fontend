@@ -38,7 +38,7 @@ import './editor-block-grips.css';
 import './editor-table-rows.css';
 import {mountFrameResize,paperFrameSelector} from './editor-frame-resize';
 import {treeIcon} from './editor-tree-icon';
-import {addBand,addVariable,sumSources,applyPart,canEditSectionContent,changePage,newDefinition,partValue,settings} from './editor-creation';
+import {addBand,addVariable,packageSources,setPackageTotal,sumSources,applyPart,canEditSectionContent,changePage,newDefinition,partValue,settings} from './editor-creation';
 import type {Part} from './editor-creation';
 import {openVisualAuthoring} from './editor-visual-authoring';
 import {continuesTailEdit,mountTrial,trialTailDirection} from './editor-trial';
@@ -2116,6 +2116,10 @@ function variableGroup(schema:Schema,scope:string,label:string,at?:Ref){
       field.setAttribute('aria-description','ใช้ '+count+' จุด');
       field.dataset.variableScope=scope;field.dataset.variablePath=path;
       li.append(field);
+      if(at&&scope==='section'&&!base&&creationMode()&&!draft.readOnly&&definition.computed?.calculation==='packageTotalInWords'){
+        const change=button('แก้สูตรรวมยอด',()=>askPackageTotal(at,key));
+        change.dataset.schemaAction='';change.setAttribute('aria-label','แก้สูตรรวมยอด '+key);li.append(change);
+      }
       if(definition.items)li.append(fields(definition.items,path+'[].'));
       list.append(li);
     }
@@ -2125,6 +2129,10 @@ function variableGroup(schema:Schema,scope:string,label:string,at?:Ref){
   if(at&&creationMode()&&!draft.readOnly){
     const add=button('+ ประกาศตัวแปร',()=>askVariable(at,scope as 'global'|'section'|'local'|'header'|'footer',label));
     const part:Part=scope==='global'?'globalSchema':scope==='section'?'section-schema':scope==='local'?'format-schema':'band-schema';
+    if(scope==='section'){
+      const total=button('+ รวมยอดเป็นคำ',()=>askPackageTotal(at));
+      total.dataset.schemaAction='';container.append(total);
+    }
     const edit=button('แก้ไข / ลบตัวแปร',()=>editPart(at,part,'ตัวแปร · '+label));
     for(const control of [add,edit]){control.dataset.schemaAction='';container.append(control);}
   }
@@ -3257,6 +3265,34 @@ function editSum(at:Ref,key:string){
     };
     source.addEventListener('change',updateMode);dataset.addEventListener('change',updateFields);
     updateFields();updateMode();
+  });
+}
+function askPackageTotal(at:Ref,existing?:string){
+  const section=draft.definition.sections.find(s=>s.id===at.sectionId)!;
+  const lists=packageSources(section);
+  const prior=existing?section.inputSchema.fields[existing]?.computed:undefined;
+  if(!lists.length||prior&&!lists.some(l=>l.key===prior.arrayField)){
+    status.textContent='กำหนดแถววนซ้ำใน Section ที่มีช่องข้อความสำหรับจำนวนและหน่วยก่อนสร้างสูตร';
+    return;
+  }
+  ask(existing?'แก้สูตรรวมยอด · '+existing:'รวมยอดจากแถววนซ้ำเป็นคำ',[
+    ...existing?[]:[{key:'key',label:'ชื่อตัวแปรภาษาอังกฤษ',value:Object.hasOwn(section.inputSchema.fields,'packageSummary')?'':'packageSummary'}],
+    {key:'arrayField',label:'รายการที่วนซ้ำ',options:lists.map(l=>[l.key,l.label]),value:prior?.arrayField},
+    {key:'quantity',label:'ช่องจำนวน',options:[]},{key:'unit',label:'ช่องหน่วย',options:[]},
+    {key:'format',label:'รูปแบบคำอ่านภาษาอังกฤษ',value:prior?.format??'standard',
+      options:[['standard','ทั่วไป · ตามหน่วยในรายการ'],['rectangularTank','ถังทรงเหลี่ยม · TK'],['cylindricalTank','ถังทรงกระบอก · ISO TANK']]}
+  ],v=>stageDefinition(setPackageTotal(draft.definition,at,v,existing),at,'variable'),
+  'ใช้จำนวนเต็มในช่องข้อความและหน่วยเดียวกันทุกแถว จากนั้นแทรกตัวแปรนี้ในตำแหน่งสรุป',controls=>{
+    const list=controls.get('arrayField')!;
+    const update=()=>{
+      const columns=lists.find(l=>l.key===list.value)!.columns;
+      for(const key of ['quantity','unit'] as const){
+        const select=controls.get(key) as HTMLSelectElement;
+        select.replaceChildren(new Option('เลือกช่อง',''),...columns.map(([id,label])=>new Option(label,id)));
+        if(prior?.arrayField===list.value)select.value=prior.inputs[key];
+      }
+    };
+    list.addEventListener('change',update);update();
   });
 }
 function askVariable(at:Ref,scope:'global'|'section'|'local'|'header'|'footer',label:string){

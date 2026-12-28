@@ -1369,12 +1369,13 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       if(nativeGrid)table.dataset.authoredGrid='';
       const measuredBody=imported && !item.ref.band && !item.format && item.id===imported.tableId;
       // A CSS table height is a minimum. Grow with content, never pad every repeated row.
+      const ruledBody=measuredBody&&props?.extendVerticalBordersToBodyEnd;
       if(measuredBody&&ruledEnding){
         // Keep the closing area stationary in both modes. Only the grid grows.
         const span=unit(Math.max(0,imported.heightPt-overlap+(imported.closingGapPt??0)));
         block.style.minHeight=span;
         if(props?.extendVerticalBordersToEnding)table.style.height=span;
-      }else if(measuredBody&&!bodyGrid?.props?.extendVerticalBordersToBodyEnd)table.style.height=unit(imported.heightPt);
+      }else if(measuredBody&&!ruledBody)table.style.height=unit(imported.heightPt);
       // A measurement label in normal flow displaces the fixed form's footer grid.
       const measuredBand=(item.ref.band==='footer'&&bodyGrid?.props?.extendVerticalBordersToBodyEnd)||
         (imported&&(item.ref.band==='header'||((imported.formLines||imported.filledGrid)&&item.ref.band==='footer')));
@@ -1410,7 +1411,9 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
         const row=rows[index];
         const ordinal=(paged?.page.start??0)+index+1;
         const tr=element('tr');tr.dataset.authoredRow=String(ordinal);
-        if(measuredBody&&(imported.detailRowId||imported.recordRows||imported.formLines)&&index>=headers)tr.dataset.importedRecord='';
+        // A single repeated row also needs compact field labels and blank
+        // spacer lines. Their editing padding must not expand the page.
+        if(measuredBody&&(ruledBody||imported.detailRowId||imported.recordRows||imported.formLines)&&index>=headers)tr.dataset.importedRecord='';
         if(measuredBody&&index<headers){
           // Give surplus height to the body, keeping the header at its intrinsic height.
           tr.style.height='1px';
@@ -1458,14 +1461,14 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
             let inset=padding?points(padding):defaultCellPadding;
             // Imported padding runs from stroke center to content. Collapsed
             // HTML cells already include half the shared stroke on each side.
-            if((nativeGrid||measuredBody&&imported.filledGrid)&&padding&&hasBorder(edge)&&(side==='top'||side==='bottom')){
+            if((nativeGrid||ruledBody||measuredBody&&imported.filledGrid)&&padding&&hasBorder(edge)&&(side==='top'||side==='bottom')){
               inset=Math.max(0,inset-points(edgeWidth(edge))/2);
             }
             if(measuredBody&&headers===1&&imported.recordGapPt){
               if(index===0&&side==='bottom')inset=Math.max(0,inset-imported.recordGapPt);
               if(index===1&&side==='top'&&row.id===imported.rowId)inset+=imported.recordGapPt;
             }
-            if(measuredBody&&!ruledEnding&&!props?.extendVerticalBordersToBodyEnd&&overlap&&side==='bottom'&&endRow===item.node?.rowIds?.length)inset+=overlap;
+            if(measuredBody&&!ruledEnding&&!ruledBody&&overlap&&side==='bottom'&&endRow===item.node?.rowIds?.length)inset+=overlap;
             td.style.setProperty('padding-'+side,unit(inset));
           }
           if(guideEdges.length)td.dataset.guideEdges=guideEdges.join(' ');

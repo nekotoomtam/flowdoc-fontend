@@ -1663,7 +1663,7 @@ body.paper-authoring #paper [data-paper-literal-edit]{
 @font-face{font-family:ImportedFormBold;src:url('/assets/preview-sarabun-bold.ttf') format('truetype');font-weight:700}
 
 /* Measurements are editor hints, never a row in the authored grid. */
-#paper .definition-sheet[data-authored-grid] :is(.definition-band,.definition-table:has(>table[data-authored-grid])) .structure-table-height{
+#paper .definition-table>.structure-table-height{
   position:absolute;right:0;bottom:100%;z-index:2;pointer-events:none;visibility:hidden
 }
-#paper .definition-sheet[data-authored-grid] .definition-table:hover>.structure-table-height{visibility:visible}
+#paper .definition-table:is(:hover,:focus-within)>.structure-table-height{visibility:visible}

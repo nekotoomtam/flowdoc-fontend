@@ -1269,7 +1269,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   const ending=formatWorkspace?undefined:root.children.find((item,index)=>
     item.type==='area'&&item.children.length===1&&item.node?.props?.verticalAlign==='bottom'&&
     (imported?.endingId?item.id===imported.endingId&&root.children[index-1]?.id===imported.tableId:
-      root.children[index-1]?.type==='table'&&containsImage(item)));
+      root.children[index-1]?.type==='table'&&(containsImage(item)||(openGrid&&root.children[index-1]?.node===bodyGrid))));
   const overlap=ending?imported?.overlapPt??0:0;
   const ruledEnding=ending&&imported&&hasTableEnding(root.sectionRef.current,imported.tableId)&&
     !source.fragment?.nodes[imported.tableId]?.props?.extendVerticalBordersToBodyEnd&&
@@ -1373,7 +1373,7 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const nativeGrid=hasGrid&&!item.ref.band&&!item.format&&authoredGrid(item.node);
       // Compact field labels across the grid and its bands without changing
       // the padding, stroke widths or natural wrapping of editable text.
-      if(nativeGrid||(openGrid&&!item.format&&(item.ref.band||item.node===bodyGrid)))table.dataset.authoredGrid='';
+      if(nativeGrid||(openGrid&&((!item.format&&(item.ref.band||item.node===bodyGrid))||(ending&&item.parent?.parent===ending))))table.dataset.authoredGrid='';
       const measuredBody=imported && !item.ref.band && !item.format && item.id===imported.tableId;
       // A CSS table height is a minimum. Grow with content, never pad every repeated row.
       const ruledBody=measuredBody&&props?.extendVerticalBordersToBodyEnd;
@@ -2027,13 +2027,15 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       }
     }
     const grid=bodyGrid;
-    if(!focused&&grid?.props?.extendVerticalBordersToBodyEnd){
+    if(!focused&&(openGrid||grid?.props?.extendVerticalBordersToBodyEnd)){
       // Let the header and footer consume their actual heights before positioning the closing area.
       const closing=blocks.find(block=>block.hasAttribute('data-import-ending'));
       if(closing){
         content.style.display='flex';content.style.flexDirection='column';
         closing.style.marginTop='auto';
       }
+    }
+    if(!focused&&grid?.props?.extendVerticalBordersToBodyEnd){
       const edge=grid.props.borders?.insideVertical;
       let x=points(margin.left);
       for(const column of grid.columns?.slice(0,-1)??[]){

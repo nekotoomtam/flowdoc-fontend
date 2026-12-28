@@ -1630,6 +1630,16 @@ body.paper-authoring #paper [data-paper-literal-edit]{
 #paper [data-import-ending]>.area-picker{position:absolute;bottom:100%;left:0;z-index:2}
 #paper [data-import-ending]:not(:hover)>.area-picker:not(:focus-visible){opacity:0;pointer-events:none}
 
+/* The footer rule meets the body dividers without adding to row height. */
+#paper table[data-footer-rule] > tbody > tr:first-child > td{
+  border-top-style:none!important;
+}
+#paper table[data-footer-rule]{position:relative}
+#paper table[data-footer-rule]::before{
+  content:"";position:absolute;pointer-events:none;inset-inline:0;top:0;
+  transform:translateY(-50%);height:var(--footer-rule-width);background:var(--footer-rule-color);
+}
+
 /* Compact native page fields occupy one measured line in an imported band. */
 #paper :is([data-imported-table],.definition-sheet[data-authored-grid]) .definition-text:has(> [data-kind="system-page-field"]) :is(.definition-inline,.tag-slot){
   vertical-align:top;line-height:inherit;height:1em;min-height:0;margin-block:0;

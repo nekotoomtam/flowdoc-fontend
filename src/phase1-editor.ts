@@ -1394,6 +1394,18 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const edgeStyle=(edge:TableEdge)=>stroke(edge)?.style??props?.borderStyle??'single';
       const edgeWidth=(edge:TableEdge)=>stroke(edge)?.width??props?.borderWidth??{unit:'pt' as const,value:.5};
       const authoredBorders=Boolean(props?.borders||props?.borderStyle);
+      // Core measures from the stroke centre. A collapsed top border would
+      // add its width to the first spacer row and move the whole footer up.
+      const footerGrid=item.ref.band==='footer'&&item.parent?.type==='footer'&&
+        bodyGrid?.props?.extendVerticalBordersToBodyEnd&&item.band?.fragment.rootIds[0]===item.id;
+      if(footerGrid){
+        table.dataset.authoredGrid='';
+        if(authoredBorders&&edgeStyle('top')==='single'){
+          table.dataset.footerRule='';
+          table.style.setProperty('--footer-rule-width',length(edgeWidth('top')));
+          table.style.setProperty('--footer-rule-color',hex(stroke('top')?.color??props?.borderColor??'000000'));
+        }
+      }
       const hasBorder=(edge:TableEdge)=>!authoredBorders||(edgeStyle(edge)!=='none'&&edgeWidth(edge).value>0);
       const guideOutline=paperAuthoring&&!sides.some(hasBorder);
       if(guideOutline)table.dataset.guideOutline='';

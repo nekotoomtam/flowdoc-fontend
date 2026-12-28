@@ -57,7 +57,7 @@ import {visibleDraft,openingDraft,sameOpeningRows,rangeDraft} from './preview-fi
 import {browserFont} from '../scripts/preview-worker-fonts.mjs';
 import type {RetainedTrial,Trial,TrialTailDirection,TrialTailEdit} from './editor-trial';
 
-import {memberSpanOptions,FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
+import {memberSpanOptions,FormatBindingRequired,reorderTargets, canMoveBetweenCells, applyStructureChange, areaRowsAvailable, bottomAreaAvailable, canAppendColumn, canAddPlainRows, defaultCellPadding, groupSources, lengthInPoints, paddingSides, refKey, structureOrder} from './editor-structure';
 import {canReachFooter,hasTableEnding,frameAvailableWidth,frameContentWidth,frameInsets,invalidateTextWidths,layoutDividerLimits,legacyFrameInfo,paperSizes,tableDividerLimits,tableEdges,type TableEdge,type StrokeStyle} from './editor-structure';
 import type {MoveBinding, Band, Change, Definition, DocNode, Format, Fragment, Host, Inline, Length, Ref, Schema, Section} from './editor-structure';
 
@@ -1939,6 +1939,16 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     align.disabled=!bottom&&!bottomAreaAvailable(draft.definition,area.ref);
     align.title=align.disabled?'ใช้กับ Area สุดท้ายระดับ Section ที่รองรับ':bottom?'เปลี่ยนเป็นต่อจากเนื้อหา':'วางชิดล่างของหน้าสุดท้าย';
     switcher.append(align);
+    const count=area.node?.props?.minPreviousRows??0;
+    if(count||areaRowsAvailable(draft.definition,area.ref)){
+      switcher.append(button(count?'อยู่กับท้ายตาราง ≥ '+count+' แถว':'อยู่กับท้ายตาราง · อัตโนมัติ',()=>{
+        ask('แถวที่อยู่หน้าเดียวกับ Area',[{key:'rows',label:'จำนวนแถวท้ายตารางขั้นต่ำ',numeric:true,value:String(count)}],values=>{
+          const change=applyStructureChange(draft.definition,{kind:'area-rows',at:area.ref,count:Number(values.rows)});
+          stageDefinition(change.definition,focused.ref,'area-rows');
+        },'ไม่นับหัวตาราง · 0 ใช้การแบ่งหน้าเดิม · ถ้าพื้นที่ไม่พอ ระบบจะแบ่งหน้าตามพื้นที่จริง',
+        controls=>{const input=controls.get('rows') as HTMLInputElement;input.min='0';input.step='1';});
+      }));
+    }
     if(area.children.length===1&&area.parent?.type==='section'&&!focused.format?.repeats?.length)switcher.append(button('ย้ายไปหัวหรือท้ายกระดาษ',()=>moveToBand(area.ref)));
     const innerWidth=width-points(margin.left)-points(margin.right);
     const measure=element('small');
@@ -8410,7 +8420,7 @@ function requiresServiceFields(definition:Definition){
     return !!schema&&Object.values(schema.fields).some(field=>field.computed||field.formula||dependsOnService(field.items));
   }
   return dependsOnService(definition.globalSchema)||definition.sections.some(s=>
-    s.source.fragment?.rootIds.some(id=>s.source.fragment?.nodes[id]?.props?.extendVerticalBordersToEnding)||
+    s.source.fragment?.rootIds.some(id=>s.source.fragment?.nodes[id]?.props?.extendVerticalBordersToEnding||s.source.fragment?.nodes[id]?.props?.minPreviousRows)||
     s.source.rowGroups?.some(group=>group.summary)||[s.inputSchema,s.header?.inputSchema,s.footer?.inputSchema].some(dependsOnService))||
     Object.values(definition.areaFormats??{}).some(format=>format.rowGroups?.some(group=>group.summary)||dependsOnService(format.inputSchema));
 }

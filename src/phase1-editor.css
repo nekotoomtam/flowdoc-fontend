@@ -414,6 +414,9 @@ body:not(.paper-authoring) #paper.show-guides td:has(>.definition-cell-control[a
 .trial-field-hit:focus-visible{fill:var(--paper-field-wash);stroke:var(--paper-field-edge);stroke-width:1;outline:none}
 
 #preview-paper:empty{display:none}
+.package-preview-prompt{max-width:32rem;margin:8vh auto;padding:28px 20px;text-align:center;background:white;border:1px solid var(--line);border-radius:12px}
+.package-preview-prompt strong{font-size:1.15rem}
+.package-preview-prompt p{color:var(--muted);margin:10px 0 18px}
 #preview-paper:not(:empty)+#trial-empty-sheet{display:none}
 #trial-empty-sheet{background:var(--ui-paper-stage,var(--workspace));padding:16px}
 #trial-empty-sheet .preview-page-sheet{aspect-ratio:595.276/841.89}

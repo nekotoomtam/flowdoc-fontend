@@ -6,6 +6,30 @@ import {previewDatePlaceholder} from '../scripts/trial-date-fields.mjs';
 type SampleData=Record<string,unknown>;
 type Upload={id:string;bytes:string};
 type Path=(string|number)[];
+type Total=NonNullable<Field['computed']>;
+type PackageRole='quantity'|'unit'|'TK'|'ISO TANK';
+class TrialFieldError extends Error{
+  constructor(message:string,readonly input?:HTMLTextAreaElement){super(message);}
+}
+
+// Mirror PackageTotal's input rules for feedback only. Core still computes and validates the total.
+export function packageIssue(rows:readonly SampleData[],total:Total){
+  const {quantity,unit}=total.inputs;
+  let expected=total.format==='rectangularTank'?'TK':total.format==='cylindricalTank'?'ISO TANK':'';
+  let sum=0;
+  for(const [index,row] of rows.entries()){
+    const count=String(row[quantity]??'').trim();
+    const label=String(row[unit]??'').trim().replace(/\s+/g,' ').toUpperCase();
+    const rowLabel='รายการที่ '+(index+1)+' · ';
+    if(!/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(count))
+      return {index,key:quantity,message:rowLabel+'กรอกจำนวนเป็นจำนวนเต็มตั้งแต่ 0 ขึ้นไป'};
+    sum+=Number(count.replaceAll(',',''));
+    if(sum>=1e15)return {index,key:quantity,message:rowLabel+'ยอดรวมต้องไม่เกิน 15 หลัก'};
+    if(!label||expected&&label!==expected)
+      return {index,key:unit,message:rowLabel+(expected?'ระบุหน่วยเป็น '+expected:'กรอกหน่วยของสินค้า')};
+    expected=label;
+  }
+}
 type ReadContext={files:Map<string,File>;fields:Map<string,HTMLTextAreaElement>;blanks:Path[];numberBlanks?:Path[];dateBlanks?:Path[];apiImages?:{path:Path;file?:File}[];requireImages?:boolean;retaining?:boolean;includeEmptyDates?:boolean};
 type Read=(context:ReadContext,path:Path)=>unknown;
 type SampleFill={image:File;nextAnchor:()=>string;record:()=>void};
@@ -61,7 +85,7 @@ async function fileBytes(file:File){
   for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
   return btoa(binary);
 }
-export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string,waitingOnForm?:boolean)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],pendingTail:()=>TrialTailEdit|undefined)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections?:ImportedRecord[];images?:ImportImages},inputDelay=()=>80,onInvalid=()=>{},retained?:RetainedTrial){
+export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definition:Definition,starter:ReadonlyMap<string,string>,changed:(structural:boolean,key?:string,waitingOnForm?:boolean)=>void,render:(trial:Trial,current:()=>boolean,usable:()=>boolean,structure:number,fields:ReadContext['fields'],pendingTail:()=>TrialTailEdit|undefined)=>Promise<void>,locate:(key:string,label:string)=>void,initial?:{data:SampleData;sections?:ImportedRecord[];images?:ImportImages},inputDelay=()=>80,onInvalid:(message?:string,fill?:()=>void)=>void=()=>{},retained?:RetainedTrial,imported=false){
   const fieldName=paperFieldNames(definition);
   const error=node('p');error.className='trial-error';error.setAttribute('role','alert');
   let editVersion=0,structureVersion=0,bindings=new Map<string,HTMLTextAreaElement>(),running=false;
@@ -180,17 +204,27 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       },
     };
   }
-  function fields(schema:Schema,sectionLabel='',headingLevel?:string,values:SampleData={}){
+  function fields(schema:Schema,sectionLabel='',headingLevel?:string,values:SampleData={},totals:Total[]=[],inRow=false){
     const element=node('div');element.className='trial-fields';
     const controls=new Map<string,Control>();
-    const computedInputs=new Map<string,'quantity'|'unit'>();
+    const computedInputs=new Map<string,PackageRole>();
+    const byArray=new Map<string,Total[]>();
+    for(const total of totals){
+      computedInputs.set(total.inputs.quantity,'quantity');
+      computedInputs.set(total.inputs.unit,total.format==='rectangularTank'?'TK':total.format==='cylindricalTank'?'ISO TANK':'unit');
+    }
     for(const field of Object.values(schema.fields)){
-      if(!field.computed||field.computed.calculation==='packageTotalInWords')continue;
+      if(!field.computed)continue;
+      if(field.computed.calculation==='packageTotalInWords'){
+        const key=field.computed.arrayField;
+        if(key)byArray.set(key,[...byArray.get(key)??[],field.computed]);
+        continue;
+      }
       computedInputs.set(field.computed.inputs.quantity,'quantity');
       computedInputs.set(field.computed.inputs.unit,'unit');
     }
     for(const [key,field] of Object.entries(schema.fields)){
-      const result=fieldControl(key,field,fieldName(schema,key),sectionLabel,headingLevel,computedInputs.get(key),values[key]);
+      const result=fieldControl(key,field,fieldName(schema,key),sectionLabel,headingLevel,computedInputs.get(key),values[key],byArray.get(key),inRow);
       if(!['area','array'].includes(field.type)){
         result.element.dataset.fieldName=fieldName(schema,key);
         result.element.title=key;
@@ -212,7 +246,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       return data;
     }};
   }
-  function fieldControl(key:string,field:Field,name:string,sectionLabel:string,headingLevel?:string,computedInput?:'quantity'|'unit',value?:unknown):Control{
+  function fieldControl(key:string,field:Field,name:string,sectionLabel:string,headingLevel?:string,computedInput?:PackageRole,value?:unknown,totals:Total[]=[],inRow=false):Control{
     const label=name+(field.required?' (ต้องระบุ)':'');
     if(field.formula){
       const output=node('output','—');output.dataset.formulaResult=key;
@@ -266,7 +300,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
       const items=Array.isArray(value)?value:undefined;
       const list=collection(panel,field.type==='area'?'+ เพิ่ม Format ในพื้นที่':'+ เพิ่มรายการ',(seed,index)=>{
         const item=record(index===undefined?undefined:items?.[index]);
-        if(field.type==='array')return fields(field.items??{fields:{}},sectionLabel,undefined,item);
+        if(field.type==='array')return fields(field.items??{fields:{}},sectionLabel,undefined,item,totals,true);
         const automatic=derived.find(format=>format.key===seed);
         if(automatic){
           const input=fields(automatic.inputSchema,sectionLabel,undefined,record(item.data)),body=node('div');
@@ -302,6 +336,10 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
         field.type==='array'||field.required===true);
       return {element:panel,fill:list.fill,read(context,path){
         const entries=list.read(context,path);
+        if(!context.retaining&&!context.apiImages)for(const total of totals){
+          const issue=packageIssue(entries as SampleData[],total);
+          if(issue)throw new TrialFieldError(issue.message,context.fields.get(JSON.stringify([...path,issue.index,issue.key])));
+        }
         const available=context.retaining?entries.filter(entry=>entry!==undefined):entries;
         return context.retaining||available.length||field.required?available:undefined;
       }};
@@ -384,12 +422,18 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     if(key==='anchor')input.dataset.trialAnchor='';
     return {element:labeled(label,input),fill(sample){
       if(input.value.trim())return;
-      input.value=computedInput==='quantity'?'1':key==='anchor'?sample.nextAnchor():sampleTextValue(key,field,sectionLabel,headingLevel);
+      if(computedInput==='quantity')input.value='1';
+      else if(computedInput==='TK'||computedInput==='ISO TANK')input.value=computedInput;
+      else if(computedInput==='unit'&&inRow)input.value='BOX';
+      else if(key==='anchor')input.value=sample.nextAnchor();
+      // Imported bands have fixed heights. Avoid wrapping sample descriptions
+      // or field names into the next band.
+      else input.value=imported?'ABC':sampleTextValue(key,field,sectionLabel,headingLevel);
       sample.record();
     },read(context,path){
       context.fields.set(JSON.stringify(path),input);
       const value=valueOf(input);
-      if(!value&&!computedInput)context.blanks.push(path);
+      if(!value&&!computedInput&&!(imported&&inRow&&field.allowEmpty&&!field.required))context.blanks.push(path);
       return value;
     }};
   }
@@ -521,7 +565,7 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
   noFields.className='trial-search-empty';
   noFields.setAttribute('role','status');
   noFields.hidden=true;
-  form.replaceChildren(sampleControls,fieldsPanel,noFields,error);
+  form.replaceChildren(sampleControls,error,fieldsPanel,noFields);
 
   const openBeforeSearch=new Map<HTMLDetailsElement,boolean>();
   function filterFields(){
@@ -603,7 +647,15 @@ export function mountTrial(form:HTMLFormElement,search:HTMLInputElement,definiti
     }catch(cause){
       if(current()){
         error.textContent=cause instanceof Error?cause.message:'จัดหน้าทดลองไม่สำเร็จ';
-        onInvalid();
+        if(cause instanceof TrialFieldError){
+          const target=cause.input;
+          if(target)error.append(' ',button('ไปยังช่องนี้',()=>{
+            search.value='';filterFields();
+            for(let el=target.parentElement;el;el=el.parentElement)if(el instanceof HTMLDetailsElement)el.open=true;
+            target.focus();target.scrollIntoView({block:'center'});
+          }));
+          onInvalid(cause.message,()=>sampleButton.click());
+        }else onInvalid();
       }
     }finally{running=false;schedule(0);}
   }

@@ -9416,7 +9416,29 @@ function openPreview(){
     }
   },(key,label)=>{void locateFormField(key,label);},sample?{data:sample.data,sections:hasRecords?[records[recordIndex]]:records,images:recoveryTrial?.images??draft.importImages}:
     draft.templateImageKeys?{data:draft.templateImageKeys,images:draft.importImages}:undefined,
-  ()=>workerActive?24:80,setWaitingPaperField,retained);
+  ()=>workerActive?24:80,(message,fill)=>{
+    setWaitingPaperField();
+    if(message){
+      cancelPreview();
+      previewStatus.textContent=message;
+      const prompt=document.createElement('div');
+      prompt.className='package-preview-prompt';
+      const heading=document.createElement('strong');
+      heading.textContent='กรอกข้อมูลสินค้าเพื่อดูยอดรวม';
+      const detail=document.createElement('p');
+      detail.textContent=message;
+      prompt.append(heading,detail);
+      if(fill){
+        const trySample=document.createElement('button');
+        trySample.type='button';trySample.className='primary';
+        trySample.textContent='เติมตัวอย่างเพื่อดูหน้าเอกสาร';
+        trySample.onclick=fill;
+        prompt.append(trySample);
+      }
+      previewPaper.replaceChildren(prompt);
+      refreshButtons();
+    }
+  },retained,!!(draft.importSourcePages||draft.importedTables?.length));
 }
 let previewIssueRequest:AbortController|undefined;
 function clearPreviewIssue(){

@@ -1253,7 +1253,12 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
   const authoredGrid=(node?:DocNode)=>node?.type==='table'&&node.props?.borderStyle==='single'&&
     !!node.props.borderWidth&&!!node.props.headerRowCount&&node.props.repeatHeaderRows;
   const hasGrid=!imported&&source.fragment?.rootIds.some(id=>authoredGrid(source.fragment?.nodes[id]));
-  if(hasGrid)sheet.dataset.authoredGrid='';
+  // Open tables can contain a repeat group followed by a closing row.
+  // Use the authored rules even when the old import row count no longer matches.
+  const openGrid=bodyGrid?.type==='table'&&bodyGrid.props?.borderStyle==='none'&&
+    bodyGrid.props.repeatHeaderRows&&bodyGrid.props.headerRowCount&&
+    bodyGrid.props.borders?.headerBottom?.style==='single'&&!bodyGrid.props.extendVerticalBordersToBodyEnd;
+  if(hasGrid||openGrid)sheet.dataset.authoredGrid='';
   if(imported?.formLines)sheet.dataset.importedForm='';
   // A saved image in a single closing format is visible even without import measurements.
   const containsImage=(item:Outline):boolean=>{
@@ -1366,7 +1371,9 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       block.classList.add('definition-table');
       const imported=sheetTables?.find(size=>size.tableId===item.id)??sheetTables?.[0];
       const nativeGrid=hasGrid&&!item.ref.band&&!item.format&&authoredGrid(item.node);
-      if(nativeGrid)table.dataset.authoredGrid='';
+      // Compact field labels across the grid and its bands without changing
+      // the padding, stroke widths or natural wrapping of editable text.
+      if(nativeGrid||(openGrid&&!item.format&&(item.ref.band||item.node===bodyGrid)))table.dataset.authoredGrid='';
       const measuredBody=imported && !item.ref.band && !item.format && item.id===imported.tableId;
       // A CSS table height is a minimum. Grow with content, never pad every repeated row.
       const ruledBody=measuredBody&&props?.extendVerticalBordersToBodyEnd;

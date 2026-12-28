@@ -11,7 +11,7 @@ import {layoutPreview} from './trial-engine-layout.mjs';
 
 const reject=(status,error)=>({status,body:{error}});
 const invalid=result=>({status:422,body:{issues:result.issues.slice(0,20).map(({code,path})=>({code,path}))}});
-export function createTrialExports(root,readDraft,resourcesFor,resolveDraft=draft=>draft,{projectPdfBorders}={}){
+export function createTrialExports(root,readDraft,resourcesFor,resolveDraft=draft=>draft,{projectPdfBorders,importBackgrounds}={}){
   let active;
   const directory=process.env.FLOWDOC_SECTION_BACKGROUND_DIR;
   const backgrounds=directory?sectionBackgrounds(directory):undefined;
@@ -44,7 +44,15 @@ export function createTrialExports(root,readDraft,resourcesFor,resolveDraft=draf
       const sectionImages=new Map(),images=new Map();
       for(const section of composed.value.sections??[]){
         const setting=settings[section.definitionId];
-        if(!setting)continue;
+        if(!setting){
+          const source=!sharedDraft&&importBackgrounds?.[section.definitionId];
+          if(source){
+            const bytes=Buffer.from(source.png,'base64');
+            sectionImages.set(section.sectionId,{bytes,format:'png',box:source.box,
+              sha256:createHash('sha256').update(bytes).digest('hex')});
+          }
+          continue;
+        }
         if(!images.has(setting.sha256)){
           const image=await backgrounds.image(draft.templateId,setting.sha256);
           if(!image||createHash('sha256').update(image.bytes).digest('hex')!==setting.sha256)

@@ -1,6 +1,6 @@
 import {copyRootOrder,nodeAt} from './editor-fragment-update';
 
-export type Field = {type:string; label?:string; default?:unknown; allowEmpty?:boolean; items?:Schema; areaId?:string; required?:boolean; description?:string; timeZone?:string; computed?:{calculation?:'packageQuantityInWords';inputs:{quantity:string;unit:string}}; formula?:{operation:"sum";source:{areaId:string;formatKey:string;arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}};
+export type Field = {type:string; label?:string; default?:unknown; allowEmpty?:boolean; items?:Schema; areaId?:string; required?:boolean; description?:string; timeZone?:string; computed?:{calculation?:'packageQuantityInWords'|'packageTotalInWords';arrayField?:string;format?:'rectangularTank'|'cylindricalTank';inputs:{quantity:string;unit:string}}; formula?:{operation:"sum";source:{areaId:string;formatKey:string;arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}};
 export type Schema = {type?:'object'; fields:Record<string,Field>};
 export type InlineStyle = {familyStyleId?:string;bold?:boolean;italic?:boolean;underline?:boolean;fontSizePt?:number;color?:string};
 export type NumberDisplay = 'digits'|'words-th'|'words-en';
@@ -18,8 +18,8 @@ export type StrokeStyle='single'|'none'|'dashed'|'dotted'|'double'|'dashSmallGap
 type Stroke={style?:StrokeStyle;width?:Length;color?:string};
 export type DocNode = {
   id:string; type:string; role?:{role:string};
-  props?:{outline?:boolean;areaId?:string;verticalAlign?:string;colSpan?:number;rowSpan?:number;columnIndex?:number;
-    anchorId?:unknown;tableOffsetRatio?:number;headerRowCount?:number;extendVerticalBordersToBodyEnd?:boolean;repeatHeaderRows?:boolean;allowBreak?:boolean;textStyleId?:string;heightMode?:'content'|'fixed';
+  props?:{outline?:boolean;areaId?:string;minPreviousRows?:number;minPreviousItems?:number;verticalAlign?:string;colSpan?:number;rowSpan?:number;columnIndex?:number;
+    anchorId?:unknown;tableOffsetRatio?:number;headerRowCount?:number;extendVerticalBordersToBodyEnd?:boolean;extendVerticalBordersToEnding?:boolean;repeatHeaderRows?:boolean;allowBreak?:boolean;textStyleId?:string;heightMode?:'content'|'fixed';
     borders?:Partial<Record<TableEdge,Stroke>>;borderStyle?:StrokeStyle;
     width?:Length;height?:Length;minHeight?:Length;gap?:Length;border?:{width?:Length;color?:string};
     borderWidth?:Length;borderColor?:string;headerFillColor?:string;fillColor?:string;
@@ -29,11 +29,11 @@ export type DocNode = {
 };
 export type Fragment = {rootIds:string[];nodes:Record<string,DocNode>};
 type Repeat = {tableId:string;rowTemplateId:string;source?:{scope:string;key:string}};
-type Group = {id:string;tableId:string;rowTemplateIds:string[];source:{scope:string;key:string};memberRepeat:{rowTemplateId:string;source:{scope:string;key:string};emptyRowTemplateId:string};pagination?:{keepStart:boolean}};
+type Group = {id:string;tableId:string;rowTemplateIds:string[];source:{scope:string;key:string};memberRepeat:{rowTemplateId:string;source:{scope:string;key:string};emptyRowTemplateId:string};summary?:{rowTemplateId:string;sumFields:string[]};pagination?:{keepStart:boolean}};
 type CellRepeat = {id?:string;cellId:string;childTemplateIds:string[];source?:{scope:string;key:string}};
 export type Host = {fragment?:Fragment;repeats?:Repeat[];rowGroups?:Group[];cellRepeats?:CellRepeat[]};
 export type Format = Host & {sizing?:{mode:'auto'|'fixed';height?:Length};key:string;label?:string;ownerAreaId:string;inputSchema:Schema;fragment:Fragment};
-export type Band = Host & {firstPageOnly?:string[];baseTextStyleId?:string;inputSchema:Schema;fragment:Fragment;placement?:{mode:string;left:Length;right:Length;offset:Length};sizing?:{mode?:'content'|'fixed';height?:Length;minHeight?:Length;maxHeight?:Length};gap?:Length};
+export type Band = Host & {firstNodeIds?:string[];lastNodeIds?:string[];finalImageIds?:string[];firstPageOnly?:string[];baseTextStyleId?:string;inputSchema:Schema;fragment:Fragment;placement?:{mode:string;left:Length;right:Length;offset:Length};sizing?:{mode?:'content'|'fixed';height?:Length;minHeight?:Length;maxHeight?:Length};gap?:Length};
 type BandMode = 'all'|'first'|'continuation'|'none';
 export type Section = {id:string;label:string;nameBase?:string;sectionKey:string;pageLayoutId?:string;
   bodySideBorders?:boolean;role?:'body'|'cover';headerMode?:BandMode;footerMode?:BandMode;
@@ -71,22 +71,24 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'label-value-table';at:Ref;labelWidth:number;tableWidth:number}
   | {kind:'block-metrics';at:Ref;size:number;leading:number;bold:boolean}
   | {kind:'cell-outline';at:Ref;enabled:boolean}
-  | {kind:'table-edges';at:Ref;styles:Partial<Record<TableEdge,StrokeStyle|'inherit'>>}
+  | {kind:'table-rule-end';at:Ref;extend:boolean|'footer'}
+  | {kind:'table-edges';at:Ref;styles:Partial<Record<TableEdge,StrokeStyle|'inherit'>>;widths?:Partial<Record<TableEdge,number|null>>}
   | {kind:'table-column';at:Ref}
   | {kind:'paper-table';at:Ref;action:'resize';percent:number;edge?:'left'|'right'}
   | {kind:'paper-table';at:Ref;action:'align';align:'left'|'center'|'right'}
   | {kind:'paper-table';at:Ref;action:'fit'|'equal'}
   | {kind:'paper-table';at:Ref;action:'append-column'|'append-row';index?:number}
   | {kind:'table-insert-column';at:Ref;side:'before'|'after'}
+  | {kind:'area-rows';at:Ref;count:number;unit?:'rows'|'items'}
   | {kind:'area-bottom';at:Ref;bottom:boolean}
   | {kind:'repeat-row';at:Ref;scope:'local'|'section'|'global';key:string;fields?:{key:string;type:'string'|'number'|'date'}[];header:boolean}
   | {kind:'row-bottom-padding';at:Ref;bottom:Length}
   | {kind:'cell-padding';at:Ref;padding:CellPadding}
-  | {kind:'band-item-pages';at:Ref;mode:'all'|'first'}
+  | {kind:'band-item-pages';at:Ref;mode:'all'|'first'|'last'}
   | {kind:'insert-tag';at:Ref;offset:number;scope:string;key:string}
   | {kind:'binding';at:Ref;scope:string;key:string;numberDisplay?:NumberDisplay;dateDisplay?:DateDisplay}
   | {kind:'group';at:Ref;scope:'global'|'section'|'local';key:string;member:string}
-  | {kind:'merge'|'merge-down'|'split';at:Ref}
+  | {kind:'merge'|'merge-down'|'split';at:Ref;through?:number}
   | {kind:'reorder';at:Ref;delta:-1|1;targetId?:string} | {kind:'move';at:Ref;to:Ref;bindings?:Record<string,string>} | {kind:'delete';at:Ref};
 const schema=():Schema=>({type:'object',fields:{}});
 const uid=()=>crypto.randomUUID();
@@ -227,16 +229,36 @@ function addGroup(def:Definition,change:Extract<Change,{kind:'group'}>){
     pagination:{keepStart:true}});
   return {...change.at,nodeId:rowTemplateIds[1]};
 }
-function changeCellSpan(def:Definition,at:Ref,kind:'merge'|'merge-down'|'split'){
+export function memberSpanOptions(def:Definition,at:Ref){
+  const {host,node,fragment:f}=resolve(def,at);
+  if(!f||node?.type!=='table-cell'||!host.rowGroups?.length)return;
+  const row=owner(f,node.id),table=row&&owner(f,row.id);
+  if(!row||!table||!host.rowGroups.some(g=>g.tableId===table.id&&g.memberRepeat.rowTemplateId===row.id))return;
+  const index=row.cellIds!.indexOf(node.id);
+  const start=(node.props?.columnIndex??index)+1;
+  let end=start+(node.props?.colSpan??1)-1;
+  const options:[string,string][]=[];
+  for(const id of row.cellIds!.slice(index+1)){
+    const cell=f.nodes[id];
+    if((cell.props?.columnIndex??end)!==end||(cell.props?.rowSpan??1)!==1)break;
+    end+=cell.props?.colSpan??1;
+    options.push([String(end),'คอลัมน์ '+start+'–'+end]);
+  }
+  return options;
+}
+function changeCellSpan(def:Definition,at:Ref,kind:'merge'|'merge-down'|'split',through?:number){
   const {host,node,fragment:f}=resolve(def,at);
   if(node?.type!=='table-cell'||!f)return fail('เลือกเซลล์ก่อน');
   const row=owner(f,node.id),table=row&&owner(f,row.id);
-  if(!row||!table||host.repeats?.some(r=>r.tableId===table.id)||host.rowGroups?.some(r=>r.tableId===table.id)||
+  const member=memberSpanOptions(def,at);
+  if(member&&(kind==='merge-down'||(node.props?.rowSpan??1)>1))return fail('ผสานได้เฉพาะภายในแถวรายละเอียดเดียวกัน');
+  if(through!==undefined&&(kind!=='merge'||!member?.some(([end])=>Number(end)===through)))return fail('เลือกคอลัมน์ปลายทางในแถวรายละเอียด');
+  if(!row||!table||host.repeats?.some(r=>r.tableId===table.id)||(!member&&host.rowGroups?.some(r=>r.tableId===table.id))||
     table.rowIds!.some(id=>f.nodes[id].cellIds!.some(cell=>host.cellRepeats?.some(r=>r.cellId===cell))))
     return fail('เลือกเซลล์ในตารางคงที่ก่อนผสาน');
   const rows=table.rowIds!.map(id=>f.nodes[id]);
   const rowIndex=rows.indexOf(row);
-  for(const r of rows){
+  for(const r of member?[row]:rows){
     let col=0;
     for(const id of r.cellIds!){
       const props=f.nodes[id].props??={};
@@ -267,10 +289,21 @@ function changeCellSpan(def:Definition,at:Ref,kind:'merge'|'merge-down'|'split')
     if([...node.childIds!,...neighbor.childIds!].some(k=>f.nodes[k].type==='area'))return fail('ย้าย Area ออกจากเซลล์ก่อนผสาน');
     if(down)props.rowSpan=height+(neighbor.props!.rowSpan??1);
     else props.colSpan=width+(neighbor.props!.colSpan??1);
-    node.childIds!.push(...neighbor.childIds!);
+    for(const id of neighbor.childIds!){
+      const child=f.nodes[id];
+      // A newly split cell contains one empty editor placeholder, not a new line of cargo.
+      if(member&&neighbor.childIds!.length===1&&child.type==='text-block'&&!child.children?.length&&
+        child.role?.role==='paragraph'&&Object.keys(child.props??{}).every(k=>k==='textStyleId')&&
+        child.props?.textStyleId===Object.keys(def.styles)[0])delete f.nodes[id];
+      else node.childIds!.push(id);
+    }
     target.cellIds!.splice(target.cellIds!.indexOf(neighbor.id),1);delete f.nodes[neighbor.id];
   }
   return at;
+}
+export function areaRowsAvailable(def:Definition,at:Ref){
+  const {fragment}=resolve(def,at);
+  return bottomAreaAvailable(def,at)&&fragment?.nodes[fragment.rootIds.at(-2)!]?.type==='table';
 }
 export function bottomAreaAvailable(def:Definition,at:Ref){
   const {section,node,fragment}=resolve(def,at);
@@ -298,6 +331,14 @@ function tableLane(f:Fragment,id:string){
     const column=group.columns?.find(c=>c.childIds?.includes(id));
     if(column)return {group,column};
   }
+}
+export function hasTableEnding(section:Section,id:string){
+  const f=section.source.fragment;
+  const index=f?.rootIds.indexOf(id)??-1;
+  if(!f||index<0||index!==f.rootIds.length-2)return false;
+  const table=f.nodes[id],ending=f.nodes[f.rootIds[index+1]];
+  return table?.type==='table'&&(table.columns?.length??0)>1&&
+    ending?.type==='area'&&ending.props?.verticalAlign==='bottom';
 }
 export function plainBodyTable(def:Definition,at:Ref){
   if(at.part||at.band||at.formatId||!at.nodeId)return;
@@ -587,6 +628,13 @@ function addNode(def:Definition,at:Ref,type:string,source?:{scope:string;key:str
   if(type==='columns')return {...at,nodeId:next.id,part:'column:0'};
   return {...at,nodeId:next.id};
 }
+export function retainBandRules(band:Band,previous:Band=band){
+  for(const field of ['firstNodeIds','lastNodeIds','finalImageIds'] as const){
+    const ids=previous[field]?.filter(id=>Object.hasOwn(band.fragment.nodes,id)&&
+      (field!=='finalImageIds'||band.fragment.nodes[id].type==='image'));
+    if(ids?.length)band[field]=ids;else delete band[field];
+  }
+}
 export function setBandFirstPageItems(band:Band,ids:readonly string[]){
   const selected=new Set(ids);
   const roots=band.fragment.rootIds.filter(id=>selected.has(id));
@@ -606,6 +654,7 @@ function remove(def:Definition,at:Ref):Ref{
     cleanHost(host,ids);list.splice(list.indexOf(node.id),1);
     if(at.band){const band=section[at.band]!;if(band.firstPageOnly)setBandFirstPageItems(band,band.firstPageOnly);}
     for(const id of ids)delete f.nodes[id];
+    if(at.band)retainBandRules(section[at.band]!);
     if(host===section.source&&!f.rootIds.length)section.source={kind:'blank'};
     return {...at,nodeId:parent?.id};
   }
@@ -773,7 +822,7 @@ type LinkedGrid={body:LinkedTable;ending:LinkedTable;available:number};
 
 const linkedWidthTolerance=1e-6;
 
-function linkedGrid(def:Definition,section:Section):LinkedGrid|undefined{
+function linkedGrid(def:Definition,section:Section,requireEnabled=true):LinkedGrid|undefined{
   const fragment=section.source.fragment;
   if(!fragment||fragment.rootIds.length!==2)return;
   const [bodyId,endingId]=fragment.rootIds;
@@ -791,13 +840,30 @@ function linkedGrid(def:Definition,section:Section):LinkedGrid|undefined{
       return {at:{sectionId:section.id,formatId,nodeId:table.id},table,fragment:format.fragment};
   };
   const body=tableFor(root),ending=tableFor(endingRoot);
-  if(!body?.table.props?.extendVerticalBordersToBodyEnd||!ending)return;
+  if(!body||!ending||(requireEnabled&&!body.table.props?.extendVerticalBordersToBodyEnd))return;
   const page=def.pageLayouts?.[section.pageLayoutId??def.book.defaultPageLayoutId]?.page;
   const size=paperSizes[page?.size??'A4'];
   if(!size)return;
   const available=size[page?.orientation==='landscape'?1:0]
     -widthPoints(page?.margin?.left,0)-widthPoints(page?.margin?.right,0);
   return {body,ending,available};
+}
+
+// Mirror Core's column-rule scope before offering the footer endpoint.
+export function canReachFooter(def:Definition,section:Section,id:string){
+  const f=section.source.fragment,footer=section.footer;
+  if(!f||f.rootIds[0]!==id||section.role==='cover'||!footer||footer.fragment.nodes[footer.fragment.rootIds[0]]?.type!=='table'||
+    (section.footerMode??'all')!=='all'||footer.firstPageOnly?.length||footer.placement||footer.sizing?.mode==='fixed'||
+    widthPoints(footer.gap,0)>0||(section.header&&((section.headerMode??'all')!=='all'||section.header.firstPageOnly?.length)))return false;
+  const table=f.nodes[id],p=table?.props;
+  const plain=(t:DocNode,fragment:Fragment)=>!!t.rowIds?.length&&t.rowIds.every(row=>
+    fragment.nodes[row]?.cellIds?.every(cell=>(fragment.nodes[cell]?.props?.colSpan??1)===1));
+  if(table?.type!=='table'||(table.columns?.length??0)<2||p?.tableOffsetRatio||
+    (p?.borders?.insideVertical?.style??p?.borderStyle??'single')!=='single'||!plain(table,f))return false;
+  if(f.rootIds.length===1)return true;
+  const pair=linkedGrid(def,section,false);
+  return !!pair&&plain(pair.ending.table,pair.ending.fragment)&&
+    !checkLinkedWidths(pair,linkedWidths(pair.body),linkedWidths(pair.ending));
 }
 
 export function linkedGridFor(def:Definition,at:Ref){
@@ -1750,6 +1816,14 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     }
     ensureCellContentWidth(table,fragment!);
     selection=change.at;
+  }else if(change.kind==='area-rows'){
+    const {node}=resolve(def,change.at);
+    if(node?.type!=='area'||!Number.isSafeInteger(change.count)||change.count<0||
+       (change.count&&!areaRowsAvailable(def,change.at)))return fail('ระบุจำนวนแถวเต็มตั้งแต่ 0 สำหรับ Area ท้ายตาราง');
+    delete node.props!.minPreviousRows;
+    delete node.props!.minPreviousItems;
+    if(change.count)node.props![change.unit==='items'?'minPreviousItems':'minPreviousRows']=change.count;
+    selection=change.at;
   }else if(change.kind==='area-bottom'){
     const {node}=resolve(def,change.at);
     if(node?.type!=='area'||(change.bottom&&!bottomAreaAvailable(def,change.at)))return fail('ชิดล่างได้เฉพาะ Area สุดท้ายที่รองรับ');
@@ -1871,11 +1945,34 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     if(!node||!['text-block','image','line'].includes(node.type))return fail('เลือกข้อความ ภาพ หรือเส้น');
     (node.props??={})[node.type==='text-block'?'textAlign':'align']=change.align;
     selection=change.at;
+  }else if(change.kind==='table-rule-end'){
+    const {node}=resolve(def,change.at);
+    const section=def.sections.find(s=>s.id===change.at.sectionId);
+    if(!section||change.at.band||change.at.formatId||node?.type!=='table')
+      return fail('เลือกตารางในเนื้อหาเอกสาร');
+    const props=node.props??={};
+    if(change.extend==='footer'&&!canReachFooter(def,section,node.id))
+      return fail('ใช้เส้นแบ่งทึบและตารางที่ตรงกับส่วนท้ายก่อน');
+    if(change.extend===true&&!hasTableEnding(section,node.id))
+      return fail('เลือกตารางก่อนส่วนสรุปที่ชิดท้ายหน้า');
+    delete props.extendVerticalBordersToBodyEnd;
+    delete props.extendVerticalBordersToEnding;
+    if(change.extend==='footer')props.extendVerticalBordersToBodyEnd=true;
+    if(change.extend===true)props.extendVerticalBordersToEnding=true;
+    selection=change.at;
   }else if(change.kind==='table-edges'){
     const {node}=resolve(def,change.at);
     if(node?.type!=='table')return fail('เลือกตารางก่อน');
     const props=node.props??={};
     for(const side of tableEdges){
+      const width=change.widths?.[side];
+      if(width===null){
+        const stroke=props.borders?.[side];
+        if(stroke){delete stroke.width;if(!Object.keys(stroke).length)delete props.borders![side];}
+      }else if(width!==undefined){
+        if(width<.25||width>12||!Number.isInteger(width*8))return fail('ใช้ความหนา 0.25–12 pt เพิ่มทีละ 0.125 pt');
+        (props.borders??={})[side]={...props.borders?.[side],width:{unit:'pt',value:width}};
+      }
       const style=change.styles[side];
       if(!style)continue;
       if(style==='inherit'){
@@ -1885,6 +1982,8 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
       }
       (props.borders??={})[side]={...props.borders?.[side],style};
     }
+    if(props.extendVerticalBordersToBodyEnd&&(props.borders?.insideVertical?.style??props.borderStyle??'single')!=='single')
+      return fail('เปลี่ยนปลายเส้นให้จบที่แถวสุดท้ายก่อนเปลี่ยนเส้นแบ่งคอลัมน์จากเส้นทึบ');
     if(props.borders&&!Object.keys(props.borders).length)delete props.borders;
     selection=change.at;
   }else if(change.kind==='row-bottom-padding'){
@@ -1943,11 +2042,17 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
   }else if(change.kind==='band-item-pages'){
     const {section,node}=resolve(def,change.at);
     const band=change.at.band&&section[change.at.band];
-    if(!band||!node||change.at.part||change.at.formatId||!band.fragment.rootIds.includes(node.id))
-      return fail('เลือกชิ้นงานที่อยู่ใต้หัวหรือท้ายกระดาษโดยตรง');
-    const first=band.firstPageOnly?.filter(id=>id!==node.id)??[];
-    if(change.mode==='first')first.push(node.id);
-    setBandFirstPageItems(band,first);
+    if(!band||!node||change.at.part||change.at.formatId)return fail('เลือกชิ้นงานในหัวหรือท้ายกระดาษ');
+    setBandFirstPageItems(band,band.firstPageOnly?.filter(id=>id!==node.id)??[]);
+    for(const field of ['firstNodeIds','lastNodeIds','finalImageIds'] as const){
+      const remaining=band[field]?.filter(id=>id!==node.id);
+      if(remaining?.length)band[field]=remaining;else delete band[field];
+    }
+    if(change.mode==='first')(band.firstNodeIds??=[]).push(node.id);
+    if(change.mode==='last'){
+      if(change.at.band==='footer'&&node.type==='image')(band.finalImageIds??=[]).push(node.id);
+      else (band.lastNodeIds??=[]).push(node.id);
+    }
     selection=change.at;
   }else if(change.kind==='insert-tag'){
     const {node}=resolve(def,change.at);
@@ -1979,7 +2084,12 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
   }else if(change.kind==='group'){
     selection=addGroup(def,change);
   }else if(change.kind==='merge'||change.kind==='merge-down'||change.kind==='split'){
-    selection=changeCellSpan(def,change.at,change.kind);
+    selection=changeCellSpan(def,change.at,change.kind,change.through);
+    if(change.through!==undefined){
+      const cell=resolve(def,change.at).node!;
+      while(cell.props!.columnIndex!+(cell.props!.colSpan??1)<change.through)
+        changeCellSpan(def,change.at,'merge');
+    }
   }else if(change.kind==='delete'){
     selection=remove(def,change.at);
   }else if(change.kind==='move'){

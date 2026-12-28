@@ -15,6 +15,23 @@ function windowEligible(d, partial) {
   return true;
 }
 
+// src/composition/tableSuffix.ts
+function rowsForItems(d, id, count) {
+  const table = id && d.nodes[id];
+  if (!table || table.type !== "table") return;
+  const groups = table.rowGroups ?? [];
+  const starts = new Set(groups.map((g) => g.rowIds[0]));
+  const totals = new Set(groups.map((g) => g.summaryRowId));
+  let first;
+  for (let i = table.rowIds.length - 1; i >= table.props.headerRowCount; i--) {
+    const row = table.rowIds[i], origin = d.sourceMap[row];
+    if (!starts.has(row) && (origin?.groupId !== void 0 || origin?.itemIndex === void 0 || totals.has(row))) continue;
+    first = i;
+    if (--count === 0) break;
+  }
+  return first === void 0 ? Math.min(count, table.rowIds.length - table.props.headerRowCount) : table.rowIds.length - first;
+}
+
 // src/composition/resolvedDocument.ts
 function validTableOffset(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
@@ -498,6 +515,19 @@ var validNumber = (value) => typeof value === "number" && Number.isFinite(value)
 function formulaSource(value, schema, index) {
   if (!object(value) || !keys(value, ["operation", "source", "lookup"]) || value.operation !== "sum") return;
   const source = value.source;
+  if (object(source) && own(source, "groupField")) {
+    if (own(value, "lookup") || !keys(source, ["groupField", "arrayField", "valueField"])) return;
+    const { groupField, arrayField: arrayField2, valueField: valueField2 } = source;
+    if (!name(groupField) || !name(arrayField2) || !name(valueField2) || !own(schema.fields, groupField)) return;
+    const groups = schema.fields[groupField];
+    if (groups?.type !== "array" || !object(groups.items?.fields) || !own(groups.items.fields, arrayField2)) return;
+    const array2 = groups.items.fields[arrayField2];
+    if (array2?.type !== "array" || !object(array2.items?.fields) || !own(array2.items.fields, valueField2)) return;
+    const field2 = array2.items.fields[valueField2];
+    if (field2?.type === "number" && !field2.formula)
+      return { area: { key: groupField, field: groups }, formatKey: void 0, arrayField: arrayField2, valueField: valueField2, array: array2, field: field2, lookup: void 0 };
+    return;
+  }
   if (!object(source) || !keys(source, ["areaId", "formatKey", "arrayField", "valueField"])) return;
   const { areaId, formatKey, arrayField, valueField } = source;
   if (!name(areaId) || !name(formatKey) || !name(arrayField) || !name(valueField)) return;
@@ -557,7 +587,14 @@ var NumericSum = class {
 
 // src/data/computedValues.ts
 function isComputedText(value, schema) {
-  if (!object(value) || !keys(value, ["calculation", "inputs"]) || value.calculation !== "packageQuantityInWords" || !object(value.inputs) || !keys(value.inputs, ["quantity", "unit"])) return false;
+  if (!object(value) || !object(value.inputs) || !keys(value.inputs, ["quantity", "unit"])) return false;
+  if (value.calculation === "packageTotalInWords") {
+    if (own(value, "format") && value.format !== "rectangularTank" && value.format !== "cylindricalTank") return false;
+    if (!keys(value, ["calculation", "inputs", "arrayField", "format"]) || typeof value.arrayField !== "string" || !own(schema.fields, value.arrayField)) return false;
+    const array = schema.fields[value.arrayField];
+    if (array?.type !== "array" || !object(array.items) || !object(array.items.fields)) return false;
+    schema = array.items;
+  } else if (value.calculation !== "packageQuantityInWords" || !keys(value, ["calculation", "inputs"])) return false;
   const { quantity, unit } = value.inputs;
   if (quantity === unit) return false;
   return [quantity, unit].every((key) => typeof key === "string" && own(schema.fields, key) && schema.fields[key]?.type === "string" && !schema.fields[key].computed);
@@ -590,6 +627,34 @@ function englishInteger(digits) {
   }
   return parts.join(" ") || small[0];
 }
+var PackageTotal = class {
+  constructor(format) {
+    this.format = format;
+  }
+  format;
+  total = 0;
+  unit = "";
+  add(quantity, unit) {
+    if (typeof quantity !== "string" || typeof unit !== "string") return false;
+    const q = quantity.trim(), label = unit.trim().replace(/\s+/g, " ").toUpperCase();
+    if (!/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(q) || !label || this.unit && this.unit !== label) return false;
+    if (this.format === "rectangularTank" && label !== "TK") return false;
+    if (this.format === "cylindricalTank" && label !== "ISO TANK") return false;
+    const sum = this.total + Number(q.replaceAll(",", ""));
+    if (!Number.isSafeInteger(sum) || sum >= 1e15) return false;
+    this.total = sum;
+    this.unit = label;
+    return true;
+  }
+  text() {
+    const words = englishInteger(String(this.total)).replace(/\b(TWENTY|THIRTY|FORTY|FIFTY|SIXTY|SEVENTY|EIGHTY|NINETY) (ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE)\b/g, "$1-$2");
+    if (this.format === "cylindricalTank")
+      return "( TOTAL : " + words + " TANK" + (this.total === 1 ? "" : "S") + ", CYLINDRICAL ONLY )";
+    if (this.format === "rectangularTank" && this.unit)
+      return "SAY " + this.total + " : " + words + " TANK" + (this.total === 1 ? "" : "S") + ", RECTANGULAR ONLY.";
+    return this.unit ? "SAY : " + words + " " + this.unit + " ONLY." : "";
+  }
+};
 
 // src/data/dateValues.ts
 var DEFAULT_REPORT_TIME_ZONE = "Asia/Bangkok";
@@ -687,7 +752,8 @@ function validateValues(schema, input, path, issues, warnings, mode = "request",
         continue;
       }
       const area = source && out[source.area.key];
-      if (!source || !object(area) || area.kind !== "area" || !Array.isArray(area.entries)) {
+      const entries = source?.formatKey === void 0 ? area : object(area) && area.kind === "area" ? area.entries : void 0;
+      if (!source || !Array.isArray(entries)) {
         issues.push(issue("INVALID_DATA", p2));
         continue;
       }
@@ -706,9 +772,9 @@ function validateValues(schema, input, path, issues, warnings, mode = "request",
           if (message) issues.push(issue("INVALID_DATA", path + "." + tableKey + "[" + i + "]." + nameKey, message));
         }
       }
-      for (const entry of area.entries) {
-        if (entry?.format !== source.formatKey) continue;
-        const rows = entry.data?.[source.arrayField];
+      for (const entry of entries) {
+        if (source.formatKey !== void 0 && entry?.format !== source.formatKey) continue;
+        const rows = (source.formatKey === void 0 ? entry : entry?.data)?.[source.arrayField];
         if (!Array.isArray(rows)) continue;
         for (const [i, row] of rows.entries()) {
           const raw = row?.[source.valueField], value = lookup ? lookup.get(raw) : raw;
@@ -727,7 +793,21 @@ function validateValues(schema, input, path, issues, warnings, mode = "request",
       issues.push(issue("INVALID_DATA", p, "Computed variable is read-only"));
       continue;
     }
-    const result = calculateComputedText(out[quantity], out[unit]);
+    let result;
+    if (field.computed.calculation === "packageTotalInWords") {
+      const total = new PackageTotal(field.computed.format), rows = out[field.computed.arrayField];
+      if (!Array.isArray(rows)) continue;
+      let valid = true;
+      for (const [i, row] of rows.entries()) {
+        if (!object(row) || !total.add(row[quantity], row[unit])) {
+          issues.push(issue("INVALID_DATA", path + "." + field.computed.arrayField + "." + i, "Enter a whole package count and use the same unit for all rows"));
+          valid = false;
+          break;
+        }
+      }
+      if (!valid) continue;
+      result = total.text();
+    } else result = calculateComputedText(out[quantity], out[unit]);
     if (result === void 0) {
       issues.push(issue("INVALID_DATA", path + "." + quantity, "Enter a non-negative whole package quantity"));
       continue;
@@ -869,7 +949,7 @@ function validateRowGroups(input, nodes, scopes, repeatRows, cellOwners, declara
   }
   for (const [i, r] of input.entries()) {
     const p = path + `[${i}]`, fail = () => issues.push(issue("INVALID_TEMPLATE", p));
-    if (!object(r) || !keys(r, ["id", "tableId", "rowTemplateIds", "source", "memberRepeat", "pagination", ...groupLabelSpans ? ["groupLabel"] : []]) || !validId(r.id) || declarationIds.has(r.id) || !validId(r.tableId) || !Array.isArray(r.rowTemplateIds) || r.rowTemplateIds.length < (groupLabelSpans && own(r, "groupLabel") ? 2 : 3) || !r.rowTemplateIds.every(validId) || new Set(r.rowTemplateIds).size !== r.rowTemplateIds.length || !ref(r.source) || !["global", "section", "local"].includes(r.source.scope) || !object(r.memberRepeat) || !keys(r.memberRepeat, ["rowTemplateId", "source", "emptyRowTemplateId"]) || !ref(r.memberRepeat.source) || r.memberRepeat.source.scope !== "group" || own(r, "pagination") && (!object(r.pagination) || !keys(r.pagination, ["keepStart"]) || typeof r.pagination.keepStart !== "boolean")) {
+    if (!object(r) || !keys(r, ["id", "tableId", "rowTemplateIds", "source", "memberRepeat", "pagination", ...groupLabelSpans ? ["groupLabel", "summary"] : []]) || !validId(r.id) || declarationIds.has(r.id) || !validId(r.tableId) || !Array.isArray(r.rowTemplateIds) || r.rowTemplateIds.length < (groupLabelSpans && own(r, "groupLabel") ? 2 : 3) || !r.rowTemplateIds.every(validId) || new Set(r.rowTemplateIds).size !== r.rowTemplateIds.length || !ref(r.source) || !["global", "section", "local"].includes(r.source.scope) || !object(r.memberRepeat) || !keys(r.memberRepeat, ["rowTemplateId", "source", "emptyRowTemplateId"]) || !ref(r.memberRepeat.source) || r.memberRepeat.source.scope !== "group" || own(r, "pagination") && (!object(r.pagination) || !keys(r.pagination, ["keepStart"]) || typeof r.pagination.keepStart !== "boolean")) {
       fail();
       continue;
     }
@@ -881,8 +961,17 @@ function validateRowGroups(input, nodes, scopes, repeatRows, cellOwners, declara
       continue;
     }
     const inner = own(field.items.fields, r.memberRepeat.source.key) ? field.items.fields[r.memberRepeat.source.key] : void 0;
+    const summary = r.summary;
+    let totals;
+    if (own(r, "summary")) {
+      if (!own(r, "groupLabel") || !object(summary) || !keys(summary, ["rowTemplateId", "sumFields"]) || r.rowTemplateIds.length < 3 || summary.rowTemplateId !== r.rowTemplateIds.at(-1) || !Array.isArray(summary.sumFields) || !summary.sumFields.length || summary.sumFields.length > 64 || new Set(summary.sumFields).size !== summary.sumFields.length || inner?.type !== "array" || summary.sumFields.some((key) => !name(key) || !own(inner.items.fields, key) || inner.items.fields[key]?.type !== "number")) {
+        issues.push(issue("INVALID_TEMPLATE", p + ".summary"));
+        continue;
+      }
+      totals = { type: "object", fields: Object.fromEntries(summary.sumFields.map((key) => [key, { type: "number" }])) };
+    }
     const start = table.rowIds.indexOf(r.rowTemplateIds[0]);
-    if (inner?.type !== "array" || start < 0 || start < (table.props?.headerRowCount ?? 0) || r.rowTemplateIds.at(-2) !== r.memberRepeat.rowTemplateId || r.rowTemplateIds.at(-1) !== r.memberRepeat.emptyRowTemplateId || r.rowTemplateIds.some((id, j) => table.rowIds[start + j] !== id || rows.has(id) || repeatRows.has(id) || nodes[id]?.type !== "table-row" || !Array.isArray(nodes[id]?.cellIds) || nodes[id].cellIds.some((cid) => cellOwners.has(cid) || nodes[cid]?.childIds?.some((child) => nodes[child]?.type === "area")))) {
+    if (inner?.type !== "array" || start < 0 || start < (table.props?.headerRowCount ?? 0) || r.rowTemplateIds.at(totals ? -3 : -2) !== r.memberRepeat.rowTemplateId || r.rowTemplateIds.at(totals ? -2 : -1) !== r.memberRepeat.emptyRowTemplateId || r.rowTemplateIds.some((id, j) => table.rowIds[start + j] !== id || rows.has(id) || repeatRows.has(id) || nodes[id]?.type !== "table-row" || !Array.isArray(nodes[id]?.cellIds) || nodes[id].cellIds.some((cid) => cellOwners.has(cid) || nodes[cid]?.childIds?.some((child) => nodes[child]?.type === "area")))) {
       fail();
       continue;
     }
@@ -890,7 +979,7 @@ function validateRowGroups(input, nodes, scopes, repeatRows, cellOwners, declara
       issues.push(issue("INVALID_TEMPLATE", p + ".groupLabel"));
       continue;
     }
-    for (const id of r.rowTemplateIds) rows.set(id, { group: field.items, ...id === r.memberRepeat.rowTemplateId ? { item: inner.items } : {} });
+    for (const id of r.rowTemplateIds) rows.set(id, totals && id === summary.rowTemplateId ? { group: { type: "object", fields: {} }, item: totals } : { group: field.items, ...id === r.memberRepeat.rowTemplateId ? { item: inner.items } : {} });
   }
   return rows;
 }
@@ -1138,7 +1227,7 @@ function validateGraphWithIds(input, ctx, path) {
       }
       if (ctx.resolved && own(n.props, "toc") && !issues.length && !contentsTitle(n)) fail(p + ".props.toc");
     } else if (n.type === "area" && ctx.areas && !ctx.resolved) {
-      if (!keys(n, ["id", "type", "props"]) || !object(n.props) || !keys(n.props, ["areaId", "verticalAlign"]) || !validId(n.props.areaId) || own(n.props, "verticalAlign") && !["top", "bottom"].includes(n.props.verticalAlign)) fail(p);
+      if (!keys(n, ["id", "type", "props"]) || !object(n.props) || !keys(n.props, ["areaId", "verticalAlign", "minPreviousRows", "minPreviousItems"]) || own(n.props, "minPreviousRows") && own(n.props, "minPreviousItems") || ["minPreviousRows", "minPreviousItems"].some((key) => own(n.props, key) && (!Number.isSafeInteger(n.props[key]) || n.props[key] < 1)) || !validId(n.props.areaId) || own(n.props, "verticalAlign") && !["top", "bottom"].includes(n.props.verticalAlign)) fail(p);
     } else if (n.type === "table-of-contents" && ctx.contents) {
       if (!keys(n, ["id", "type", "props"]) || !object(n.props) || !keys(n.props, ["textStyleId", ...ctx.scopedContents ? ["scope"] : []]) || !name(n.props.textStyleId) || !own(ctx.styles, n.props.textStyleId)) fail(p);
       if (ctx.scopedContents && (!object(n.props?.scope) || !keys(n.props.scope, ["kind"]) || !["section", "document"].includes(n.props.scope.kind))) fail(p + ".props.scope");
@@ -1178,18 +1267,19 @@ function validateGraphWithIds(input, ctx, path) {
         for (const cid of refs(c.childIds, at + ".childIds")) {
           const child = own(nodes, cid) ? nodes[cid] : void 0;
           if (child?.type === "table" && !ctx.bandText) {
-            if (child.props?.extendVerticalBordersToBodyEnd || child.rowGroups?.length) fail(at + ".childIds");
+            if (child.props?.extendVerticalBordersToBodyEnd || child.props?.extendVerticalBordersToEnding || child.rowGroups?.length) fail(at + ".childIds");
           } else if (!["text-block", "image", "line"].includes(child?.type)) fail(at + ".childIds");
           children.push(cid);
         }
       }
       if (!Number.isFinite(total)) fail(p + ".columns");
     } else if (n.type === "table") {
-      if (!keys(n, ["id", "type", "props", "columns", "rowIds", ...ctx.resolved && ctx.rowGroups ? ["rowGroups"] : []]) || !object(n.props) || !keys(n.props, ["headerRowCount", "repeatHeaderRows", ...ctx.cellContent ? ["headerFillColor", "borderColor", "borderStyle", "borderWidth", "borders", ...!ctx.bandText ? ["extendVerticalBordersToBodyEnd"] : [], ...ctx.bodyColumns ? ["tableOffsetRatio"] : []] : []]) || !Number.isInteger(n.props.headerRowCount) || n.props.headerRowCount < 0 || n.props.headerRowCount > 1 || typeof n.props.repeatHeaderRows !== "boolean" || !Array.isArray(n.columns) || !n.columns.length) {
+      if (!keys(n, ["id", "type", "props", "columns", "rowIds", ...ctx.resolved && ctx.rowGroups ? ["rowGroups"] : []]) || !object(n.props) || !keys(n.props, ["headerRowCount", "repeatHeaderRows", ...ctx.cellContent ? ["headerFillColor", "borderColor", "borderStyle", "borderWidth", "borders", ...!ctx.bandText ? ["extendVerticalBordersToBodyEnd", "extendVerticalBordersToEnding"] : [], ...ctx.bodyColumns ? ["tableOffsetRatio"] : []] : []]) || !Number.isInteger(n.props.headerRowCount) || n.props.headerRowCount < 0 || n.props.headerRowCount > 1 || typeof n.props.repeatHeaderRows !== "boolean" || !Array.isArray(n.columns) || !n.columns.length) {
         fail(p);
         continue;
       }
       if (own(n.props, "tableOffsetRatio") && (!validTableOffset(n.props.tableOffsetRatio) || n.props.extendVerticalBordersToBodyEnd)) fail(p + ".props.tableOffsetRatio");
+      if (own(n.props, "extendVerticalBordersToEnding") && (typeof n.props.extendVerticalBordersToEnding !== "boolean" || n.props.extendVerticalBordersToEnding && n.props.extendVerticalBordersToBodyEnd)) fail(p + ".props.extendVerticalBordersToEnding");
       if (own(n.props, "extendVerticalBordersToBodyEnd") && typeof n.props.extendVerticalBordersToBodyEnd !== "boolean") fail(p + ".props.extendVerticalBordersToBodyEnd");
       for (const key of tableStrokeErrors(n.props)) fail(p + ".props." + key);
       for (const k of ["headerFillColor", "borderColor"]) if (own(n.props, k) && (typeof n.props[k] !== "string" || !/^([0-9a-fA-F]{6})$/.test(n.props[k]))) fail(p + ".props." + k);
@@ -1329,7 +1419,7 @@ function continuationBand(band) {
 }
 function validatePageBand(b, styles, path, resolved = false, scopeSchemas, sourceSectionId = path, pageFields = false, assembly = false) {
   const issues = [], fail = (p) => issues.push(issue("INVALID_TEMPLATE", p));
-  const allowed = resolved ? ["rootIds", "nodes", "sourceMap", "baseTextStyleId", "sizing", "gap", "placement", "firstPageOnly"] : ["inputSchema", "fragment", "baseTextStyleId", "sizing", "gap", "placement", "firstPageOnly"];
+  const allowed = resolved ? ["rootIds", "nodes", "sourceMap", "baseTextStyleId", "sizing", "gap", "placement", "firstPageOnly", "finalImageIds", "firstNodeIds", "lastNodeIds"] : ["inputSchema", "fragment", "baseTextStyleId", "sizing", "gap", "placement", "firstPageOnly", "finalImageIds", "firstNodeIds", "lastNodeIds"];
   if (!object(b) || !keys(b, allowed) || !object(styles) || !own(styles, b.baseTextStyleId)) {
     fail(path);
     return issues;
@@ -1367,6 +1457,8 @@ function validatePageBand(b, styles, path, resolved = false, scopeSchemas, sourc
     fail(path + ".fragment");
     return issues;
   }
+  if (!validBandRules(b, f.nodes)) fail(path + ".pageVisibility");
+  if (own(b, "finalImageIds") && (!path.endsWith(".footer") || !Array.isArray(b.finalImageIds) || new Set(b.finalImageIds).size !== b.finalImageIds.length || b.finalImageIds.some((id) => typeof id !== "string" || !own(f.nodes, id) || f.nodes[id]?.type !== "image"))) fail(path + ".finalImageIds");
   if (own(b, "firstPageOnly") && (!Array.isArray(b.firstPageOnly) || new Set(b.firstPageOnly).size !== b.firstPageOnly.length || b.firstPageOnly.some((id) => typeof id !== "string" || !f.rootIds.includes(id)))) fail(path + ".firstPageOnly");
   const referenced = /* @__PURE__ */ new Set(), cellChildren = /* @__PURE__ */ new Set(), frameChildren = /* @__PURE__ */ new Set();
   for (const n of Object.values(f.nodes)) {
@@ -1429,6 +1521,38 @@ function validatePageBand(b, styles, path, resolved = false, scopeSchemas, sourc
     }
   }
   return issues;
+}
+function validBandRules(b, nodes) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const field of ["firstNodeIds", "lastNodeIds", "firstPageOnly", "finalImageIds"]) {
+    if (!own(b, field)) continue;
+    if (!Array.isArray(b[field])) return false;
+    for (const id of b[field]) {
+      if (typeof id !== "string" || seen.has(id) || !object(nodes) || !own(nodes, id)) return false;
+      seen.add(id);
+    }
+  }
+  return true;
+}
+function bandVisibility(b) {
+  const collect = (ids = []) => {
+    const result = /* @__PURE__ */ new Set(), pending = [...ids];
+    while (pending.length) {
+      const id = pending.pop();
+      if (result.has(id)) continue;
+      result.add(id);
+      const node = b?.nodes[id];
+      if (!node) continue;
+      if (node.type === "columns") {
+        for (const col of node.columns) for (const child of col.childIds) pending.push(child);
+      } else if (node.type === "table" || node.type === "table-row" || node.type === "table-cell" || node.type === "frame") {
+        const children = node.type === "table" ? node.rowIds : node.type === "table-row" ? node.cellIds : node.childIds;
+        for (const child of children) pending.push(child);
+      }
+    }
+    return result;
+  };
+  return { first: collect(b?.firstNodeIds), last: collect(b?.lastNodeIds) };
 }
 
 // src/template/pageNumbering.ts
@@ -1758,7 +1882,7 @@ async function* tablePages(d, t, runtime, s) {
     const leaf = block.children[0];
     return leaf.type === "text" && !leaf.styleOverride && !leaf.textStyleId && leaf.text.length <= 256;
   };
-  const pause = grid && s.pauseAfterPage && !pass && !s.bounded && !runtime.browserCache && !runtime.spacingProbe && !t.props.headerRowCount && !t.rowGroups?.length && (s.source || t.rowIds.length >= 100) && grid.cells.every((c) => {
+  const pause = !s.minPreviousRows && grid && s.pauseAfterPage && !pass && !s.bounded && !runtime.browserCache && !runtime.spacingProbe && !t.props.headerRowCount && !t.rowGroups?.length && (s.source || t.rowIds.length >= 100) && grid.cells.every((c) => {
     const cell = d.nodes[c.id];
     if (c.rowSpan !== 1 || c.colSpan !== 1 || cell?.type !== "table-cell" || cell.childIds.length !== 1) return false;
     const block = d.nodes[cell.childIds[0]];
@@ -1828,7 +1952,7 @@ async function* tablePages(d, t, runtime, s) {
   if (stroke && (headerCount || body.some((c) => c.rowSpan !== 1 || c.label))) throw new LayoutError(t.id, "Spacing probe requires ordinary unmerged rows without headers");
   const rowSpace = rowIds.map(() => stroke);
   const simpleRows = !s.bounded && !t.rowGroups?.length && !runtime.spacingProbe && !keptParagraphs.length && body.every((c) => c.rowSpan === 1);
-  const planCache = simpleRows ? runtime.browserCache : void 0;
+  const planCache = simpleRows && !s.minPreviousRows ? runtime.browserCache : void 0;
   const independent = simpleRows && body.every((c) => c.colSpan === 1);
   if (independent && planCache) pass?.capture?.(cells, xs, s.left);
   const cellHeight = (c) => (c.lines.at(-1)?.offset ?? c.padding.top) + (c.lines.at(-1)?.line.heightPt ?? 0) + c.padding.bottom;
@@ -2133,6 +2257,21 @@ async function* tablePages(d, t, runtime, s) {
       const r = d.nodes[rowIds[i]];
       if (r?.type === "table-row" && !r.props.allowBreak && cut > g.ys[i] + eps && cut < g.ys[i + 1] - eps) cut = g.ys[i];
     }
+    if (!s.bounded) for (const { group, member, start } of starts) {
+      if (!group.summaryRowId || !group.groupLabel) continue;
+      const summary = rowPositions.get(group.summaryRowId);
+      if (Math.abs(g.ys[summary] - cut) > eps) continue;
+      const last = summary - 1, carry = member === last ? start : last;
+      const row = d.nodes[rowIds[last]], total = d.nodes[group.summaryRowId];
+      if (g.ys[carry] <= from + eps || row?.type !== "table-row" || row.props.allowBreak || total?.type !== "table-row" || total.props.allowBreak) continue;
+      const label = labelsById.get(group.groupLabel.cellId);
+      const lines = member === last ? label.label.first : await label.label.continuation();
+      const height = label.padding.top + label.padding.bottom + lines.reduce((h, l) => h + l.heightPt, 0);
+      const needed = g.ys[last] - g.ys[carry] + Math.max(height, g.heights[last]) + g.heights[summary];
+      const available = (s.nextCapacity ?? s.bottom - s.top) - (t.props.repeatHeaderRows ? headerHeight : 0);
+      if (needed <= available + eps) cut = g.ys[carry];
+      break;
+    }
     for (const entry of starts) {
       const start = g.ys[entry.start];
       if (entry.relaxed || start < from - eps || start >= cut - eps) continue;
@@ -2229,6 +2368,48 @@ async function* tablePages(d, t, runtime, s) {
             paragraphCut = true;
           }
         }
+      }
+    }
+    if (s.minPreviousRows && !s.bounded && rowIds.length) {
+      const end = g.ys.at(-1);
+      const requested = Math.max(0, rowIds.length - s.minPreviousRows);
+      if (cut > g.ys[requested] + eps) {
+        const reserve = s.endingHeight ? await s.endingHeight() : 0;
+        if (end - from + reserve > capacity + eps) {
+          const one = s.endingHeight ? rowsForItems(d, t.id, 1) : void 0;
+          const boundaries = new Map(starts.map((v) => [v.start, v.start + v.group.rowIds.length]));
+          for (let index of /* @__PURE__ */ new Set([requested, ...one ? [rowIds.length - one] : []])) {
+            for (let i = index - 1; i >= 0; i--) {
+              if (cellsByRow.get(i)?.some((c) => i + c.rowSpan > index) || (boundaries.get(i) ?? 0) > index) index = i;
+            }
+            const start = g.ys[index];
+            const nextHeader = t.props.repeatHeaderRows || start <= eps ? headerHeight : 0;
+            if (start < from - eps || nextHeader + end - start + reserve > (s.nextCapacity ?? 0) + eps) continue;
+            if (start > from + eps) cut = Math.min(cut, start);
+            else if (s.y > s.top + eps) {
+              cut = from;
+            }
+            break;
+          }
+        }
+      }
+    }
+    const tail = starts.at(-1);
+    if (s.endingHeight && tail && !tail.relaxed && !pause && !pass && !s.bounded && headerCount && t.props.repeatHeaderRows && tail.group.rowIds.at(-1) === rowIds.at(-1) && !tail.group.groupLabel && !tail.group.summaryRowId && cut >= g.ys.at(-1) - eps && g.ys[tail.start] > from + eps) {
+      const start = g.ys[tail.start];
+      if (tail.group.rowIds.every((id) => {
+        const row = d.nodes[id];
+        return row?.type === "table-row" && !row.props.allowBreak;
+      }) && body.every((c) => c.row >= tail.start || c.row + c.rowSpan <= tail.start) && pending.some((l) => l.start >= start - eps) && pending.some((l) => l.end <= start + eps)) {
+        const reserve = await s.endingHeight();
+        if (cut - from + reserve > capacity + eps && hh + cut - start + reserve <= (s.nextCapacity ?? 0) + eps) cut = start;
+      }
+    }
+    if (s.endingHeight && independent && !pause && !pass && headerCount && t.props.repeatHeaderRows && cut >= g.ys.at(-1) - eps && g.ys.at(-2) > from + eps) {
+      const last = d.nodes[rowIds.at(-1)], start = g.ys.at(-2);
+      if (last?.type === "table-row" && !last.props.allowBreak && pending.some((l) => l.start >= start - eps) && pending.some((l) => l.end <= start + eps)) {
+        const reserve = await s.endingHeight();
+        if (cut - from + reserve > capacity + eps && hh + cut - start + reserve <= (s.nextCapacity ?? 0) + eps) cut = start;
       }
     }
     const hasLine = pending.some((l) => l.start >= from - eps && l.end <= cut + eps);
@@ -2672,7 +2853,10 @@ async function documentFlow(d, runtime, images = {}, bounds) {
         throw new LayoutError((h ? activeBands.header : activeBands.footer)?.rootIds[0] ?? activeNode, "Page bands exceed 40 percent of inner page height", sectionId, (h ? "header" : "footer") + ".sizing");
       return { top: nt, bottom: nb, h, f, hy, fy };
     };
+    let visibility = { header: bandVisibility(), footer: bandVisibility() };
+    const finalPaint = [];
     const nextPage = () => {
+      finalPaint.length = 0;
       bounds?.signal?.throwIfAborted();
       if (bounds && pages.length >= bounds.maxPages) throw new LayoutError(activeNode, "Page limit exceeded", sectionId);
       if (fixed) throw new FormatStop("height-limit", [pending(activeNode, "node", { nodeType: d.nodes[activeNode]?.type ?? "table" })]);
@@ -2713,27 +2897,35 @@ async function documentFlow(d, runtime, images = {}, bounds) {
       for (const [kind, m, at] of [["header", g.h, g.hy], ["footer", g.f, g.fy]]) {
         if (!m)
           continue;
+        const rule = visibility[kind];
+        const paint = (id, emit) => {
+          if (rule.first.has(id) && current.sectionPageIndex !== 0) return;
+          if (rule.last.has(id) || kind === "footer" && activeBands.footer?.finalImageIds?.includes(id)) finalPaint.push(emit);
+          else emit();
+        };
         if (m.fills.length) {
           current.fills ??= [];
-          for (const f of m.fills) current.fills.push({ ...f, xPt: bandRegion(kind).left + f.xPt, yPt: at + f.yPt });
+          for (const f of m.fills) paint(f.nodeId, () => current.fills.push({ ...f, xPt: bandRegion(kind).left + f.xPt, yPt: at + f.yPt }));
         }
         if (m.borders.length) {
           current.borders ??= [];
           for (const b of m.borders)
-            current.borders.push({ ...b, x1Pt: bandRegion(kind).left + b.x1Pt, x2Pt: bandRegion(kind).left + b.x2Pt, y1Pt: at + b.y1Pt, y2Pt: at + b.y2Pt });
+            paint(b.nodeId, () => current.borders.push({ ...b, x1Pt: bandRegion(kind).left + b.x1Pt, x2Pt: bandRegion(kind).left + b.x2Pt, y1Pt: at + b.y1Pt, y2Pt: at + b.y2Pt }));
         }
         for (const run of m.commands)
           if (!hideNumbers || !m.numberBlocks.has(run.nodeId))
-            current.commands.push({ ...run, id: `${kind}-${pages.length}-${run.id}`, bounds: { ...run.bounds, xPt: bandRegion(kind).left + run.bounds.xPt, yPt: at + run.bounds.yPt } });
+            paint(run.nodeId, () => current.commands.push({ ...run, id: `${kind}-${pages.length}-${run.id}`, bounds: { ...run.bounds, xPt: bandRegion(kind).left + run.bounds.xPt, yPt: at + run.bounds.yPt } }));
         if (!hideNumbers)
           for (const slot2 of m.pageFields)
-            pageFieldSlots.push({ ...slot2, pageIndex: pages.length - 1, sectionId, xPt: bandRegion(kind).left + slot2.xPt, yPt: at + slot2.yPt });
+            paint(slot2.nodeId, () => pageFieldSlots.push({ ...slot2, pageIndex: pages.length - 1, sectionId, xPt: bandRegion(kind).left + slot2.xPt, yPt: at + slot2.yPt }));
         if (!hideNumbers)
           for (const t of m.pageTexts)
-            pageTexts.push({ ...t, pageIndex: pages.length - 1, sectionId, xPt: bandRegion(kind).left + t.xPt, yPt: at + t.yPt });
+            paint(t.node.id, () => pageTexts.push({ ...t, pageIndex: pages.length - 1, sectionId, xPt: bandRegion(kind).left + t.xPt, yPt: at + t.yPt }));
         if (m.images.length) {
-          for (const image of m.images)
-            addImage({ ...image, xPt: bandRegion(kind).left + image.xPt, yPt: at + image.yPt });
+          for (const image of m.images) {
+            const placed = { ...image, xPt: bandRegion(kind).left + image.xPt, yPt: at + image.yPt };
+            paint(image.nodeId, () => addImage(placed));
+          }
         }
       }
     };
@@ -2795,13 +2987,24 @@ async function documentFlow(d, runtime, images = {}, bounds) {
         current.borders.push({ x1Pt, y1Pt, x2Pt, y2Pt, nodeId, ...strokePaintProps(stroke) });
       }
     });
-    const table = async (t) => {
+    const extendDividers = (t, target) => {
+      if (!t.props.extendVerticalBordersToEnding || !current.borders?.length || target <= y + epsilon) return;
+      const width = t.columns.reduce((sum, c) => sum + toPt(c.width), 0);
+      const x = left + Math.max(0, available - width) * (t.props.tableOffsetRatio ?? 0);
+      for (const edge of current.borders) {
+        if (edge.nodeId !== t.id || edge.x1Pt !== edge.x2Pt || edge.x1Pt <= x + epsilon || edge.x1Pt >= x + width - epsilon || Math.abs(edge.y2Pt - y) > epsilon) continue;
+        edge.y2Pt = Math.max(edge.y2Pt, Math.min(target, current.heightPt - edge.widthPt / 2));
+      }
+    };
+    const table = async (t, endingHeight, minPreviousRows) => {
       const bounded = !!fixed;
       if (bounded) y += 0.25;
       {
         const offset = t.props.tableOffsetRatio === void 0 ? 0 : Math.max(0, available - t.columns.reduce((sum, column) => sum + toPt(column.width), 0)) * t.props.tableOffsetRatio;
         await cellTableFlow(d, t, runtime, {
           bounded,
+          ...minPreviousRows ? { minPreviousRows } : {},
+          ...endingHeight ? { endingHeight } : {},
           ...bounds?.rows ? { source: { ...bounds.rows, save: (point) => bounds.rows.save({ ...point, serial, page: pages.length }) } } : {},
           ...bounds?.pauseTable ? { pauseAfterPage: async (measuredRows, retainedRows) => {
             bounds.signal?.throwIfAborted();
@@ -2851,7 +3054,10 @@ async function documentFlow(d, runtime, images = {}, bounds) {
           set y(v) {
             y = v;
           },
-          nextPage,
+          nextPage() {
+            if (endingHeight) extendDividers(t, bottom);
+            nextPage();
+          },
           ...tablePaint(t, bounded)
         });
         if (bounded) y += 0.25;
@@ -2874,6 +3080,7 @@ async function documentFlow(d, runtime, images = {}, bounds) {
       bands = {};
       continuationBands = {};
       activeBands = section;
+      visibility = { header: bandVisibility(section.header), footer: bandVisibility(section.footer) };
       bodySideBorders = section.bodySideBorders === true;
       const ruleTable = columnRuleTable(section, d);
       columnRules = void 0;
@@ -2889,7 +3096,7 @@ async function documentFlow(d, runtime, images = {}, bounds) {
           const region = bandRegion(k);
           if (region.width <= 0)
             throw new LayoutError(b.rootIds[0] ?? "page-band", "Page band has no available width", sectionId, k + ".placement");
-          const measure = async (band, variant) => {
+          const measure2 = async (band, variant) => {
             const key = `${sectionId}:${k}:${region.width}:${variant}`;
             const cached = bandCache.get(key);
             if (cached) return cached;
@@ -2905,8 +3112,8 @@ async function documentFlow(d, runtime, images = {}, bounds) {
             return m;
           };
           const continuation = continuationBand(b);
-          if (modes[`${k}Mode`] !== "continuation") bands[k] = await measure(b, "first");
-          if (modes[`${k}Mode`] !== "first") continuationBands[k] = continuation === b && bands[k] ? bands[k] : await measure(continuation, "continuation");
+          if (modes[`${k}Mode`] !== "continuation") bands[k] = await measure2(b, "first");
+          if (modes[`${k}Mode`] !== "first") continuationBands[k] = continuation === b && bands[k] ? bands[k] : await measure2(continuation, "continuation");
         }
       if (bounds?.rows?.start) while (pages.length < sectionPageIndex)
         pages.push({ widthPt: widthPt2, heightPt, backgroundColor: "FFFFFF", sectionId, commands: [] });
@@ -2979,19 +3186,24 @@ async function documentFlow(d, runtime, images = {}, bounds) {
             if (!Number.isFinite(gap) || gap < 0 || gap > 100) throw new LayoutError(id, "Invalid spacing probe table boundary");
             if (y > top + epsilon) y += gap;
           }
-          await table(n);
+          const follows = ending?.rootIds.length && section.rootIds[ending.rootStartIndex - 1] === id;
+          const inline = !ending && section.footer?.finalImageIds?.length && section.rootIds.at(-1) === id && n.props.repeatHeaderRows && n.rowIds.length && d.sourceMap[n.rowIds.at(-1)]?.itemIndex === void 0 && n.rowIds.some((row) => d.sourceMap[row]?.itemIndex !== void 0);
+          await table(n, follows ? async () => {
+            const size = await measure(geometry(sectionPageIndex));
+            return size.pages === 1 ? size.height : Infinity;
+          } : void 0, follows ? ending?.minPreviousRows : inline ? rowsForItems(d, id, 1) : void 0);
         } else if (n?.type === "text-block") {
           if (n.props.heightMode === "fixed") {
-            const measured = await measureFixedTextBlock(n, d.styles[n.props.textStyleId], available, runtime);
-            if (fixed && y + measured.heightPt > limit() + epsilon) throw new FormatStop("unbreakable-item-does-not-fit", [pending(id, "node", { nodeType: "text-block" })]);
-            if (y + measured.heightPt > bottom + epsilon)
+            const measured2 = await measureFixedTextBlock(n, d.styles[n.props.textStyleId], available, runtime);
+            if (fixed && y + measured2.heightPt > limit() + epsilon) throw new FormatStop("unbreakable-item-does-not-fit", [pending(id, "node", { nodeType: "text-block" })]);
+            if (y + measured2.heightPt > bottom + epsilon)
               throw new LayoutError(id, "Reserved frame exceeds cover content area");
-            let at = y + measured.offsetPt;
-            for (const line of measured.lines) {
+            let at = y + measured2.offsetPt;
+            for (const line of measured2.lines) {
               emitLine(line, left, at);
               at += line.heightPt;
             }
-            y += measured.heightPt;
+            y += measured2.heightPt;
             return;
           }
           let lineIndex = 0;
@@ -3004,8 +3216,8 @@ async function documentFlow(d, runtime, images = {}, bounds) {
             lineIndex++;
           }
         } else if (n?.type === "table-of-contents") {
-          for (const measured of contents) {
-            const { line, xOffsetPt, numberSlot } = measured;
+          for (const measured2 of contents) {
+            const { line, xOffsetPt, numberSlot } = measured2;
             ensureHeight(line.heightPt, n.id);
             emitLine(line, left + xOffsetPt, y);
             if (numberSlot)
@@ -3045,36 +3257,46 @@ async function documentFlow(d, runtime, images = {}, bounds) {
       };
       const instances = (d.formatInstances ?? []).filter((f) => f.sectionId === section.sectionId && f.rootStartIndex !== void 0).sort((a, b) => a.rootStartIndex - b.rootStartIndex);
       const ending = section.endingArea;
+      const measured = /* @__PURE__ */ new Map();
+      const measure = async (g) => {
+        if (!ending) throw new Error("Missing ending area");
+        const key = g.top + ":" + g.bottom;
+        const prior = measured.get(key);
+        if (prior) return prior;
+        const { endingArea: _, header: __, footer: ___, ...source } = section;
+        let extent = 0;
+        const probe = {
+          ...d,
+          rootIds: ending.rootIds,
+          sections: [{ ...source, rootIds: ending.rootIds, headerMode: "none", footerMode: "none", page: { ...section.page, margin: { ...section.page.margin, top: { unit: "pt", value: g.top }, bottom: { unit: "pt", value: heightPt - g.bottom } } } }],
+          formatInstances: (d.formatInstances ?? []).filter((f) => f.sectionId === section.sectionId && f.areaId === ending.areaId).map((f) => ({ ...f, ...f.rootStartIndex === void 0 ? {} : { rootStartIndex: f.rootStartIndex - ending.rootStartIndex } }))
+        };
+        const draw = await documentFlow(probe, runtime, images, { maxPages: bounds?.maxPages ?? 1e4, ...bounds?.signal ? { signal: bounds.signal } : {}, maxImagePlacements: bounds?.maxImagePlacements ?? 1e4, onSectionEnd: (e) => {
+          extent = e.y - e.top;
+        } });
+        const result = { pages: draw.pages.length, height: extent };
+        measured.set(key, result);
+        return result;
+      };
       const renderEnding = async () => {
         if (!ending?.rootIds.length) return;
         if (pendingBreak) {
           if (y > top + epsilon) nextPage();
           pendingBreak = false;
         }
-        const measure = async (g) => {
-          const { endingArea: _, header: __, footer: ___, ...source } = section;
-          let extent = 0;
-          const probe = {
-            ...d,
-            rootIds: ending.rootIds,
-            sections: [{ ...source, rootIds: ending.rootIds, headerMode: "none", footerMode: "none", page: { ...section.page, margin: { ...section.page.margin, top: { unit: "pt", value: g.top }, bottom: { unit: "pt", value: heightPt - g.bottom } } } }],
-            formatInstances: (d.formatInstances ?? []).filter((f) => f.sectionId === section.sectionId && f.areaId === ending.areaId).map((f) => ({ ...f, ...f.rootStartIndex === void 0 ? {} : { rootStartIndex: f.rootStartIndex - ending.rootStartIndex } }))
-          };
-          const draw = await documentFlow(probe, runtime, images, { maxPages: bounds?.maxPages ?? 1e4, ...bounds?.signal ? { signal: bounds.signal } : {}, maxImagePlacements: bounds?.maxImagePlacements ?? 1e4, onSectionEnd: (e) => {
-            extent = e.y - e.top;
-          } });
-          return { pages: draw.pages.length, height: extent };
-        };
         let size = await measure({ top, bottom });
+        const preceding = previousRoot ? d.nodes[previousRoot] : void 0;
         const adjacent = previousRoot && d.nodes[previousRoot]?.type === "table" && d.nodes[ending.rootIds[0]]?.type === "table";
         const gap = adjacent ? runtime.spacingProbe?.tableBoundaryPt?.(previousRoot, ending.rootIds[0]) ?? 0 : 0;
         if (!Number.isFinite(gap) || gap < 0 || gap > 100) throw new LayoutError(ending.rootIds[0], "Invalid spacing probe table boundary");
         if (size.pages === 1 && y + gap + size.height <= bottom + epsilon) {
+          if (preceding?.type === "table") extendDividers(preceding, bottom - size.height);
           y = bottom - size.height;
           previousRoot = void 0;
         } else {
           const next = geometry(sectionPageIndex), nextSize = await measure(next);
           if (nextSize.pages === 1 && nextSize.height <= next.bottom - next.top + epsilon) {
+            if (preceding?.type === "table") extendDividers(preceding, bottom);
             nextPage();
             size = nextSize;
             y = bottom - size.height;
@@ -3099,7 +3321,7 @@ async function documentFlow(d, runtime, images = {}, bounds) {
       };
       let position = 0, fi = 0;
       while (position < section.rootIds.length || fi < instances.length) {
-        if (ending?.rootIds.length && position === ending.rootStartIndex) {
+        if (ending?.verticalAlign === "bottom" && ending.rootIds.length && position === ending.rootStartIndex) {
           await renderEnding();
           position = section.rootIds.length;
           fi = instances.length;
@@ -3154,6 +3376,7 @@ async function documentFlow(d, runtime, images = {}, bounds) {
         }
         position += f.rootIds.length;
       }
+      for (const emit of finalPaint) emit();
       bounds?.onSectionEnd?.({ y, top, bottom });
     }
     if (!pages.length) throw new LayoutError(d.rootIds[0] ?? "document", "No layout content in document");
@@ -3455,7 +3678,7 @@ function validateRowGroupMetadata(d) {
     let previousEnd = t.props?.headerRowCount ?? 0;
     for (const [index, g] of t.rowGroups.entries()) {
       const p = path + `[${index}]`;
-      if (!object(g) || !keys(g, ["groupId", "groupIndex", "rowIds", "prefixRowIds", "firstMemberRowId", "empty", "keepStart", ...["groupLabel"]]) || !name(g.groupId) || g.groupId.includes("~") || !Number.isSafeInteger(g.groupIndex) || g.groupIndex !== (nextIndex.get(g.groupId) ?? 0) || !Array.isArray(g.rowIds) || !g.rowIds.length || !g.rowIds.every(name) || !Array.isArray(g.prefixRowIds) || !g.prefixRowIds.length && !own(g, "groupLabel") || !g.prefixRowIds.every(name) || typeof g.empty !== "boolean" || typeof g.keepStart !== "boolean") {
+      if (!object(g) || !keys(g, ["groupId", "groupIndex", "rowIds", "prefixRowIds", "firstMemberRowId", "empty", "keepStart", "groupLabel", "summaryRowId"]) || !name(g.groupId) || g.groupId.includes("~") || !Number.isSafeInteger(g.groupIndex) || g.groupIndex !== (nextIndex.get(g.groupId) ?? 0) || !Array.isArray(g.rowIds) || !g.rowIds.length || !g.rowIds.every(name) || !Array.isArray(g.prefixRowIds) || !g.prefixRowIds.length && !own(g, "groupLabel") || !g.prefixRowIds.every(name) || typeof g.empty !== "boolean" || typeof g.keepStart !== "boolean") {
         fail(p);
         continue;
       }
@@ -3466,6 +3689,11 @@ function validateRowGroupMetadata(d) {
         continue;
       }
       previousEnd = start + g.rowIds.length;
+      if (own(g, "summaryRowId")) {
+        const summary = g.summaryRowId;
+        if (!name(summary) || !g.groupLabel || t.rowIds[previousEnd] !== summary || d.sourceMap[summary]?.itemIndex !== g.groupIndex) fail(p + ".summaryRowId");
+        previousEnd++;
+      }
       if (own(g, "groupLabel")) {
         const label = g.groupLabel, first = d.nodes[g.firstMemberRowId];
         if (!object(label) || !keys(label, ["cellId", "sourceCellId", "memberCount"]) || !name(label.cellId) || !name(label.sourceCellId) || label.sourceCellId.includes("~") || !Number.isSafeInteger(label.memberCount) || label.memberCount !== (g.empty ? 0 : g.rowIds.length - prefix) || !g.keepStart || !first?.cellIds?.includes(label.cellId)) {
@@ -3586,7 +3814,8 @@ function isFontSelection(v) {
 function validEndingArea(s, d) {
   const a = s.endingArea;
   if (a === void 0) return true;
-  if (!object(a) || !keys(a, ["areaId", "verticalAlign", "rootStartIndex", "rootIds"]) || !name(a.areaId) || a.areaId.includes("~") || a.verticalAlign !== "bottom" || s.role !== "body" || s.sourceKind !== "authored" || !Number.isSafeInteger(a.rootStartIndex) || a.rootStartIndex < 0 || a.rootStartIndex > s.rootIds.length || !Array.isArray(a.rootIds)) return false;
+  if (!object(a) || !keys(a, ["areaId", "verticalAlign", "rootStartIndex", "rootIds", "minPreviousRows"]) || !name(a.areaId) || a.areaId.includes("~") || a.verticalAlign !== "bottom" && !(a.verticalAlign === "top" && a.minPreviousRows) || s.role !== "body" || s.sourceKind !== "authored" || !Number.isSafeInteger(a.rootStartIndex) || a.rootStartIndex < 0 || a.rootStartIndex > s.rootIds.length || !Array.isArray(a.rootIds)) return false;
+  if ("minPreviousRows" in a && (!Number.isSafeInteger(a.minPreviousRows) || a.minPreviousRows < 1 || d.nodes[s.rootIds[a.rootStartIndex - 1]]?.type !== "table")) return false;
   if (JSON.stringify(s.rootIds.slice(a.rootStartIndex)) !== JSON.stringify(a.rootIds)) return false;
   const owned = s.rootIds.filter((id) => d.sourceMap[id]?.areaId === a.areaId);
   if (JSON.stringify(owned) !== JSON.stringify(a.rootIds)) return false;
@@ -3858,6 +4087,12 @@ function bindInlines(children, scopes, prefix, itemIndex, origin, sourceMap, bud
 }
 
 // src/binding/expansionSteps.ts
+var SummaryItem = class {
+  constructor(values) {
+    this.values = values;
+  }
+  values;
+};
 function* each(scope, key, visit) {
   const iterator = yield { kind: "collection", scope, key };
   let index = 0;
@@ -3875,7 +4110,8 @@ function* expandRowsSteps(format, global, local, contentIndex, formatKey, nodes,
   function* clone(sourceId, itemIndex, item = {}, repeatId, group) {
     options.budget?.take();
     const source = format.fragment.nodes[sourceId];
-    const rawScopes = { ...options.scopes, global, local, item, ...group ? { group: group.data } : {} }, scopes = yield { kind: "scalars", source, scopes: rawScopes };
+    const rawScopes = { ...options.scopes, global, local, item, ...group ? { group: group.data } : {} }, scopes = yield { kind: "scalars", source, scopes: rawScopes, derived: item instanceof SummaryItem };
+    if (item instanceof SummaryItem) scopes.item = item.values;
     const instancePrefix = prefix + (group ? `group-${group.groupId}~index-${group.groupIndex}~` : "") + (repeatId === void 0 ? "" : `repeat-${repeatId}~`), instanceOrigin = { ...origin, ...repeatId === void 0 ? {} : { repeatId }, ...group ? { groupId: group.groupId, groupIndex: group.groupIndex } : {} };
     const id = instancePrefix + sourceId + (itemIndex === void 0 ? "" : `~item-${itemIndex}`);
     sourceMap[id] = { ...instanceOrigin, sourceId, ...itemIndex === void 0 ? {} : { itemIndex } };
@@ -3895,9 +4131,11 @@ function* expandRowsSteps(format, global, local, contentIndex, formatKey, nodes,
         if (declaration) {
           yield* each(rawScopes[declaration.source.scope], declaration.source.key, function* (data, groupIndex) {
             const context = { groupId: declaration.id, groupIndex, data, labelCellTemplateId: declaration.groupLabel?.cellTemplateId }, prefixRowIds = [];
-            for (const row of declaration.rowTemplateIds.slice(0, -2)) prefixRowIds.push(yield* clone(row, void 0, {}, void 0, context));
+            for (const row of declaration.rowTemplateIds.slice(0, declaration.summary ? -3 : -2)) prefixRowIds.push(yield* clone(row, void 0, {}, void 0, context));
+            const sums = declaration.summary?.sumFields.map((key) => ({ key, sum: new NumericSum() }));
             const memberIds = [];
             const memberCount = yield* each(data, declaration.memberRepeat.source.key, function* (value, i) {
+              if (sums) for (const { key, sum } of sums) sum.add(yield { kind: "number", scope: value, key });
               memberIds.push(yield* clone(declaration.memberRepeat.rowTemplateId, i, value, void 0, context));
             });
             if (!memberCount) memberIds.push(yield* clone(declaration.memberRepeat.emptyRowTemplateId, void 0, {}, void 0, context));
@@ -3916,6 +4154,13 @@ function* expandRowsSteps(format, global, local, contentIndex, formatKey, nodes,
             const expanded = [...prefixRowIds, ...memberIds];
             for (const row of expanded) rowIds.push(row);
             groups.push({ groupId: declaration.id, groupIndex, rowIds: expanded, prefixRowIds, firstMemberRowId: memberIds[0], empty: memberCount === 0, keepStart: declaration.pagination?.keepStart ?? !!declaration.groupLabel, ...groupLabel ? { groupLabel } : {} });
+            if (declaration.summary && sums) {
+              const values = Object.fromEntries(sums.map(({ key, sum }) => [key, sum.value()]));
+              if (!Object.values(values).every(validNumber)) throw new ExpansionLimitError("Group sum exceeds numeric range");
+              const summaryRowId = yield* clone(declaration.summary.rowTemplateId, groupIndex, new SummaryItem(values));
+              groups.at(-1).summaryRowId = summaryRowId;
+              rowIds.push(summaryRowId);
+            }
           });
           ri += declaration.rowTemplateIds.length - 1;
         } else if (!repeat) rowIds.push(yield* clone(rid));
@@ -3971,7 +4216,7 @@ function driveMemory(steps) {
   let step = steps.next();
   while (!step.done) {
     const e = step.value;
-    const answer = e.kind === "scalars" ? e.scopes : e.kind === "next" ? e.iterator.next() : e.kind === "area" ? e.scope[e.key].entries[Symbol.iterator]() : e.scope[e.key][Symbol.iterator]();
+    const answer = e.kind === "number" ? e.scope[e.key] : e.kind === "scalars" ? e.scopes : e.kind === "next" ? e.iterator.next() : e.kind === "area" ? e.scope[e.key].entries[Symbol.iterator]() : e.scope[e.key][Symbol.iterator]();
     step = steps.next(answer);
   }
   return step.value;
@@ -3988,6 +4233,9 @@ function* composePageBandSteps(b, data, scope, scopes, sectionId = scope, budget
     out.sourceMap[id] = { origin: "authored", sectionId, sourceId: n.id };
   }
   out.rootIds = b.fragment.rootIds.map((id) => prefix + id);
+  if (b.firstNodeIds) out.firstNodeIds = b.firstNodeIds.map((id) => prefix + id);
+  if (b.lastNodeIds) out.lastNodeIds = b.lastNodeIds.map((id) => prefix + id);
+  if (b.finalImageIds) out.finalImageIds = b.finalImageIds.map((id) => prefix + id);
   if (b.firstPageOnly) out.firstPageOnly = b.firstPageOnly.map((id) => prefix + id);
   return out;
 }
@@ -4005,9 +4253,18 @@ function* composeSectionsSteps(t, p, d, budget = new ExpansionBudget(), access) 
     const rootIds = s.source.kind === "blank" ? [] : yield* expandRowsSteps({ ...s.source, inputSchema: { type: "object", fields: {} } }, p.data, {}, void 0, void 0, d.nodes, d.sourceMap, { access, budget, areaIndex, scopes, prefix, rootOffset: 0, formatInstances, origin: { origin: "authored", sectionId } });
     d.sections.push({ ...{ numbering: normalizeNumbering(s) }, ...{ headerMode: s.headerMode ?? "all", footerMode: s.footerMode ?? "all" }, ...{ role: s.role ?? "body", sourceKind: s.source.kind }, ...s.bodySideBorders ? { bodySideBorders: true } : {}, definitionId: s.id, instanceKey: use.instanceKey, sectionKey: use.sectionKey, sectionId, pageLayoutId, page: structuredClone(t.pageLayouts[pageLayoutId].page), rootIds });
     const last = s.source.kind === "authored" ? s.source.fragment.nodes[s.source.fragment.rootIds.at(-1)] : void 0;
-    if (last?.type === "area" && last.props.verticalAlign === "bottom") {
+    if (last?.type === "area" && (last.props.verticalAlign === "bottom" || last.props.minPreviousRows || last.props.minPreviousItems)) {
       const ids = rootIds.filter((id) => d.sourceMap[id]?.areaId === last.props.areaId);
-      d.sections.at(-1).endingArea = { areaId: last.props.areaId, verticalAlign: "bottom", rootIds: ids, rootStartIndex: rootIds.length - ids.length };
+      const rootStartIndex = rootIds.length - ids.length;
+      const minimum = last.props.minPreviousItems ? rowsForItems(d, rootIds[rootStartIndex - 1], last.props.minPreviousItems) : last.props.minPreviousRows;
+      if (last.props.verticalAlign === "bottom" || minimum)
+        d.sections.at(-1).endingArea = {
+          areaId: last.props.areaId,
+          verticalAlign: last.props.verticalAlign ?? "top",
+          ...minimum ? { minPreviousRows: minimum } : {},
+          rootIds: ids,
+          rootStartIndex
+        };
     }
     {
       const def = s;

@@ -39,7 +39,8 @@ export function installMeasuredPaper(paper:HTMLElement,choose:(ref:Ref)=>void){
   function updateLabels(){
     for(const label of document.querySelectorAll<HTMLElement>('[data-table-height-ref]')){
       const parts=heights.get(label.dataset.tableHeightRef!);
-      label.textContent=parts?'สูง '+parts.join(' · ')+(label.closest('#tree')?'':' (ข้อมูลตัวอย่าง)'):
+      const table=label.classList.contains('format-table-height')?'ตารางเมื่อพิมพ์':'';
+      label.textContent=parts?table+'สูง '+parts.join(' · ')+(label.closest('#tree')?'':' (ข้อมูลตัวอย่าง)'):
         failed?'วัดความสูงไม่สำเร็จ':visible?'ไม่พบตารางนี้บนหน้าตัวอย่าง':'กำลังวัดความสูง…';
     }
   }

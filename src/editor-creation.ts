@@ -1,4 +1,4 @@
-import {setBandFirstPageItems} from './editor-structure';
+import {retainBandRules,setBandFirstPageItems} from './editor-structure';
 import type {Band, Definition, Format, Fragment, Length, Ref, Schema, Section} from './editor-structure';
 
 type Edge = 'top'|'right'|'bottom'|'left';
@@ -138,9 +138,11 @@ export function applyPart(source:Definition,at:Ref,part:Part,input:unknown){
     Object.assign(section,input);
   }else if(part==='band'){
     const kind=at.band??invalid('เลือกหัวหรือท้ายกระดาษ');
-    const first=section[kind]?.firstPageOnly??[];
+    const previous=section[kind];
+    const first=previous?.firstPageOnly??[];
     section[kind]={...input,inputSchema:schema(input.inputSchema),fragment:fragment(input.fragment)} as Band;
     setBandFirstPageItems(section[kind]!,first);
+    if(previous)retainBandRules(section[kind]!,previous);
   }else{
     const formatId=at.formatId??invalid('เลือก Format');
     const current=definition.areaFormats?.[formatId]??invalid('ไม่พบ Format');
@@ -158,6 +160,38 @@ export function sumSources(definition:Definition,section:Section,type:"number"|"
           source:{areaId:area.areaId!,formatKey:format.key,arrayField,valueField},
           label:[area.label??areaKey,format.label??format.key,array.label??arrayField,field.label??valueField].join(' › '),
         })))));
+}
+
+export function packageSources(section:Section){
+  const fields=section.inputSchema.fields;
+  const keys=new Set([...section.source.repeats??[],...section.source.rowGroups??[]]
+    .flatMap(rule=>rule.source?.scope==='section'?[rule.source.key]:[]));
+  return [...keys].flatMap(key=>{
+    const field=fields[key];
+    if(field?.type!=='array'||!field.items)return [];
+    const columns=Object.entries(field.items.fields).filter(([,v])=>v.type==='string'&&!v.computed&&!v.formula)
+      .map(([id,v])=>[id,v.label&&v.label!==id?v.label+' · '+id:id] as [string,string]);
+    return columns.length>=2?[{key,label:field.label?field.label+' · '+key:key,columns}]:[];
+  });
+}
+
+export function setPackageTotal(source:Definition,at:Ref,values:Record<string,string>,existing?:string){
+  const section=source.sections.find(s=>s.id===at.sectionId)??invalid('ไม่พบ Section');
+  const {arrayField,quantity,unit,format}=values,key=existing??values.key;
+  const fields=section.inputSchema.fields;
+  if(existing!==undefined){
+    if(!Object.hasOwn(fields,key)||fields[key].computed?.calculation!=='packageTotalInWords')invalid('ไม่พบสูตรรวมยอดเดิม');
+  }else if(!key||!idPattern.test(key)||['constructor','prototype'].includes(key)||Object.hasOwn(fields,key))
+    invalid('ใช้รหัสตัวแปรภาษาอังกฤษขึ้นต้นและไม่ซ้ำ');
+  const list=packageSources(section).find(s=>s.key===arrayField);
+  if(!list||quantity===unit||![quantity,unit].every(id=>list.columns.some(([k])=>id===k)))
+    invalid('เลือกช่องจำนวนและหน่วยคนละช่องในรายการเดียวกัน');
+  if(format!=='standard'&&format!=='rectangularTank'&&format!=='cylindricalTank')return invalid('เลือกรูปแบบคำอ่าน');
+  const definition=structuredClone(source);
+  const target=definition.sections.find(s=>s.id===at.sectionId)!.inputSchema.fields;
+  target[key]={...target[key],type:'string',computed:{calculation:'packageTotalInWords',arrayField,
+    inputs:{quantity,unit},...(format==='standard'?{}:{format})}};
+  return definition;
 }
 
 export function addVariable(source:Definition,at:Ref,scope:'global'|'section'|'local'|'header'|'footer',values:Record<string,string>){

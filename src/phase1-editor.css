@@ -283,6 +283,9 @@ body:not(.paper-authoring) #paper .definition-area:hover, body:not(.paper-author
   position:static;max-height:none;max-width:none;min-width:0;box-shadow:none;
   border:0;padding:3px 0;margin-top:4px
 }
+#paper-paint .table-rule-ending{display:grid;gap:5px;margin:10px 0;font-size:14px;font-weight:600}
+#paper-paint .table-rule-ending select{width:100%;min-height:38px;padding:5px 9px;border:1px solid var(--control-line);border-radius:8px;background:white;color:inherit;font:inherit;font-weight:400}
+#paper-paint .table-rule-ending small{color:var(--muted);font-weight:400}
 #paper-paint:not(:empty){margin-top:10px}
 #actions,#actions>div{display:grid;gap:5px;min-width:0;align-items:stretch}
 #actions:empty{display:none}
@@ -411,6 +414,9 @@ body:not(.paper-authoring) #paper.show-guides td:has(>.definition-cell-control[a
 .trial-field-hit:focus-visible{fill:var(--paper-field-wash);stroke:var(--paper-field-edge);stroke-width:1;outline:none}
 
 #preview-paper:empty{display:none}
+.package-preview-prompt{max-width:32rem;margin:8vh auto;padding:28px 20px;text-align:center;background:white;border:1px solid var(--line);border-radius:12px}
+.package-preview-prompt strong{font-size:1.15rem}
+.package-preview-prompt p{color:var(--muted);margin:10px 0 18px}
 #preview-paper:not(:empty)+#trial-empty-sheet{display:none}
 #trial-empty-sheet{background:var(--ui-paper-stage,var(--workspace));padding:16px}
 #trial-empty-sheet .preview-page-sheet{aspect-ratio:595.276/841.89}
@@ -888,7 +894,8 @@ body:not(.paper-authoring) #paper.show-guides .tag-slot.between-text{color:var(-
 #paper .authoring-format>.definition-current-format{position:static}
 #paper .authoring-format>button:last-child,#paper .definition-area-tools>button:last-child:not(:first-child){font-size:11px;padding:2px 6px}
 #paper .structure-table-height{display:block;width:fit-content;margin:2px 0 2px auto;color:var(--paper-field-ink);background:var(--paper-field-bg);padding:1px 4px;font:12px/1.4 sans-serif}
-#tree .tree-table-height{display:inline-block;font-size:11px;color:var(--selection-text);white-space:normal;margin-left:5px}
+#paper .format-table-height{color:var(--paper-field-ink);background:var(--paper-field-bg);padding:3px 6px;border-radius:4px;font-weight:600}
+#tree .tree-table-height{display:inline-block;font-size:12px;color:inherit;white-space:normal;margin-left:5px}
 #selected-table-size:not([hidden]){display:grid;gap:3px;padding:8px;margin-bottom:8px;border:1px solid var(--control-line);border-radius:5px;color:var(--ui-content-ink);background:var(--ui-panel)}
 .table-size-crop{position:relative;overflow:hidden;max-height:150px;max-width:100%;width:auto;justify-self:start;height:auto;min-width:0}
 .table-size-crop{width:100%;max-height:none}
@@ -1616,3 +1623,51 @@ body.paper-authoring #paper [data-paper-literal-edit]{
 #paper-find output{margin-right:auto;color:var(--selection-text);font-size:14px}
 #paper-find small{display:block;color:var(--muted);margin-top:12px}
 @media(max-width:1380px){#paper-find-open span{display:none}}
+
+/* Imported PDF bands and headings carry measured line heights. Keep their grid free of the generic 1.4em floor. */
+#paper .definition-sheet[data-imported-table] :is(.definition-band-header,tr[data-imported-heading],[data-import-ending]) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror){min-height:0}
+
+#paper .definition-image[data-import-image-key] img{display:block;width:100%;height:100%;object-fit:fill;pointer-events:none}
+#paper .definition-image:has(>img){background:transparent;border:0;grid-template:100% / 100%}
+#paper .definition-image:has(>img)>svg{display:none}
+#paper .definition-area[data-import-ending]{margin-bottom:0;position:relative}
+#paper [data-import-ending]>.area-picker{position:absolute;bottom:100%;left:0;z-index:2}
+#paper [data-import-ending]:not(:hover)>.area-picker:not(:focus-visible){opacity:0;pointer-events:none}
+
+/* The footer rule meets the body dividers without adding to row height. */
+#paper table[data-footer-rule] > tbody > tr:first-child > td{
+  border-top-style:none!important;
+}
+#paper table[data-footer-rule]{position:relative}
+#paper table[data-footer-rule]::before{
+  content:"";position:absolute;pointer-events:none;inset-inline:0;top:0;
+  transform:translateY(-50%);height:var(--footer-rule-width);background:var(--footer-rule-color);
+}
+
+/* Compact native page fields occupy one measured line in an imported band. */
+#paper :is([data-imported-table],.definition-sheet[data-authored-grid]) .definition-text:has(> [data-kind="system-page-field"]) :is(.definition-inline,.tag-slot){
+  vertical-align:top;line-height:inherit;height:1em;min-height:0;margin-block:0;
+}
+#paper :is([data-imported-table],.definition-sheet[data-authored-grid]) .definition-text:has(> [data-kind="system-page-field"]){height:1lh;white-space:nowrap}
+
+/* A field name can be much wider than its imported value. Keep the full
+   token selectable while allowing ordinary text to wrap in the same row. */
+#paper :is(tr[data-imported-record],table[data-authored-grid],[data-imported-form] :is(.definition-band,[data-import-ending])) .tree-paper-line .word-field{
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;
+}
+/* Empty paragraphs between fields carry measured spacing too. */
+#paper :is(tr[data-imported-record],table[data-authored-grid],[data-imported-form] :is(.definition-band,[data-import-ending])) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror){
+  min-height:0;
+}
+#paper :is(tr[data-imported-record],table[data-authored-grid],[data-imported-form] :is(.definition-band,[data-import-ending])) .tree-paper-line :is(.paper-paragraph-display,.ProseMirror):has(.word-field:only-child){
+  padding:0;
+}
+
+/* Match the PDF face instead of synthesizing bold from the regular editor font. */
+@font-face{font-family:ImportedFormBold;src:url('/assets/preview-sarabun-bold.ttf') format('truetype');font-weight:700}
+
+/* Measurements are editor hints, never a row in the authored grid. */
+#paper .definition-table>.structure-table-height{
+  position:absolute;right:0;bottom:100%;z-index:2;pointer-events:none;visibility:hidden
+}
+#paper .definition-table:is(:hover,:focus-within)>.structure-table-height{visibility:visible}

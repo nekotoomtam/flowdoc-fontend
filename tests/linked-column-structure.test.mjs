@@ -156,3 +156,37 @@ test('accepts full page width and rejects overflow, invalid numbers and widths w
   for (const at of [body, ending]) table(definition, at).columns.at(-1).width = pt(198);
   assert.ok(linkedColumnIssue(definition)?.message.trim());
 });
+
+test('ending rule choice is local to the table before the bottom area and reversible',()=>{
+  const fragment=tableFragment('grid',[100,120]);
+  fragment.nodes.end={id:'end',type:'area',props:{areaId:'closing',verticalAlign:'bottom'}};
+  fragment.rootIds.push('end');
+  const def={sections:[{id:sectionId,source:{kind:'authored',fragment}}],globalSchema:schema()};
+  const change={kind:'table-rule-end',at:{sectionId,nodeId:'grid'},extend:true};
+  const edited=applyStructureChange(def,change).definition;
+  assert.equal(edited.sections[0].source.fragment.nodes.grid.props.extendVerticalBordersToEnding,true);
+  assert.equal(fragment.nodes.grid.props.extendVerticalBordersToEnding,undefined);
+  assert.deepEqual(applyStructureChange(edited,{...change,extend:false}).definition,def);
+  fragment.nodes.end.props.verticalAlign='top';
+  assert.throws(()=>applyStructureChange(def,change));
+});
+
+test('footer dividers require a compatible grid and keep independent stroke widths',()=>{
+  const fragment=tableFragment('grid',[100,120]);
+  const def={sections:[{id:sectionId,source:{kind:'authored',fragment},footer:{fragment:tableFragment('foot',[220])}}],globalSchema:schema()};
+  const at={sectionId,nodeId:'grid'};
+  const end={kind:'table-rule-end',at,extend:'footer'};
+  const edges={kind:'table-edges',at,styles:{left:'dashed'},widths:{left:1.125,insideVertical:1.5}};
+  const ruled=applyStructureChange(def,end).definition;
+  const updated=applyStructureChange(ruled,edges).definition;
+  const props=updated.sections[0].source.fragment.nodes.grid.props;
+  assert.equal(props.extendVerticalBordersToBodyEnd,true);
+  assert.deepEqual(props.borders.left,{style:'dashed',width:pt(1.125)});
+  assert.deepEqual(props.borders.insideVertical.width,pt(1.5));
+  const reset=applyStructureChange(updated,{...edges,widths:{left:null}}).definition;
+  assert.deepEqual(reset.sections[0].source.fragment.nodes.grid.props.borders.left,{style:'dashed'});
+  for(const value of [0,12.125,1.33,NaN])assert.throws(()=>applyStructureChange(ruled,{...edges,widths:{top:value}}));
+  assert.throws(()=>applyStructureChange(ruled,{...edges,styles:{insideVertical:'none'}}));
+  delete def.sections[0].footer;
+  assert.throws(()=>applyStructureChange(def,end));
+});

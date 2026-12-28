@@ -182,3 +182,19 @@ test('group detail merges across 3–5 in one change, retaining fields, then spl
   for(const cmd of [{kind:'merge-down',at},{...merge,through:6},{...merge,at:{...section,nodeId:nodes[source.rowGroups[0].rowTemplateIds[0]].cellIds[2]}}])
     assert.throws(()=>applyStructureChange(grouped.definition,cmd));
 });
+
+test('switches the final Area between item, row and automatic pagination',()=>{
+  const grid=applyStructureChange(blank(),{kind:'node',at:section,type:'table'});
+  const area=applyStructureChange(grid.definition,{kind:'area',at:section,key:'panel',format:'panel'});
+  const fragment=area.definition.sections[0].source.fragment;
+  const at={...section,nodeId:fragment.rootIds.at(-1)};
+  const change=(def,count,unit)=>applyStructureChange(def,{kind:'area-rows',at,count,unit}).definition;
+  const props=def=>def.sections[0].source.fragment.nodes[at.nodeId].props;
+  const items=change(area.definition,2,'items');
+  const rows=change(items,2,'rows');
+  assert.equal(props(items).minPreviousItems,2);
+  assert.equal(props(rows).minPreviousItems,undefined);
+  assert.equal(props(rows).minPreviousRows,2);
+  assert.equal(props(change(rows,0,'rows')).minPreviousRows,undefined);
+  assert.throws(()=>change(items,1.5,'items'));
+});

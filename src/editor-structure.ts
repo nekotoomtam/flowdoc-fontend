@@ -18,7 +18,7 @@ export type StrokeStyle='single'|'none'|'dashed'|'dotted'|'double'|'dashSmallGap
 type Stroke={style?:StrokeStyle;width?:Length;color?:string};
 export type DocNode = {
   id:string; type:string; role?:{role:string};
-  props?:{outline?:boolean;areaId?:string;minPreviousRows?:number;verticalAlign?:string;colSpan?:number;rowSpan?:number;columnIndex?:number;
+  props?:{outline?:boolean;areaId?:string;minPreviousRows?:number;minPreviousItems?:number;verticalAlign?:string;colSpan?:number;rowSpan?:number;columnIndex?:number;
     anchorId?:unknown;tableOffsetRatio?:number;headerRowCount?:number;extendVerticalBordersToBodyEnd?:boolean;extendVerticalBordersToEnding?:boolean;repeatHeaderRows?:boolean;allowBreak?:boolean;textStyleId?:string;heightMode?:'content'|'fixed';
     borders?:Partial<Record<TableEdge,Stroke>>;borderStyle?:StrokeStyle;
     width?:Length;height?:Length;minHeight?:Length;gap?:Length;border?:{width?:Length;color?:string};
@@ -79,7 +79,7 @@ export type Change = {kind:'section';label:string} | {kind:'area';at:Ref;key:str
   | {kind:'paper-table';at:Ref;action:'fit'|'equal'}
   | {kind:'paper-table';at:Ref;action:'append-column'|'append-row';index?:number}
   | {kind:'table-insert-column';at:Ref;side:'before'|'after'}
-  | {kind:'area-rows';at:Ref;count:number}
+  | {kind:'area-rows';at:Ref;count:number;unit?:'rows'|'items'}
   | {kind:'area-bottom';at:Ref;bottom:boolean}
   | {kind:'repeat-row';at:Ref;scope:'local'|'section'|'global';key:string;fields?:{key:string;type:'string'|'number'|'date'}[];header:boolean}
   | {kind:'row-bottom-padding';at:Ref;bottom:Length}
@@ -1820,7 +1820,9 @@ export function applyStructureChange(source:Definition,change:Change):{definitio
     const {node}=resolve(def,change.at);
     if(node?.type!=='area'||!Number.isSafeInteger(change.count)||change.count<0||
        (change.count&&!areaRowsAvailable(def,change.at)))return fail('ระบุจำนวนแถวเต็มตั้งแต่ 0 สำหรับ Area ท้ายตาราง');
-    if(change.count)node.props!.minPreviousRows=change.count;else delete node.props!.minPreviousRows;
+    delete node.props!.minPreviousRows;
+    delete node.props!.minPreviousItems;
+    if(change.count)node.props![change.unit==='items'?'minPreviousItems':'minPreviousRows']=change.count;
     selection=change.at;
   }else if(change.kind==='area-bottom'){
     const {node}=resolve(def,change.at);

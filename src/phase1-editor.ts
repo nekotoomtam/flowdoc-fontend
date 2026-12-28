@@ -1958,6 +1958,16 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
     const measure=element('small');
     switcher.append(measure);
     const blocks=Array.from(body.querySelectorAll<HTMLElement>(':scope > .definition-format > .definition-block'));
+    // The editable placeholder grid can wrap differently from the print sample.
+    // Reuse its measured reference outside the paper so labels never add height.
+    const tables=focused.children.filter(item=>item.type==='table');
+    const singleTable=draft.tableMeasurement&&tables.length===1?tables[0]:undefined;
+    if(singleTable){
+      const printSize=element('small');
+      printSize.className='format-table-height';
+      printSize.dataset.tableHeightRef=refKey(singleTable.ref);
+      switcher.append(printSize);
+    }
     formatSizeObserver?.disconnect();
     formatSizeObserver=new ResizeObserver(()=>{
       const bounds=sheet.getBoundingClientRect();
@@ -1965,7 +1975,8 @@ function drawSectionPaper(root: Outline, preferred?: Format) {
       const rects=blocks.map(node=>node.getBoundingClientRect());
       const span=rects.length?Math.max(...rects.map(r=>r.bottom))-Math.min(...rects.map(r=>r.top)):0;
       const mm=(pt:number)=>(pt*25.4/72).toFixed(1);
-      measure.textContent=(layout?.size??'A4')+' · พื้นที่กว้าง '+mm(innerWidth)+' มม. · โครงที่เห็นสูง '+mm(span*width/bounds.width)+' มม.';
+      measure.textContent=(layout?.size??'A4')+' · พื้นที่กว้าง '+mm(innerWidth)+' มม.'+
+        (singleTable&&blocks.length===1?'':' · โครงบนจอสูง '+mm(span*width/bounds.width)+' มม.');
     });
     formatSizeObserver.observe(sheet);
     blocks.forEach(node=>formatSizeObserver!.observe(node));

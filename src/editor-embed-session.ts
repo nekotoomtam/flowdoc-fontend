@@ -4,6 +4,8 @@ export type EditorEmbedSession = {
   launchId: string;
   canSubmitReview: boolean;
   canSave: boolean;
+  saveGrant: string;
+  editorMode: 'view'|'content'|'design'|'full';
   canPreview: boolean;
   canReadStatus: boolean;
   draftId: string;
@@ -61,12 +63,16 @@ export async function redeemEditorEmbed(pathname: string, fragment: string) {
   // Older Service versions return only canSubmitReview. A provided list is authoritative.
   const actions=(result as {actions?:unknown}).actions;
   const allows=(action:string)=>actions===undefined||(Array.isArray(actions)&&actions.includes(action));
+  const mode=result.editorMode??(allows('editor.save')?'full':'view');
+  const saveGrant=result.saveGrant??'editor.save';
   editorEmbedSession = {
     sessionToken: result.sessionToken,
     launchId,
     parentOrigin:result.parentOrigin,
     canSubmitReview: result.canSubmitReview!==false&&allows('editor.submit'),
-    canSave:allows('editor.save'),
+    editorMode:mode,
+    saveGrant,
+    canSave:['content','design','full'].includes(mode)&&allows(saveGrant),
     canPreview:allows('preview.view'),
     canReadStatus:allows('editor.submissionStatus'),
     draftId: result.draftId,

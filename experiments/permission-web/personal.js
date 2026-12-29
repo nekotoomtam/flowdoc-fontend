@@ -1761,7 +1761,9 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     const {choices,rules,mode}=policy;
     if(!Array.isArray(choices)){status.textContent='Service รุ่นนี้ยังไม่รองรับการเลือกสิทธิ์ iframe';return;}
     const labels=[
-      ['editor.save','บันทึกร่าง','แก้แล้วเก็บไว้ทำต่อ'],
+      ['editor.save','แก้โครงเต็มและบันทึก','รวมเพิ่ม ลบ และแก้สไตล์ส่วนกลาง'],
+      ['editor.saveContent','แก้เนื้อหาและบันทึก','เปลี่ยนข้อความเดิมในเนื้อเอกสาร'],
+      ['editor.saveDesign','ออกแบบและบันทึก','จัดแนวและเลือกสไตล์เดิมให้ย่อหน้าในเนื้อเอกสาร'],
       ['editor.submit','ส่งตรวจ','ส่งฉบับที่บันทึกแล้ว'],
       ['editor.read','เปิดร่าง','เอาออกเพื่อล้างสิทธิ์ชุดนี้'],
       ['editor.create','สร้างร่าง','เริ่มงานใหม่จากโครงนี้'],
@@ -1804,6 +1806,8 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       summary.replaceChildren(node('strong','ผลรวมทุกแท็กของกุญแจนี้สำหรับโครงที่เลือก'),
         node('div',effective.has('editor.read')?names(effective):'เปิดร่างไม่ได้'));
       for(const [name,granted] of others)summary.append(node('small','ยังได้จาก '+name+' · '+names(granted)));
+      if(effective.has('editor.save'))summary.append(node('small','สิทธิ์รวมแก้โครงเต็มได้ แม้เลือกโหมดจำกัดในแท็กอื่น'));
+      else if(effective.has('editor.saveContent')&&effective.has('editor.saveDesign'))summary.append(node('small','เลือกโหมดตอนเปิด ถ้าไม่ระบุจะเปิดแก้เนื้อหา'));
       if(effective.has('editor.read')&&!effective.has('editor.create'))summary.append(node('small','เปิดได้เฉพาะงานที่มีร่างอยู่แล้ว'));
     };
     for(const [id,title,help] of labels){

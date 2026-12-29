@@ -2491,6 +2491,7 @@ function select(item: Outline, measure: boolean, spacing?:'before'|'after') {
   if(inlineTarget&&inlineTarget!==item)closeInlineEditor();
   if(liveRef&&refKey(item.parent?.type==='text-block'?item.parent.ref:item.ref)!==refKey(liveRef))closePaperParagraph();
   selection=item;
+  updateModeButton();
   updateAddOwner();
   if(treeActive()){
     const currentControl=treeNodes.get(treeItem(item));
@@ -2662,7 +2663,67 @@ submitReviewDraft.onclick=async()=>{
 retryReviewStatus.onclick=()=>void loadReviewSubmission();
 if(embedded?.canReadStatus)window.addEventListener('focus',()=>{if(!sendingReviewSubmission)void loadReviewSubmission();});
 
+// Limited sessions use the read-only canvas and a single scoped paragraph command.
+const modeButton=document.createElement('button');
+modeButton.id='edit-embedded-paragraph';
+modeButton.type='button';
+modeButton.hidden=true;
+if(embedded)saveDraft.before(modeButton);
+const limitedEdit=()=>embedded?.canSave&&(embedded.editorMode==='content'||embedded.editorMode==='design');
+function modeParagraph(){
+  const item=selection?.type==='text-block'?selection:selection?.parent;
+  if(item?.type!=='text-block'||item.ref.band||item.ref.formatId||!item.ref.nodeId)return;
+  const section=draft.definition.sections.find(s=>s.id===item.ref.sectionId);
+  const node=section?.source.fragment?.nodes[item.ref.nodeId];
+  if(node?.type!=='text-block'||!section)return;
+  if(embedded?.editorMode==='content'&&!node.children?.some(c=>c.type==='text'&&typeof c.text==='string'))return;
+  return {item,node,section};
+}
+function updateModeButton(){
+  modeButton.hidden=!limitedEdit()||showingPreview||accessLost;
+  if(modeButton.hidden)return;
+  const target=modeParagraph();
+  modeButton.disabled=!target||isSaving||hasConflict||!!pendingSave;
+  modeButton.textContent=!target?'เลือกย่อหน้าในเนื้อหา':embedded?.editorMode==='design'?'จัดรูปแบบย่อหน้า':'แก้ข้อความ';
+}
+modeButton.onclick=()=>{
+  const target=modeParagraph();
+  if(!target||!limitedEdit()||modeButton.disabled)return;
+  const {node,item,section}=target;
+  const content=embedded?.editorMode==='content';
+  const fields:FormField[]=[];
+  if(content){
+    node.children?.forEach((part,index)=>{
+      if(part.type==='text'&&typeof part.text==='string')fields.push({key:'text'+index,label:'ข้อความ '+(fields.length+1),multiline:true,value:part.text});
+    });
+  }else{
+    fields.push({key:'align',label:'จัดแนว',value:node.props?.textAlign??'keep',options:[['keep','ตามเดิม'],['left','ชิดซ้าย'],['center','กึ่งกลาง'],['right','ชิดขวา']]});
+    const styles:[string,string][]=Object.keys(draft.definition.styles).map(id=>[id,id]);
+    fields.push({key:'style',label:'สไตล์ย่อหน้า',value:node.props?.textStyleId??'',options:[['','ตามเดิม'],...styles]});
+  }
+  let controls:FormControls;
+  ask(modeButton.textContent!,fields,values=>{
+    if(!limitedEdit()||isSaving||accessLost||hasConflict||modeParagraph()?.node!==node)throw Error('สิทธิ์หรือย่อหน้าเปลี่ยนแล้ว กรุณาเปิดใหม่');
+    const next=structuredClone(node);
+    if(content){
+      next.children?.forEach((part,i)=>{
+        const input=controls.get('text'+i);
+        if(input&&input.value!==part.text)part.text=input.value;
+      });
+    }else{
+      if(values.align!=='keep')(next.props??={}).textAlign=values.align;
+      if(values.style)(next.props??={}).textStyleId=values.style;
+    }
+    if(JSON.stringify(next)===JSON.stringify(node))return;
+    const fragment=section.source.fragment!;
+    const source={...section.source,fragment:{...fragment,nodes:{...fragment.nodes,[node.id]:next}}};
+    const sections=draft.definition.sections.map(s=>s===section?{...s,source}:s);
+    showDraft({...draft,definition:{...draft.definition,sections}},item.ref);
+    status.textContent='แก้แล้ว · กดบันทึกร่างเพื่อเก็บการเปลี่ยนแปลง';
+  },content?'ตัวแปรและรูปแบบจะคงเดิม':'เปลี่ยนเฉพาะย่อหน้านี้ สไตล์ส่วนกลางจะคงเดิม',inputs=>{controls=inputs;});
+};
 function updateDraftHeader(){
+  updateModeButton();
   if(!draft||paperOnly||sharedPreview)return;
   const dirty=isDirty()||!!pendingSave;
   const compact=compactPreviewOnly();
@@ -2686,11 +2747,12 @@ function updateDraftHeader(){
   }
   const canReview=Boolean(!embedded&&company&&draft.canReview);
   defineTab.hidden=compact;
-  defineTab.textContent=paged?'แก้ข้อความ':draft.readOnly?'ดูโครง':'แก้โครง';
+  if(limitedEdit())editorBadge.textContent='เลือกย่อหน้าในเนื้อเอกสารเพื่อแก้ไข';
+  defineTab.textContent=limitedEdit()?(embedded?.editorMode==='content'?'แก้เนื้อหา':'ออกแบบ'):paged?'แก้ข้อความ':draft.readOnly?'ดูโครง':'แก้โครง';
   const destination=!showingPreview&&!accessLost?pendingTrialReturn?.destination:undefined;
   previewTab.textContent=destination?'กลับไปยัง'+destination:draft.readOnly&&canReview?'ตรวจร่าง':'Preview';
-  saveDraft.hidden=compact||directPreview||!!embedded&&!embedded.canSave||!!draft.readOnly&&!paged||(showingPreview&&!dirty&&!isSaving);
-  saveDraft.disabled=!dirty||isSaving||hasConflict||!!draft.readOnly&&!paged||!!invalidInspector;
+  saveDraft.hidden=compact||directPreview||!!embedded&&!embedded.canSave||!!draft.readOnly&&!paged&&!limitedEdit()||(showingPreview&&!dirty&&!isSaving);
+  saveDraft.disabled=!dirty||isSaving||hasConflict||!!draft.readOnly&&!paged&&!limitedEdit()||!!invalidInspector;
   saveDraft.title=invalidInspector?'แก้ค่ารูปแบบที่ไม่ถูกต้องก่อนบันทึกร่าง':'';
   saveDraft.textContent=isSaving?'กำลังบันทึก…':pendingSave?'ลองบันทึกอีกครั้ง':'บันทึกร่าง';
   saveAndReturnPreview.hidden=!destination||!dirty||saveDraft.hidden;
@@ -2726,8 +2788,8 @@ function refreshDraftControls(){
   q<HTMLButtonElement>('undo-structure').disabled=!dirty||isSaving||hasConflict||!history.length;
   q<HTMLButtonElement>('discard-structure').disabled=!dirty||isSaving||!!pendingSave||hasConflict||!savedDefinition;
   if(embedded){
-    q('add-section').hidden=!embedded.canSave;
-    paperContextToggle.hidden=!paperAuthoring||!embedded.canSave;
+    q('add-section').hidden=!embedded.canSave||!!draft.readOnly;
+    paperContextToggle.hidden=!paperAuthoring||!embedded.canSave||!!draft.readOnly;
   }
   q<HTMLButtonElement>('add-section').disabled=isSaving||hasConflict||!!draft.readOnly;
   updatePreviewAvailability(dirty);
@@ -2770,7 +2832,7 @@ function showDraft(data: Draft, keep?: Ref) {
   cellAdd?.cancel();
   clearParagraphCopies();
   clearTimeout(typedMeasurementTimer);
-  if(embedded&&!embedded.canSave)data={...data,readOnly:true};
+  if(embedded&&(!embedded.canSave||limitedEdit()))data={...data,readOnly:true};
   draft=data;
   title.textContent=data.name;
   q('revision').textContent=data.revision?'Model 20 · Revision '+data.revision:'Model 20 · ฉบับร่างใหม่';
@@ -6479,7 +6541,7 @@ async function checkEmbeddedAccess(){
     if(list===null)return;
     // A new grant always requires a new launch. Drop revoked controls immediately.
     const actions=new Set(list.split(','));
-    const lostSave=embedded.canSave&&!actions.has('editor.save');
+    const lostSave=embedded.canSave&&!actions.has(embedded.saveGrant);
     const lostStatus=embedded.canReadStatus&&!actions.has('editor.submissionStatus');
     const lostSubmit=embedded.canSubmitReview&&!actions.has('editor.submit');
     const lostPreview=embedded.canPreview&&!actions.has('preview.view');
@@ -6685,7 +6747,7 @@ async function saveStructure(returnAfterSave?:TrialReturn){
   if(embedded&&!embedded.canSave)return;
   if(openingRows||openingFailed||compactPreviewOnly()||editorSession)return;
   if(literalEdit&&!finishPaperLiteral(true))return;
-  if((!isDirty()&&!pendingSave)||isSaving||hasConflict||draft.readOnly&&!paged||!!invalidInspector)return;
+  if((!isDirty()&&!pendingSave)||isSaving||hasConflict||draft.readOnly&&!paged&&!limitedEdit()||!!invalidInspector)return;
   if(paged&&(isLoading||!paged.edits.size||!templateId))return;
   if(paged)sliceRequest?.abort();
   if(!pendingSave&&updateImportedCounts(draft.definition,countGroups()).invalid){

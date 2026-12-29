@@ -1750,7 +1750,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     present('สิทธิ์ iframe ผ่านแท็ก',body,[cancel],'API Key · '+item.name);
     let policy;
     try{
-      const res=await fetch(url+'?choices=1',{cache:'no-store',signal:AbortSignal.timeout(12000)});
+      const res=await fetch(url+'?choices=1&filler=1',{cache:'no-store',signal:AbortSignal.timeout(12000)});
       if(!res.ok){
         status.textContent=res.status===403?'ตรวจสิทธิ์เจ้าของพื้นที่และการเชื่อมต่อ iframe ของกุญแจนี้กับผู้ดูแลระบบ':apiError(res.status);
         return;
@@ -1772,7 +1772,9 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       ['preview.compare','เปรียบเทียบ','ดูรุ่นที่เว็บไซต์กำหนดคู่กัน'],
       ['preview.print','พิมพ์','เปิดคำสั่งพิมพ์ใน Preview'],
       ['preview.download','ดาวน์โหลด PDF','บันทึกภาพหน้าตัวอย่างพร้อมลายน้ำ'],
-      ['editor.submissionStatus','ดูประวัติส่งตรวจ','อ่านสถานะที่เคยส่ง']
+      ['editor.submissionStatus','ดูประวัติส่งตรวจ','อ่านสถานะที่เคยส่ง'],
+      ['filler.read','เปิดแบบกรอก','เลือกช่องที่จะแสดงด้านล่าง'],
+      ['filler.save','บันทึกแบบกรอก','แก้ได้เฉพาะช่องที่เลือกในแท็กเดียวกัน']
     ];
     const pair=(a,b)=>a.tagId===b.tagId&&a.templateId===b.templateId;
     const missing=rules.filter(r=>!choices.some(c=>pair(c,r)));
@@ -1791,9 +1793,36 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     summary.setAttribute('role','status');
     const note=node('p','','key-note');
     const switches=new Map();
+    const formFields=node('div','','key-note');
+    const modes=choices.map(c=>({...rules.find(r=>pair(c,r)&&r.permission==='filler.read')?.fields}));
+    const catalog=policy.catalog??[];
+    function drawFields(c,picked){
+      formFields.replaceChildren();
+      formFields.hidden=!picked.has('filler.read');
+      if(formFields.hidden)return;
+      const list=catalog.filter(entry=>entry.templateId===c.templateId);
+      formFields.append(node('strong','สิทธิ์รายช่อง · แบบกรอก'),
+        node('p','ช่องใหม่จะถูกซ่อน จนกว่าจะให้สิทธิ์ในรุ่นนั้น ตรวจผลรวมจากทุกแท็กก่อนบันทึก'));
+      if(!list.length)formFields.append(node('p','ไม่พบช่องข้อความ ตัวเลข หรือค่าจริงเท็จที่กำหนดสิทธิ์ได้'));
+      const options=[['hidden','ซ่อน'],['read','ดูอย่างเดียว'],['write','แก้ไขได้']];
+      const grid=node('div','','rights-grid rights-target');
+      for(const entry of list){
+        const {label,select}=field(entry.label,options);
+        select.value=modes[current][entry.id]??'hidden';
+        select.onchange=()=>{
+          if(select.value==='hidden')delete modes[current][entry.id];
+          else modes[current][entry.id]=select.value;
+          if(select.value==='write')picked.add('filler.save');
+          update();
+        };
+        grid.append(label);
+      }
+      formFields.append(grid);
+    }
     let current=0;
     const update=()=>{
       const c=choices[current],picked=selected[current];
+      drawFields(c,picked);
       const effective=new Set(),others=new Map();
       choices.forEach((row,i)=>{
         if(row.templateId!==c.templateId)return;
@@ -1808,8 +1837,19 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       for(const [id,input] of switches)input.checked=picked.has(id);
       const names=set=>labels.filter(([id])=>set.has(id)).map(([,label])=>label).join(' · ');
       summary.replaceChildren(node('strong','ผลรวมทุกแท็กของกุญแจนี้สำหรับโครงที่เลือก'),
-        node('div',effective.has('editor.read')||effective.has('preview.view')?names(effective):'เปิดไม่ได้'));
+        node('div',effective.has('editor.read')||effective.has('preview.view')||effective.has('filler.read')?names(effective):'เปิดไม่ได้'));
       for(const [name,granted] of others)summary.append(node('small','ยังได้จาก '+name+' · '+names(granted)));
+      if(effective.has('filler.read')){
+        for(const entry of catalog.filter(e=>e.templateId===c.templateId)){
+          const sources=[];
+          choices.forEach((row,i)=>{
+            if(row.templateId!==c.templateId||!selected[i].has('filler.read'))return;
+            const mode=modes[i][entry.id];
+            if(mode)sources.push(row.tagName+' · '+(mode==='write'&&selected[i].has('filler.save')?'แก้ไขได้':'ดูอย่างเดียว'));
+          });
+          if(sources.length)summary.append(node('small',entry.label+' — '+sources.join(' / ')));
+        }
+      }
       if(effective.has('editor.save'))summary.append(node('small','สิทธิ์รวมแก้โครงเต็มได้ แม้เลือกโหมดจำกัดในแท็กอื่น'));
       else if(effective.has('editor.saveContent')&&effective.has('editor.saveDesign'))summary.append(node('small','เลือกโหมดตอนเปิด ถ้าไม่ระบุจะเปิดแก้เนื้อหา'));
       if(effective.has('editor.read')&&!effective.has('editor.create'))summary.append(node('small','เปิดได้เฉพาะงานที่มีร่างอยู่แล้ว'));
@@ -1821,11 +1861,13 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       input.onchange=()=>{
         const picked=selected[current];
         const group=id.split('.')[0];
-        const base=group==='preview'?'preview.view':'editor.read';
+        const base=group==='preview'?'preview.view':group+'.read';
         if(input.checked){picked.add(id);picked.add(base);}
         else if(id===base){
           for(const value of picked)if(value.startsWith(group+'.'))picked.delete(value);
         }else picked.delete(id);
+        if(id==='filler.save'&&!input.checked)for(const k of Object.keys(modes[current]))modes[current][k]='read';
+        if(id==='filler.read'&&!input.checked)modes[current]={};
         update();
       };
       controls.append(option);
@@ -1843,9 +1885,12 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     };
     tag.select.onchange=chooseTag;
     doc.select.onchange=chooseDoc;
-    const rulesNow=()=>choices.flatMap(({tagId,templateId},i)=>[...selected[i]].map(permission=>({tagId,templateId,permission})));
+    const rulesNow=()=>choices.flatMap(({tagId,templateId},i)=>[...selected[i]].map(permission=>({tagId,templateId,permission,...(permission==='filler.read'?{fields:modes[i]}:{})})));
     const review=legacy=>{
       const next=legacy?[]:rulesNow();
+      if(next.some(r=>r.fields&&!Object.keys(r.fields).length)){
+        status.textContent='เลือกอย่างน้อยหนึ่งช่องให้เห็น หรือปิดสิทธิ์เปิดแบบกรอก';return;
+      }
       if(next.length>500){status.textContent='เลือกได้ไม่เกิน 500 สิทธิ์ต่อกุญแจ';return;}
       const panel=node('div','','key-dialog-body');
       const result=node('p','','key-feedback');
@@ -1856,6 +1901,9 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
         for(const [i,c] of choices.entries()){
           if(!selected[i].size)continue;
           panel.append(node('strong',c.tagName+' · '+c.templateName),node('p',labels.filter(([id])=>selected[i].has(id)).map(([,label])=>label).join(' · ')));
+          if(selected[i].has('filler.read'))for(const e of catalog.filter(e=>e.templateId===c.templateId&&modes[i][e.id])){
+            panel.append(node('p',e.label+' · '+(modes[i][e.id]==='write'&&selected[i].has('filler.save')?'แก้ไขได้':'ดูอย่างเดียว')));
+          }
         }
         if(missing.length)panel.append(node('p','ล้างกฎที่ไม่อยู่ในขอบเขตแล้ว '+missing.length+' รายการ'));
       }
@@ -1877,8 +1925,8 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     const show=()=>present('สิทธิ์ iframe ผ่านแท็ก',body,buttons,'API Key · '+item.name);
     body.replaceChildren(note);
     if(choices.length){
-      note.textContent=mode==='legacy'?'ปัจจุบันใช้สิทธิ์เดิม เลือกใหม่ให้ครบทุกโครง โครงที่ไม่เลือกจะเปิดไม่ได้':'เลือกสิทธิ์ Editor และ Preview แยกกันได้';
-      body.append(selectors,controls,summary);
+      note.textContent=mode==='legacy'?'ปัจจุบันใช้สิทธิ์เดิม เลือกใหม่ให้ครบทุกโครง โครงที่ไม่เลือกจะเปิดไม่ได้':'เลือกสิทธิ์ Editor, Preview และแบบกรอกแยกกันได้';
+      body.append(selectors,controls,formFields,summary);
       chooseTag();
       buttons.push(action('ตรวจและบันทึก',()=>review(false),'primary'));
     }else note.textContent='ยังไม่มีโครงที่ใช้ได้ ตรวจว่ากุญแจมีสิทธิ์อ่านและดูรุ่น มีแท็กที่แก้โครงได้ และเชื่อมโครงนี้กับ iframe แล้ว';

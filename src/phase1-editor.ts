@@ -8,7 +8,7 @@ import {propertyOrder,columnShares,type PropertyCommand} from './editor-property
 import {columnDiagram,columnPreset} from './editor-column-choices';
 import {captureDockOrigin,paperToolFrame,resetDockOrigin} from './editor-paper-dock';
 import {copyableRowContent,canDuplicatePlainRow,plainBodyTable,cellTextChildIds,linkedColumnIssue,linkedGridFor,tableColumnInsertProblem} from './editor-structure';
-import {closeEditorEmbedSession,editorEmbedSession,fetchEditorEmbed} from './editor-embed-session';
+import {notifyEditorParent,closeEditorEmbedSession,editorEmbedSession,fetchEditorEmbed} from './editor-embed-session';
 import {reviewSubmissionStatus,type ReviewSubmission} from './editor-review-submissions';
 import {installInkPicker} from './ink-picker';
 import {checkFonts,faceLabel,fixRun,fixStyle,inlineFace,matchesFace,type FontOption,type FontReadiness} from './editor-font-preflight';
@@ -2653,6 +2653,7 @@ submitReviewDraft.onclick=async()=>{
     if(readLost)return;
     if(result.draftId!==embedded.draftId||result.draftRevision!==draftRevision||
        result.status!=='pending_review'||!result.submissionId)throw Error('Review submission unavailable');
+    notifyEditorParent('submitted',draftRevision);
     latestReviewSubmission={...result,sourceVersion:embedded.sourceVersion,submittedBy:''};
     void loadReviewSubmission();
   }catch{reviewStatusError='ยังยืนยันการส่งไม่ได้ กดส่งให้ตรวจอีกครั้ง';}
@@ -6483,6 +6484,7 @@ async function checkEmbeddedAccess(){
     const lostSubmit=embedded.canSubmitReview&&!actions.has('editor.submit');
     const lostPreview=embedded.canPreview&&!actions.has('preview.view');
     if(!lostSave&&!lostStatus&&!lostSubmit&&!lostPreview)return;
+    notifyEditorParent('permissionsChanged');
     if(lostSubmit)embedded.canSubmitReview=false;
     if(lostStatus){
       embedded.canReadStatus=false;
@@ -6773,6 +6775,7 @@ async function saveStructure(returnAfterSave?:TrialReturn){
     showDraft({...result.value,definition,importedTables:result.value.importedTables??draft.importedTables,excelPreview:result.value.excelPreview??draft.excelPreview,templateImageKeys:draft.templateImageKeys,importSample:draft.importSample,importImages:draft.importImages,importBackgrounds:draft.importBackgrounds},keep);
     if(embedded)void loadReviewSubmission();
     if(showingPreview)openPreview();
+    if(embedded)notifyEditorParent('saved',result.value.revision);
     status.textContent=newer?'ยืนยันการบันทึกครั้งก่อนแล้ว · ยังมีการแก้ไขใหม่ที่ต้องบันทึก':'บันทึกร่างแล้ว · ครั้งที่ '+draft.revision;
     savedForReturn=Boolean(!newer&&returnAfterSave&&pendingTrialReturn===returnAfterSave&&
       templateId===returnAfterSave.template&&draft.revision===result.value.revision);
@@ -7144,7 +7147,10 @@ async function load(forPreview=false) {
       paperViewport.scrollLeft=scrollLeft;
       if(restoreFocus)focusVisiblePaperSelection();
     }
-    if(embedded)void loadReviewSubmission();
+    if(embedded){
+      notifyEditorParent('ready',data.revision);
+      void loadReviewSubmission();
+    }
     delete document.body.dataset.editorOpening;
     let fromCard=0;
     if(!embedded)try{

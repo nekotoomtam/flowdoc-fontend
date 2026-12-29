@@ -1,5 +1,7 @@
 export type EditorEmbedSession = {
   sessionToken: string;
+  parentOrigin?: string;
+  launchId: string;
   canSubmitReview: boolean;
   canSave: boolean;
   canPreview: boolean;
@@ -12,7 +14,22 @@ export type EditorEmbedSession = {
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export let editorEmbedSession: EditorEmbedSession | undefined;
 
+// Outbound notifications only. The parent correlates the launch with its own job.
+export function notifyEditorParent(type:'ready'|'saved'|'submitted'|'permissionsChanged'|'closed', revision?:number) {
+  const session=editorEmbedSession;
+  if(!session?.parentOrigin || window.parent===window)return;
+  try {
+    const origin=new URL(session.parentOrigin);
+    if(origin.origin!==session.parentOrigin || !['https:','http:'].includes(origin.protocol))return;
+    window.parent.postMessage({
+      channel:'flowdoc.editor.v1', launchId:session.launchId, type,
+      ...(revision===undefined?{}:{revision})
+    },origin.origin);
+  } catch { /* Notification failure must not interrupt a successful operation. */ }
+}
+
 export function closeEditorEmbedSession() {
+  notifyEditorParent('closed');
   editorEmbedSession = undefined;
 }
 
@@ -46,6 +63,8 @@ export async function redeemEditorEmbed(pathname: string, fragment: string) {
   const allows=(action:string)=>actions===undefined||(Array.isArray(actions)&&actions.includes(action));
   editorEmbedSession = {
     sessionToken: result.sessionToken,
+    launchId,
+    parentOrigin:result.parentOrigin,
     canSubmitReview: result.canSubmitReview!==false&&allows('editor.submit'),
     canSave:allows('editor.save'),
     canPreview:allows('preview.view'),

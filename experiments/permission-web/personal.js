@@ -1765,9 +1765,13 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       ['editor.saveContent','แก้เนื้อหาและบันทึก','เปลี่ยนข้อความเดิมในเนื้อเอกสาร'],
       ['editor.saveDesign','ออกแบบและบันทึก','จัดแนวและเลือกสไตล์เดิมให้ย่อหน้าในเนื้อเอกสาร'],
       ['editor.submit','ส่งตรวจ','ส่งฉบับที่บันทึกแล้ว'],
-      ['editor.read','เปิดร่าง','เอาออกเพื่อล้างสิทธิ์ชุดนี้'],
+      ['editor.read','เปิดร่าง','เอาออกเพื่อล้างสิทธิ์ Editor'],
       ['editor.create','สร้างร่าง','เริ่มงานใหม่จากโครงนี้'],
-      ['preview.view','ดูตัวอย่าง','เปิด Preview ใน Editor'],
+      ['preview.view','ดูตัวอย่าง','เปิด Preview ได้โดยไม่ต้องเปิดร่าง'],
+      ['preview.search','ค้นหา','ค้นคำในหน้าที่แสดง'],
+      ['preview.compare','เปรียบเทียบ','ดูรุ่นที่เว็บไซต์กำหนดคู่กัน'],
+      ['preview.print','พิมพ์','เปิดคำสั่งพิมพ์ใน Preview'],
+      ['preview.download','ดาวน์โหลด PDF','บันทึกภาพหน้าตัวอย่างพร้อมลายน้ำ'],
       ['editor.submissionStatus','ดูประวัติส่งตรวจ','อ่านสถานะที่เคยส่ง']
     ];
     const pair=(a,b)=>a.tagId===b.tagId&&a.templateId===b.templateId;
@@ -1804,7 +1808,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       for(const [id,input] of switches)input.checked=picked.has(id);
       const names=set=>labels.filter(([id])=>set.has(id)).map(([,label])=>label).join(' · ');
       summary.replaceChildren(node('strong','ผลรวมทุกแท็กของกุญแจนี้สำหรับโครงที่เลือก'),
-        node('div',effective.has('editor.read')?names(effective):'เปิดร่างไม่ได้'));
+        node('div',effective.has('editor.read')||effective.has('preview.view')?names(effective):'เปิดไม่ได้'));
       for(const [name,granted] of others)summary.append(node('small','ยังได้จาก '+name+' · '+names(granted)));
       if(effective.has('editor.save'))summary.append(node('small','สิทธิ์รวมแก้โครงเต็มได้ แม้เลือกโหมดจำกัดในแท็กอื่น'));
       else if(effective.has('editor.saveContent')&&effective.has('editor.saveDesign'))summary.append(node('small','เลือกโหมดตอนเปิด ถ้าไม่ระบุจะเปิดแก้เนื้อหา'));
@@ -1816,9 +1820,12 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       switches.set(id,input);
       input.onchange=()=>{
         const picked=selected[current];
-        if(input.checked){picked.add(id);picked.add('editor.read');}
-        else if(id==='editor.read')picked.clear();
-        else picked.delete(id);
+        const group=id.split('.')[0];
+        const base=group==='preview'?'preview.view':'editor.read';
+        if(input.checked){picked.add(id);picked.add(base);}
+        else if(id===base){
+          for(const value of picked)if(value.startsWith(group+'.'))picked.delete(value);
+        }else picked.delete(id);
         update();
       };
       controls.append(option);
@@ -1870,7 +1877,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     const show=()=>present('สิทธิ์ iframe ผ่านแท็ก',body,buttons,'API Key · '+item.name);
     body.replaceChildren(note);
     if(choices.length){
-      note.textContent=mode==='legacy'?'ปัจจุบันใช้สิทธิ์เดิม เลือกใหม่ให้ครบทุกโครง โครงที่ไม่เลือกจะเปิดไม่ได้':'เลือกบันทึกหรือส่งตรวจแยกกันได้ หรือเลือกทั้งคู่';
+      note.textContent=mode==='legacy'?'ปัจจุบันใช้สิทธิ์เดิม เลือกใหม่ให้ครบทุกโครง โครงที่ไม่เลือกจะเปิดไม่ได้':'เลือกสิทธิ์ Editor และ Preview แยกกันได้';
       body.append(selectors,controls,summary);
       chooseTag();
       buttons.push(action('ตรวจและบันทึก',()=>review(false),'primary'));

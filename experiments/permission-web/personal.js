@@ -1807,7 +1807,8 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       const options=[['hidden','ซ่อน'],['read','ดูอย่างเดียว'],['write','แก้ไขได้']];
       const grid=node('div','','rights-grid rights-target');
       for(const entry of list){
-        const {label,select}=field(entry.label,options);
+        const choicesForField=entry.action?[['hidden','ไม่อนุญาต'],['write','อนุญาต']]:entry.formula?options.slice(0,2):options;
+        const {label,select}=field(entry.label+(entry.formula?' (สูตร)':''),choicesForField);
         select.value=modes[current][entry.id]??'hidden';
         select.onchange=()=>{
           if(select.value==='hidden')delete modes[current][entry.id];
@@ -1845,7 +1846,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
           choices.forEach((row,i)=>{
             if(row.templateId!==c.templateId||!selected[i].has('filler.read'))return;
             const mode=modes[i][entry.id];
-            if(mode)sources.push(row.tagName+' · '+(mode==='write'&&selected[i].has('filler.save')?'แก้ไขได้':'ดูอย่างเดียว'));
+            if(mode)sources.push(row.tagName+' · '+(entry.action?'อนุญาต':mode==='write'&&selected[i].has('filler.save')?'แก้ไขได้':'ดูอย่างเดียว'));
           });
           if(sources.length)summary.append(node('small',entry.label+' — '+sources.join(' / ')));
         }
@@ -1866,7 +1867,10 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
         else if(id===base){
           for(const value of picked)if(value.startsWith(group+'.'))picked.delete(value);
         }else picked.delete(id);
-        if(id==='filler.save'&&!input.checked)for(const k of Object.keys(modes[current]))modes[current][k]='read';
+        if(id==='filler.save'&&!input.checked)for(const k of Object.keys(modes[current])){
+          if(catalog.some(c=>c.id===k&&c.action))delete modes[current][k];
+          else modes[current][k]='read';
+        }
         if(id==='filler.read'&&!input.checked)modes[current]={};
         update();
       };
@@ -1902,7 +1906,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
           if(!selected[i].size)continue;
           panel.append(node('strong',c.tagName+' · '+c.templateName),node('p',labels.filter(([id])=>selected[i].has(id)).map(([,label])=>label).join(' · ')));
           if(selected[i].has('filler.read'))for(const e of catalog.filter(e=>e.templateId===c.templateId&&modes[i][e.id])){
-            panel.append(node('p',e.label+' · '+(modes[i][e.id]==='write'&&selected[i].has('filler.save')?'แก้ไขได้':'ดูอย่างเดียว')));
+            panel.append(node('p',e.label+' · '+(e.action?'อนุญาต':modes[i][e.id]==='write'&&selected[i].has('filler.save')?'แก้ไขได้':'ดูอย่างเดียว')));
           }
         }
         if(missing.length)panel.append(node('p','ล้างกฎที่ไม่อยู่ในขอบเขตแล้ว '+missing.length+' รายการ'));

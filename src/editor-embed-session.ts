@@ -1,6 +1,9 @@
 export type EditorEmbedSession = {
   sessionToken: string;
   canSubmitReview: boolean;
+  canSave: boolean;
+  canPreview: boolean;
+  canReadStatus: boolean;
   draftId: string;
   sourceVersion: number;
   templateId: string;
@@ -38,9 +41,15 @@ export async function redeemEditorEmbed(pathname: string, fragment: string) {
       typeof result.sourceVersion !== 'number' || !Number.isSafeInteger(result.sourceVersion) || result.sourceVersion < 1) {
     throw new Error('Invalid editor session');
   }
+  // Older Service versions return only canSubmitReview. A provided list is authoritative.
+  const actions=(result as {actions?:unknown}).actions;
+  const allows=(action:string)=>actions===undefined||(Array.isArray(actions)&&actions.includes(action));
   editorEmbedSession = {
     sessionToken: result.sessionToken,
-    canSubmitReview: result.canSubmitReview!==false,
+    canSubmitReview: result.canSubmitReview!==false&&allows('editor.submit'),
+    canSave:allows('editor.save'),
+    canPreview:allows('preview.view'),
+    canReadStatus:allows('editor.submissionStatus'),
     draftId: result.draftId,
     sourceVersion: result.sourceVersion,
     templateId: result.templateId,

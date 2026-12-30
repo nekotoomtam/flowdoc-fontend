@@ -1773,6 +1773,11 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       ['preview.print','พิมพ์','เปิดคำสั่งพิมพ์ใน Preview'],
       ['preview.download','ดาวน์โหลด PDF','บันทึกภาพหน้าตัวอย่างพร้อมลายน้ำ'],
       ['editor.submissionStatus','ดูประวัติส่งตรวจ','อ่านสถานะที่เคยส่ง'],
+      ['library.read','เปิดคลัง','เลือกเฉพาะรุ่นที่อนุญาตด้านล่าง'],
+      ['library.search','ค้นหาชื่อ','ค้นเฉพาะรุ่นที่ให้สิทธิ์ค้นหา'],
+      ['library.detail','ดูรายละเอียด','แสดงรหัสโครงและรุ่น'],
+      ['library.schema','อ่าน Schema','ชื่อและชนิดช่องกรอก ไม่รวมค่าเริ่มต้น'],
+      ['library.select','เลือกส่งกลับ','ส่งรหัสโครงและรุ่นให้เว็บไซต์ต้นทาง'],
       ['filler.read','เปิดแบบกรอก','เลือกช่องที่จะแสดงด้านล่าง'],
       ['filler.save','บันทึกแบบกรอก','แก้ได้เฉพาะช่องที่เลือกในแท็กเดียวกัน']
     ];
@@ -1793,6 +1798,8 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     summary.setAttribute('role','status');
     const note=node('p','','key-note');
     const switches=new Map();
+    const versions=choices.map(c=>new Set(rules.find(r=>pair(c,r)&&r.permission==='library.read')?.versions??[]));
+    const versionBox=node('div','','key-note');
     const formFields=node('div','','key-note');
     const modes=choices.map(c=>({...rules.find(r=>pair(c,r)&&r.permission==='filler.read')?.fields}));
     const catalog=policy.catalog??[];
@@ -1835,10 +1842,26 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
           }
         }
       });
-      for(const [id,input] of switches)input.checked=picked.has(id);
+      for(const [id,input] of switches){
+        input.checked=picked.has(id);
+        const library=id.startsWith('library.');
+        input.disabled=!picked.has(id)&&(library?(!c.canList||id==='library.schema'&&!c.canSchema):!c.canEdit);
+        input.closest('label').hidden=!picked.has(id)&&(library?!c.canList:!c.canEdit);
+      }
+      versionBox.hidden=!picked.has('library.read');
+      versionBox.replaceChildren(node('strong','รุ่นในคลัง · รุ่นใหม่จะไม่เปิดให้อัตโนมัติ'));
+      if(!versionBox.hidden){
+        if(!c.canSchema)versionBox.append(node('p','อ่าน Schema ไม่ได้ เพราะกุญแจยังไม่มีสิทธิ์ Schema ของโครงนี้'));
+        for(const v of c.versions){
+          const option=checkOption('version-'+v,'รุ่น '+v,versions[current].has(v),'');
+          const input=option.querySelector('input');
+          input.onchange=()=>input.checked?versions[current].add(v):versions[current].delete(v);
+          versionBox.append(option);
+        }
+      }
       const names=set=>labels.filter(([id])=>set.has(id)).map(([,label])=>label).join(' · ');
       summary.replaceChildren(node('strong','ผลรวมทุกแท็กของกุญแจนี้สำหรับโครงที่เลือก'),
-        node('div',effective.has('editor.read')||effective.has('preview.view')||effective.has('filler.read')?names(effective):'เปิดไม่ได้'));
+        node('div',effective.has('editor.read')||effective.has('preview.view')||effective.has('filler.read')||effective.has('library.read')?names(effective):'เปิดไม่ได้'));
       for(const [name,granted] of others)summary.append(node('small','ยังได้จาก '+name+' · '+names(granted)));
       if(effective.has('filler.read')){
         for(const entry of catalog.filter(e=>e.templateId===c.templateId)){
@@ -1889,9 +1912,12 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     };
     tag.select.onchange=chooseTag;
     doc.select.onchange=chooseDoc;
-    const rulesNow=()=>choices.flatMap(({tagId,templateId},i)=>[...selected[i]].map(permission=>({tagId,templateId,permission,...(permission==='filler.read'?{fields:modes[i]}:{})})));
+    const rulesNow=()=>choices.flatMap(({tagId,templateId},i)=>[...selected[i]].map(permission=>({tagId,templateId,permission,...(permission==='library.read'?{versions:[...versions[i]]}:{}),...(permission==='filler.read'?{fields:modes[i]}:{})})));
     const review=legacy=>{
       const next=legacy?[]:rulesNow();
+      if(next.some(r=>r.versions&&(!r.versions.length||r.versions.length>100))){
+        status.textContent='เลือกรุ่นในคลัง 1 ถึง 100 รุ่นต่อโครงและแท็ก';return;
+      }
       if(next.some(r=>r.fields&&!Object.keys(r.fields).length)){
         status.textContent='เลือกอย่างน้อยหนึ่งช่องให้เห็น หรือปิดสิทธิ์เปิดแบบกรอก';return;
       }
@@ -1905,6 +1931,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
         for(const [i,c] of choices.entries()){
           if(!selected[i].size)continue;
           panel.append(node('strong',c.tagName+' · '+c.templateName),node('p',labels.filter(([id])=>selected[i].has(id)).map(([,label])=>label).join(' · ')));
+          if(selected[i].has('library.read'))panel.append(node('p','เปิดคลังเฉพาะรุ่น '+[...versions[i]].join(', ')));
           if(selected[i].has('filler.read'))for(const e of catalog.filter(e=>e.templateId===c.templateId&&modes[i][e.id])){
             panel.append(node('p',e.label+' · '+(e.action?'อนุญาต':modes[i][e.id]==='write'&&selected[i].has('filler.save')?'แก้ไขได้':'ดูอย่างเดียว')));
           }
@@ -1929,11 +1956,11 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     const show=()=>present('สิทธิ์ iframe ผ่านแท็ก',body,buttons,'API Key · '+item.name);
     body.replaceChildren(note);
     if(choices.length){
-      note.textContent=mode==='legacy'?'ปัจจุบันใช้สิทธิ์เดิม เลือกใหม่ให้ครบทุกโครง โครงที่ไม่เลือกจะเปิดไม่ได้':'เลือกสิทธิ์ Editor, Preview และแบบกรอกแยกกันได้';
-      body.append(selectors,controls,formFields,summary);
+      note.textContent=mode==='legacy'?'ปัจจุบันใช้สิทธิ์เดิม เลือกใหม่ให้ครบทุกโครง โครงที่ไม่เลือกจะเปิดไม่ได้':'เลือกสิทธิ์คลัง Editor Preview และแบบกรอกแยกกันได้';
+      body.append(selectors,controls,versionBox,formFields,summary);
       chooseTag();
       buttons.push(action('ตรวจและบันทึก',()=>review(false),'primary'));
-    }else note.textContent='ยังไม่มีโครงที่ใช้ได้ ตรวจว่ากุญแจมีสิทธิ์อ่านและดูรุ่น มีแท็กที่แก้โครงได้ และเชื่อมโครงนี้กับ iframe แล้ว';
+    }else note.textContent='ยังไม่มีโครงที่ใช้ได้ ตรวจว่ากุญแจมีสิทธิ์อ่านและดูรุ่น มีแท็กที่ดูรายการหรือแก้โครงได้ และเชื่อมโครงนี้กับ iframe แล้ว';
     status.textContent='';
     body.append(status);
     show();

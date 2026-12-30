@@ -1773,6 +1773,10 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       ['preview.print','พิมพ์','เปิดคำสั่งพิมพ์ใน Preview'],
       ['preview.download','ดาวน์โหลด PDF','บันทึกภาพหน้าตัวอย่างพร้อมลายน้ำ'],
       ['editor.submissionStatus','ดูประวัติส่งตรวจ','อ่านสถานะที่เคยส่ง'],
+      ['export.pdf','สร้าง PDF','ไฟล์ PDF พร้อมลายน้ำ'],
+      ['export.docx','สร้าง Word','ไฟล์ DOCX พร้อมลายน้ำ แก้ไขได้'],
+      ['export.download','รับไฟล์','เฉพาะรูปแบบที่เปิดในแท็กนี้ รับได้ครั้งเดียวภายใน 60 วินาที'],
+      ['export.print','พิมพ์เอกสาร','พิมพ์จาก PDF ในแท็กนี้'],
       ['library.read','เปิดคลัง','เลือกเฉพาะรุ่นที่อนุญาตด้านล่าง'],
       ['library.search','ค้นหาชื่อ','ค้นเฉพาะรุ่นที่ให้สิทธิ์ค้นหา'],
       ['library.detail','ดูรายละเอียด','แสดงรหัสโครงและรุ่น'],
@@ -1846,6 +1850,8 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
         input.checked=picked.has(id);
         const library=id.startsWith('library.');
         input.disabled=!picked.has(id)&&(library?(!c.canList||id==='library.schema'&&!c.canSchema):!c.canEdit);
+        if(id==='export.print'&&!picked.has('export.pdf'))input.disabled=true;
+        if(id==='export.download'&&!picked.has('export.pdf')&&!picked.has('export.docx'))input.disabled=true;
         input.closest('label').hidden=!picked.has(id)&&(library?!c.canList:!c.canEdit);
       }
       versionBox.hidden=!picked.has('library.read');
@@ -1861,8 +1867,14 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       }
       const names=set=>labels.filter(([id])=>set.has(id)).map(([,label])=>label).join(' · ');
       summary.replaceChildren(node('strong','ผลรวมทุกแท็กของกุญแจนี้สำหรับโครงที่เลือก'),
-        node('div',effective.has('editor.read')||effective.has('preview.view')||effective.has('filler.read')||effective.has('library.read')?names(effective):'เปิดไม่ได้'));
+        node('div',effective.has('editor.read')||effective.has('preview.view')||effective.has('filler.read')||effective.has('library.read')||effective.has('export.pdf')||effective.has('export.docx')?names(effective):'เปิดไม่ได้'));
       for(const [name,granted] of others)summary.append(node('small','ยังได้จาก '+name+' · '+names(granted)));
+      choices.forEach((row,i)=>{
+        if(row.templateId!==c.templateId)return;
+        for(const [action,name] of [['export.pdf','PDF'],['export.docx','Word']]){
+          if(selected[i].has(action))summary.append(node('small',row.tagName+' · '+name+' · '+(selected[i].has('export.download')?'รับไฟล์ได้':'สร้างได้เท่านั้น')+(action==='export.pdf'&&selected[i].has('export.print')?' · พิมพ์ได้':'')));
+        }
+      });
       if(effective.has('filler.read')){
         for(const entry of catalog.filter(e=>e.templateId===c.templateId)){
           const sources=[];
@@ -1886,7 +1898,11 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
         const picked=selected[current];
         const group=id.split('.')[0];
         const base=group==='preview'?'preview.view':group+'.read';
-        if(input.checked){picked.add(id);picked.add(base);}
+        if(group==='export'){
+          if(input.checked)picked.add(id);else picked.delete(id);
+          if(!picked.has('export.pdf'))picked.delete('export.print');
+          if(!picked.has('export.pdf')&&!picked.has('export.docx'))picked.delete('export.download');
+        }else if(input.checked){picked.add(id);picked.add(base);}
         else if(id===base){
           for(const value of picked)if(value.startsWith(group+'.'))picked.delete(value);
         }else picked.delete(id);

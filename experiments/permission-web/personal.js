@@ -1773,6 +1773,11 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       ['preview.print','พิมพ์','เปิดคำสั่งพิมพ์ใน Preview'],
       ['preview.download','ดาวน์โหลด PDF','บันทึกภาพหน้าตัวอย่างพร้อมลายน้ำ'],
       ['editor.submissionStatus','ดูประวัติส่งตรวจ','อ่านสถานะที่เคยส่ง'],
+      ['import.read','อ่าน PDF','ตรวจหน้าที่เลือกใน FlowDoc โดยไม่ส่งไป AI'],
+      ['import.ai','วิเคราะห์ด้วย OpenAI','เฉพาะหน้าใบสั่งปล่อยสินค้าที่ผู้ใช้ยืนยัน'],
+      ['import.images','เก็บรูปจาก PDF','บันทึกรูปที่แยกได้ในร่าง'],
+      ['import.create','นำเข้าเป็นร่างใหม่','เฉพาะงานที่ยังไม่มีร่าง'],
+      ['import.replace','แทนที่ร่าง','ต้องยืนยันรุ่นเดิมก่อนเขียนทับ'],
       ['export.pdf','สร้าง PDF','ไฟล์ PDF พร้อมลายน้ำ'],
       ['export.docx','สร้าง Word','ไฟล์ DOCX พร้อมลายน้ำ แก้ไขได้'],
       ['export.download','รับไฟล์','เฉพาะรูปแบบที่เปิดในแท็กนี้ รับได้ครั้งเดียวภายใน 60 วินาที'],
@@ -1867,7 +1872,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       }
       const names=set=>labels.filter(([id])=>set.has(id)).map(([,label])=>label).join(' · ');
       summary.replaceChildren(node('strong','ผลรวมทุกแท็กของกุญแจนี้สำหรับโครงที่เลือก'),
-        node('div',effective.has('editor.read')||effective.has('preview.view')||effective.has('filler.read')||effective.has('library.read')||effective.has('export.pdf')||effective.has('export.docx')?names(effective):'เปิดไม่ได้'));
+        node('div',effective.has('editor.read')||effective.has('preview.view')||effective.has('filler.read')||effective.has('library.read')||effective.has('export.pdf')||effective.has('export.docx')||effective.has('import.read')?names(effective):'เปิดไม่ได้'));
       for(const [name,granted] of others)summary.append(node('small','ยังได้จาก '+name+' · '+names(granted)));
       choices.forEach((row,i)=>{
         if(row.templateId!==c.templateId)return;

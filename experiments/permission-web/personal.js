@@ -1773,6 +1773,9 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       ['preview.print','พิมพ์','เปิดคำสั่งพิมพ์ใน Preview'],
       ['preview.download','ดาวน์โหลด PDF','บันทึกภาพหน้าตัวอย่างพร้อมลายน้ำ'],
       ['editor.submissionStatus','ดูประวัติส่งตรวจ','อ่านสถานะที่เคยส่ง'],
+      ['review.check','ตรวจฉบับที่ส่ง','ต้องใช้คีย์คนละตัวกับผู้ส่ง'],
+      ['review.approve','อนุมัติหลังตรวจ','ต้องแยกคีย์จากผู้ส่งและผู้ตรวจ'],
+      ['review.publish','เผยแพร่ฉบับอนุมัติ','สร้างรุ่นของงานแยก ต้องใช้คีย์ที่สี่'],
       ['import.read','อ่าน PDF','ตรวจหน้าที่เลือกใน FlowDoc โดยไม่ส่งไป AI'],
       ['import.ai','วิเคราะห์ด้วย OpenAI','เฉพาะหน้าใบสั่งปล่อยสินค้าที่ผู้ใช้ยืนยัน'],
       ['import.images','เก็บรูปจาก PDF','บันทึกรูปที่แยกได้ในร่าง'],
@@ -1854,10 +1857,11 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       for(const [id,input] of switches){
         input.checked=picked.has(id);
         const library=id.startsWith('library.');
-        input.disabled=!picked.has(id)&&(library?(!c.canList||id==='library.schema'&&!c.canSchema):!c.canEdit);
+        const allowed=id==='review.publish'?c.canPublish:id.startsWith('review.')?c.canReview:library?c.canList:c.canEdit;
+        input.disabled=!picked.has(id)&&(!allowed||id==='library.schema'&&!c.canSchema);
         if(id==='export.print'&&!picked.has('export.pdf'))input.disabled=true;
         if(id==='export.download'&&!picked.has('export.pdf')&&!picked.has('export.docx'))input.disabled=true;
-        input.closest('label').hidden=!picked.has(id)&&(library?!c.canList:!c.canEdit);
+        input.closest('label').hidden=!picked.has(id)&&!allowed;
       }
       versionBox.hidden=!picked.has('library.read');
       versionBox.replaceChildren(node('strong','รุ่นในคลัง · รุ่นใหม่จะไม่เปิดให้อัตโนมัติ'));
@@ -1872,7 +1876,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       }
       const names=set=>labels.filter(([id])=>set.has(id)).map(([,label])=>label).join(' · ');
       summary.replaceChildren(node('strong','ผลรวมทุกแท็กของกุญแจนี้สำหรับโครงที่เลือก'),
-        node('div',effective.has('editor.read')||effective.has('preview.view')||effective.has('filler.read')||effective.has('library.read')||effective.has('export.pdf')||effective.has('export.docx')||effective.has('import.read')?names(effective):'เปิดไม่ได้'));
+        node('div',effective.has('editor.read')||effective.has('preview.view')||effective.has('filler.read')||effective.has('library.read')||effective.has('export.pdf')||effective.has('export.docx')||effective.has('import.read')||[...effective].some(k=>k.startsWith('review.'))?names(effective):'เปิดไม่ได้'));
       for(const [name,granted] of others)summary.append(node('small','ยังได้จาก '+name+' · '+names(granted)));
       choices.forEach((row,i)=>{
         if(row.templateId!==c.templateId)return;
@@ -1903,7 +1907,9 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
         const picked=selected[current];
         const group=id.split('.')[0];
         const base=group==='preview'?'preview.view':group+'.read';
-        if(group==='export'){
+        if(group==='review'){
+          if(input.checked)picked.add(id);else picked.delete(id);
+        }else if(group==='export'){
           if(input.checked)picked.add(id);else picked.delete(id);
           if(!picked.has('export.pdf'))picked.delete('export.print');
           if(!picked.has('export.pdf')&&!picked.has('export.docx'))picked.delete('export.download');

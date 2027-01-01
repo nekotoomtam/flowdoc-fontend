@@ -2591,7 +2591,7 @@ function updateReviewSubmissionControls(dirty=isDirty()||!!pendingSave){
   }
   const latest=latestReviewSubmission;
   const currentAlreadySent=latest?.draftRevision===draft.revision&&
-    (latest.status==='pending_review'||latest.status==='reviewed');
+    (latest.status!=='superseded'&&latest.status!=='needs_resubmission');
   submitReviewDraft.disabled=!embedded.canSubmitReview||dirty||isSaving||hasConflict||accessLost||!draft.revision||
     currentAlreadySent||sendingReviewSubmission||!reviewStatusLoaded;
   submitReviewDraft.textContent=sendingReviewSubmission?'กำลังส่งให้ตรวจ…':'ส่งให้ตรวจ';
@@ -2653,7 +2653,7 @@ submitReviewDraft.onclick=async()=>{
     const result=await response.json() as Omit<ReviewSubmission,'sourceVersion'|'submittedBy'>;
     if(readLost)return;
     if(result.draftId!==embedded.draftId||result.draftRevision!==draftRevision||
-       result.status!=='pending_review'||!result.submissionId)throw Error('Review submission unavailable');
+       !['pending_review','reviewed','approved','published'].includes(result.status)||!result.submissionId)throw Error('Review submission unavailable');
     notifyEditorParent('submitted',draftRevision);
     latestReviewSubmission={...result,sourceVersion:embedded.sourceVersion,submittedBy:''};
     void loadReviewSubmission();

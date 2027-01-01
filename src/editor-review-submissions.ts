@@ -3,7 +3,7 @@ export type ReviewSubmission = {
   draftId: string;
   draftRevision: number;
   sourceVersion: number;
-  status: 'pending_review' | 'reviewed' | 'needs_resubmission' | 'superseded';
+  status: 'pending_review' | 'reviewed' | 'approved' | 'published' | 'needs_resubmission' | 'superseded';
   submittedAt: string;
   submittedBy: string;
   submittedKeyId?: string | null;
@@ -14,6 +14,8 @@ export type ReviewSubmission = {
 const statusLabels: Record<ReviewSubmission['status'], string> = {
   pending_review: 'รอตรวจ',
   reviewed: 'ตรวจแล้ว',
+  approved: 'อนุมัติแล้ว',
+  published: 'เผยแพร่แล้ว',
   needs_resubmission: 'ต้องส่งร่างใหม่',
   superseded: 'มีร่างส่งแทนแล้ว',
 };

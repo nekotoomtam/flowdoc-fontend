@@ -2,9 +2,15 @@
 <title>ตรวจฉบับที่ส่ง · FlowDoc</title>
 <style>
 *{box-sizing:border-box}body{margin:0;color:#152f49;background:#f3f6fa;font:16px/1.6 system-ui,sans-serif}main{max-width:810px;margin:auto;padding:26px 18px 150px;overflow-wrap:anywhere}h1{font-size:24px;margin:6px 0}h2{font-size:17px;color:#294bb5}article{padding:4px 24px 20px;background:white;border:1px solid #d4deec;border-radius:14px;margin:16px 0}section{border-top:1px solid #e1e7ed;padding:14px 0}p{white-space:pre-wrap;margin:6px 0}small,#meta{color:#47627c}footer{position:fixed;bottom:0;width:100%;background:white;border-top:1px solid #ced9e7}footer>div{max-width:810px;margin:auto;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}button{background:#294bc3;border:0;color:white;font:inherit;padding:10px 20px;border-radius:9px;cursor:pointer}button:disabled{opacity:.5;cursor:default}#message{color:#71451b}input{width:17px;height:17px;vertical-align:middle}#trail{padding-top:12px;color:#146257}
+nav{position:sticky;top:0;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;background:#f3f6fa;padding:12px 0;z-index:1}nav button{background:white;color:#264b8b;border:1px solid #bdcde0;padding:6px 12px}#sheet{overflow:auto;max-height:66vh;background:#dfe6ef;padding:14px;border-radius:10px}#sheet img{display:block;width:100%;margin:auto;box-shadow:0 2px 9px #13294122}#sheet.zoom img{width:auto;max-width:none}summary{cursor:pointer;color:#23466e;padding:12px 0}#note{margin-top:12px;font-size:14px;color:#485c73}#notice{padding:14px;background:#fff4db;color:#764310;margin:12px 0}
 </style><main><small>FlowDoc / ฉบับที่ส่งตรวจ · อ่านอย่างเดียว</small>
 <h1 id="name">กำลังตรวจสิทธิ์…</h1><div id="meta"></div><div id="trail"></div>
-<div id="content"></div></main>
+<div id="note">กระดาษจากโครงฉบับที่ส่ง · ช่องตัวแปรใช้ค่าตัวอย่าง</div>
+<div id="notice" role="status">กำลังจัดหน้า…</div>
+<div id="viewer" hidden><nav aria-label="เปลี่ยนหน้า">
+<button id="prev">ก่อนหน้า</button><span id="counter" aria-live="polite"></span><button id="next">ถัดไป</button>
+<button id="zoom">ขยาย</button></nav><div id="sheet" tabindex="0"><img id="paper" alt=""></div></div>
+<details><summary>อ่านข้อความและโครงสร้าง</summary><div id="content"></div></details></main>
 <footer><div><span role="status" id="message"></span><label hidden id="agreement"><input id="agree" type="checkbox"> <span id="confirm"></span></label>
 <button hidden disabled id="decide"></button></div></footer>
 <script type="module" src="/api/review/embed/client.js"></script></html>

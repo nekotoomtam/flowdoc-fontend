@@ -1,0 +1,15 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>เลือกโครงเอกสาร · FlowDoc</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7fb;color:#132c50;font:16px/1.55 system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:clamp(16px,5vw,52px) 18px}h1{font-size:26px;margin:0 0 16px}h2{margin:0;font-size:18px}
+form,article,.actions,header{display:flex;flex-wrap:wrap;align-items:center;gap:10px}header{justify-content:space-between}
+form{margin-bottom:16px}input,button{font:inherit;color:inherit;background:white;border:1px solid #bdcce2;border-radius:9px;padding:8px 15px}
+input{min-width:140px;flex:1}button{cursor:pointer}button:hover{border-color:#3850cc}button.primary{background:#344dcc;color:white;border-color:#344dcc}
+article,#info{padding:20px;border:1px solid #d8e1ef;background:white;border-radius:14px;margin:12px 0;overflow-wrap:anywhere}
+article>div:first-child{flex:1;min-width:130px}small,#count{color:#516682}small{font-weight:600}#status{color:#334fb8}
+#info p{margin:6px 0} [hidden]{display:none!important}button:disabled{opacity:.6}
+</style></head><body><main><header><h1>คลังโครงเอกสาร</h1><span id="count"></span></header>
+<form hidden><input aria-label="ค้นหาชื่อโครงเอกสาร" placeholder="ค้นหาชื่อโครงเอกสาร" maxlength="100" type="search"><button class="primary">ค้นหา</button><button type="reset">ล้าง</button></form>
+<div id="status" role="status">กำลังเปิดคลัง…</div><div id="items"></div><section hidden id="info" tabindex="-1"></section></main>
+<script src="/api/library/embed/client.js"></script></body></html>

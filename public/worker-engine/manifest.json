@@ -1,6 +1,6 @@
 {
-  "coreVersion": "0.6.3",
-  "coreCommit": "5a5ea44b40da0b6478566de032d62fe1383a1ed6",
+  "coreVersion": "0.6.4",
+  "coreCommit": "f4cccb6c1cf6abb6abb61909856a6aa069668f06",
   "sources": {
     "native/Cargo.lock": "21acfab734129b40a2dd1e3ffa9207fd9129e3bfe01ec2a2badc102ede9e5be8",
     "native/Cargo.toml": "e88bb89b65ddaf76d8efd4c82dc94c272badb185409ab881e5e279c6d5203a2c",

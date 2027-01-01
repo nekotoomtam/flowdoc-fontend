@@ -1740,6 +1740,275 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     choice.append(input,text);
     return choice;
   }
+  async function configureIframeActions(item){
+    const url=base+'/'+encodeURIComponent(item.id)+'/iframe/actions';
+    const {body,status}=bodyWithStatus();
+    body.classList.add('iframe-rights');
+    const cancel=action('ยกเลิก',close);
+    status.textContent='กำลังตรวจสิทธิ์แท็ก…';
+    body.append(status);
+    present('สิทธิ์ iframe ผ่านแท็ก',body,[cancel],'API Key · '+item.name);
+    let policy;
+    try{
+      const res=await fetch(url+'?choices=1&filler=1',{cache:'no-store',signal:AbortSignal.timeout(12000)});
+      if(!res.ok){
+        status.textContent=res.status===403?'ตรวจสิทธิ์เจ้าของพื้นที่และการเชื่อมต่อ iframe ของกุญแจนี้กับผู้ดูแลระบบ':apiError(res.status);
+        return;
+      }
+      policy=await res.json();
+    }catch{status.textContent='อ่านสิทธิ์ไม่ได้ กรุณาปิดแล้วลองอีกครั้ง';return;}
+    if(!dialog.open||!body.isConnected)return;
+    const {choices,rules,mode}=policy;
+    if(!Array.isArray(choices)){status.textContent='Service รุ่นนี้ยังไม่รองรับการเลือกสิทธิ์ iframe';return;}
+    const labels=[
+      ['editor.save','แก้โครงเต็มและบันทึก','รวมเพิ่ม ลบ และแก้สไตล์ส่วนกลาง'],
+      ['editor.saveContent','แก้เนื้อหาและบันทึก','เปลี่ยนข้อความเดิมในเนื้อเอกสาร'],
+      ['editor.saveDesign','ออกแบบและบันทึก','จัดแนวและเลือกสไตล์เดิมให้ย่อหน้าในเนื้อเอกสาร'],
+      ['editor.submit','ส่งตรวจ','ส่งฉบับที่บันทึกแล้ว'],
+      ['editor.read','เปิดร่าง','เอาออกเพื่อล้างสิทธิ์ Editor'],
+      ['editor.create','สร้างร่าง','เริ่มงานใหม่จากโครงนี้'],
+      ['preview.view','ดูตัวอย่าง','เปิด Preview ได้โดยไม่ต้องเปิดร่าง'],
+      ['preview.search','ค้นหา','ค้นคำในหน้าที่แสดง'],
+      ['preview.compare','เปรียบเทียบ','ดูรุ่นที่เว็บไซต์กำหนดคู่กัน'],
+      ['preview.print','พิมพ์','เปิดคำสั่งพิมพ์ใน Preview'],
+      ['preview.download','ดาวน์โหลด PDF','บันทึกภาพหน้าตัวอย่างพร้อมลายน้ำ'],
+      ['editor.submissionStatus','ดูประวัติส่งตรวจ','อ่านสถานะที่เคยส่ง'],
+      ['history.view','ดูประวัติฉบับส่งตรวจ','เปิดเฉพาะฉบับที่ระบุไว้ในแท็กนี้'],
+      ['history.restore','คืนเป็นร่างใหม่','เฉพาะฉบับที่กุญแจนี้ส่งเอง ต้องมีสิทธิ์อ่าน สร้าง และบันทึกโครงเต็ม'],
+      ['history.compare','เทียบฉบับส่งตรวจ','ต้องเปิดดูได้ทั้งสองฉบับของงานเดียวกัน'],
+      ['review.check','ตรวจฉบับที่ส่ง','ต้องใช้คีย์คนละตัวกับผู้ส่ง'],
+      ['review.approve','อนุมัติหลังตรวจ','ต้องแยกคีย์จากผู้ส่งและผู้ตรวจ'],
+      ['review.publish','เผยแพร่ฉบับอนุมัติ','สร้างรุ่นของงานแยก ต้องใช้คีย์ที่สี่'],
+      ['import.read','อ่าน PDF','ตรวจหน้าที่เลือกใน FlowDoc โดยไม่ส่งไป AI'],
+      ['import.ai','วิเคราะห์ด้วย OpenAI','เฉพาะหน้าใบสั่งปล่อยสินค้าที่ผู้ใช้ยืนยัน'],
+      ['import.images','เก็บรูปจาก PDF','บันทึกรูปที่แยกได้ในร่าง'],
+      ['import.create','นำเข้าเป็นร่างใหม่','เฉพาะงานที่ยังไม่มีร่าง'],
+      ['import.replace','แทนที่ร่าง','ต้องยืนยันรุ่นเดิมก่อนเขียนทับ'],
+      ['export.pdf','สร้าง PDF','ไฟล์ PDF พร้อมลายน้ำ'],
+      ['export.docx','สร้าง Word','ไฟล์ DOCX พร้อมลายน้ำ แก้ไขได้'],
+      ['export.download','รับไฟล์','เฉพาะรูปแบบที่เปิดในแท็กนี้ รับได้ครั้งเดียวภายใน 60 วินาที'],
+      ['export.print','พิมพ์เอกสาร','พิมพ์จาก PDF ในแท็กนี้'],
+      ['library.read','เปิดคลัง','เลือกเฉพาะรุ่นที่อนุญาตด้านล่าง'],
+      ['library.search','ค้นหาชื่อ','ค้นเฉพาะรุ่นที่ให้สิทธิ์ค้นหา'],
+      ['library.detail','ดูรายละเอียด','แสดงรหัสโครงและรุ่น'],
+      ['library.schema','อ่าน Schema','ชื่อและชนิดช่องกรอก ไม่รวมค่าเริ่มต้น'],
+      ['library.select','เลือกส่งกลับ','ส่งรหัสโครงและรุ่นให้เว็บไซต์ต้นทาง'],
+      ['filler.read','เปิดแบบกรอก','เลือกช่องที่จะแสดงด้านล่าง'],
+      ['filler.save','บันทึกแบบกรอก','แก้ได้เฉพาะช่องที่เลือกในแท็กเดียวกัน']
+    ];
+    const pair=(a,b)=>a.tagId===b.tagId&&a.templateId===b.templateId;
+    const missing=rules.filter(r=>!choices.some(c=>pair(c,r)));
+    const selected=choices.map(c=>new Set(rules.filter(r=>pair(c,r)).map(r=>r.permission)));
+    const tagsHere=new Map(choices.map(c=>[c.tagId,c.tagName]));
+    const field=(name,entries)=>{
+      const label=node('label',name),select=node('select');
+      for(const [id,text] of entries)select.add(new Option(text,id));
+      label.append(select);
+      return {label,select};
+    };
+    const tag=field('แท็ก',tagsHere),doc=field('โครงเอกสาร',[]);
+    const selectors=node('div','','rights-grid rights-target');
+    selectors.append(tag.label,doc.label);
+    const controls=node('div','','rights-grid'),summary=node('div','','rights-summary');
+    summary.setAttribute('role','status');
+    const note=node('p','','key-note');
+    const switches=new Map();
+    const versions=choices.map(c=>new Set(rules.find(r=>pair(c,r)&&r.permission==='library.read')?.versions??[]));
+    const historyIds=choices.map(c=>rules.find(r=>pair(c,r)&&r.permission==='history.view')?.submissionIds??[]);
+    const historyBox=node('label','รหัสฉบับที่ส่งตรวจ · วางหนึ่งรหัสต่อบรรทัด สูงสุด 100 ฉบับ','key-note');
+    const historyInput=node('textarea');
+    historyInput.rows=4;
+    historyInput.oninput=()=>{historyIds[current]=[...new Set(historyInput.value.toLowerCase().split(/[\s,]+/).filter(Boolean))];};
+    historyBox.append(historyInput);
+    const versionBox=node('div','','key-note');
+    const formFields=node('div','','key-note');
+    const modes=choices.map(c=>({...rules.find(r=>pair(c,r)&&r.permission==='filler.read')?.fields}));
+    const catalog=policy.catalog??[];
+    function drawFields(c,picked){
+      formFields.replaceChildren();
+      formFields.hidden=!picked.has('filler.read');
+      if(formFields.hidden)return;
+      const list=catalog.filter(entry=>entry.templateId===c.templateId);
+      formFields.append(node('strong','สิทธิ์รายช่อง · แบบกรอก'),
+        node('p','ช่องใหม่จะถูกซ่อน จนกว่าจะให้สิทธิ์ในรุ่นนั้น ตรวจผลรวมจากทุกแท็กก่อนบันทึก'));
+      if(!list.length)formFields.append(node('p','ไม่พบช่องข้อความ ตัวเลข หรือค่าจริงเท็จที่กำหนดสิทธิ์ได้'));
+      const options=[['hidden','ซ่อน'],['read','ดูอย่างเดียว'],['write','แก้ไขได้']];
+      const grid=node('div','','rights-grid rights-target');
+      for(const entry of list){
+        const choicesForField=entry.action?[['hidden','ไม่อนุญาต'],['write','อนุญาต']]:entry.formula?options.slice(0,2):options;
+        const {label,select}=field(entry.label+(entry.formula?' (สูตร)':''),choicesForField);
+        select.value=modes[current][entry.id]??'hidden';
+        select.onchange=()=>{
+          if(select.value==='hidden')delete modes[current][entry.id];
+          else modes[current][entry.id]=select.value;
+          if(select.value==='write')picked.add('filler.save');
+          update();
+        };
+        grid.append(label);
+      }
+      formFields.append(grid);
+    }
+    let current=0;
+    const update=()=>{
+      const c=choices[current],picked=selected[current];
+      drawFields(c,picked);
+      const effective=new Set(),others=new Map();
+      choices.forEach((row,i)=>{
+        if(row.templateId!==c.templateId)return;
+        for(const permission of selected[i]){
+          effective.add(permission);
+          if(i!==current&&!picked.has(permission)){
+            if(!others.has(row.tagName))others.set(row.tagName,new Set());
+            others.get(row.tagName).add(permission);
+          }
+        }
+      });
+      for(const [id,input] of switches){
+        input.checked=picked.has(id);
+        const library=id.startsWith('library.');
+        const allowed=id==='review.publish'?c.canPublish:(id.startsWith('review.')||id.startsWith('history.'))?c.canReview:library?c.canList:c.canEdit;
+        input.disabled=!picked.has(id)&&(!allowed||id==='library.schema'&&!c.canSchema);
+        if(id==='export.print'&&!picked.has('export.pdf'))input.disabled=true;
+        if(id==='export.download'&&!picked.has('export.pdf')&&!picked.has('export.docx'))input.disabled=true;
+        input.closest('label').hidden=!picked.has(id)&&!allowed;
+      }
+      historyBox.hidden=!picked.has('history.view');
+      historyInput.value=historyIds[current].join('\n');
+      versionBox.hidden=!picked.has('library.read');
+      versionBox.replaceChildren(node('strong','รุ่นในคลัง · รุ่นใหม่จะไม่เปิดให้อัตโนมัติ'));
+      if(!versionBox.hidden){
+        if(!c.canSchema)versionBox.append(node('p','อ่าน Schema ไม่ได้ เพราะกุญแจยังไม่มีสิทธิ์ Schema ของโครงนี้'));
+        for(const v of c.versions){
+          const option=checkOption('version-'+v,'รุ่น '+v,versions[current].has(v),'');
+          const input=option.querySelector('input');
+          input.onchange=()=>input.checked?versions[current].add(v):versions[current].delete(v);
+          versionBox.append(option);
+        }
+      }
+      const names=set=>labels.filter(([id])=>set.has(id)).map(([,label])=>label).join(' · ');
+      summary.replaceChildren(node('strong','ผลรวมทุกแท็กของกุญแจนี้สำหรับโครงที่เลือก'),
+        node('div',effective.has('editor.read')||effective.has('preview.view')||effective.has('filler.read')||effective.has('library.read')||effective.has('export.pdf')||effective.has('export.docx')||effective.has('import.read')||effective.has('history.view')||[...effective].some(k=>k.startsWith('review.'))?names(effective):'เปิดไม่ได้'));
+      for(const [name,granted] of others)summary.append(node('small','ยังได้จาก '+name+' · '+names(granted)));
+      choices.forEach((row,i)=>{
+        if(row.templateId!==c.templateId)return;
+        for(const [action,name] of [['export.pdf','PDF'],['export.docx','Word']]){
+          if(selected[i].has(action))summary.append(node('small',row.tagName+' · '+name+' · '+(selected[i].has('export.download')?'รับไฟล์ได้':'สร้างได้เท่านั้น')+(action==='export.pdf'&&selected[i].has('export.print')?' · พิมพ์ได้':'')));
+        }
+      });
+      if(effective.has('filler.read')){
+        for(const entry of catalog.filter(e=>e.templateId===c.templateId)){
+          const sources=[];
+          choices.forEach((row,i)=>{
+            if(row.templateId!==c.templateId||!selected[i].has('filler.read'))return;
+            const mode=modes[i][entry.id];
+            if(mode)sources.push(row.tagName+' · '+(entry.action?'อนุญาต':mode==='write'&&selected[i].has('filler.save')?'แก้ไขได้':'ดูอย่างเดียว'));
+          });
+          if(sources.length)summary.append(node('small',entry.label+' — '+sources.join(' / ')));
+        }
+      }
+      if(effective.has('editor.save'))summary.append(node('small','สิทธิ์รวมแก้โครงเต็มได้ แม้เลือกโหมดจำกัดในแท็กอื่น'));
+      else if(effective.has('editor.saveContent')&&effective.has('editor.saveDesign'))summary.append(node('small','เลือกโหมดตอนเปิด ถ้าไม่ระบุจะเปิดแก้เนื้อหา'));
+      if(effective.has('editor.read')&&!effective.has('editor.create'))summary.append(node('small','เปิดได้เฉพาะงานที่มีร่างอยู่แล้ว'));
+    };
+    for(const [id,title,help] of labels){
+      const option=checkOption(id,title,false,help);
+      const input=option.querySelector('input');
+      switches.set(id,input);
+      input.onchange=()=>{
+        const picked=selected[current];
+        const group=id.split('.')[0];
+        const base=['preview','history'].includes(group)?group+'.view':group+'.read';
+        if(group==='review'){
+          if(input.checked)picked.add(id);else picked.delete(id);
+        }else if(group==='export'){
+          if(input.checked)picked.add(id);else picked.delete(id);
+          if(!picked.has('export.pdf'))picked.delete('export.print');
+          if(!picked.has('export.pdf')&&!picked.has('export.docx'))picked.delete('export.download');
+        }else if(input.checked){picked.add(id);picked.add(base);}
+        else if(id===base){
+          for(const value of picked)if(value.startsWith(group+'.'))picked.delete(value);
+        }else picked.delete(id);
+        if(id==='filler.save'&&!input.checked)for(const k of Object.keys(modes[current])){
+          if(catalog.some(c=>c.id===k&&c.action))delete modes[current][k];
+          else modes[current][k]='read';
+        }
+        if(id==='filler.read'&&!input.checked)modes[current]={};
+        update();
+      };
+      controls.append(option);
+    }
+    const chooseDoc=()=>{
+      current=choices.findIndex(c=>c.tagId===tag.select.value&&c.templateId===doc.select.value);
+      update();
+    };
+    const chooseTag=()=>{
+      doc.select.replaceChildren();
+      const docs=choices.filter(c=>c.tagId===tag.select.value);
+      for(const c of docs)doc.select.add(new Option(docs.some(d=>d!==c&&d.templateName===c.templateName)?
+        c.templateName+' · '+c.templateId.slice(0,8):c.templateName,c.templateId));
+      chooseDoc();
+    };
+    tag.select.onchange=chooseTag;
+    doc.select.onchange=chooseDoc;
+    const rulesNow=()=>choices.flatMap(({tagId,templateId},i)=>[...selected[i]].map(permission=>({tagId,templateId,permission,...(permission==='history.view'?{submissionIds:historyIds[i]}:{}),...(permission==='library.read'?{versions:[...versions[i]]}:{}),...(permission==='filler.read'?{fields:modes[i]}:{})})));
+    const review=legacy=>{
+      const next=legacy?[]:rulesNow();
+      if(next.some(r=>r.submissionIds&&(!r.submissionIds.length||r.submissionIds.length>100||
+          r.submissionIds.some(id=>!/^([a-f0-9]{8}-)([a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))))){
+        status.textContent='ตรวจรหัสฉบับที่ส่งตรวจ ต้องเป็น UUID จำนวน 1 ถึง 100 ฉบับ';return;
+      }
+      if(next.some(r=>r.versions&&(!r.versions.length||r.versions.length>100))){
+        status.textContent='เลือกรุ่นในคลัง 1 ถึง 100 รุ่นต่อโครงและแท็ก';return;
+      }
+      if(next.some(r=>r.fields&&!Object.keys(r.fields).length)){
+        status.textContent='เลือกอย่างน้อยหนึ่งช่องให้เห็น หรือปิดสิทธิ์เปิดแบบกรอก';return;
+      }
+      if(next.length>500){status.textContent='เลือกได้ไม่เกิน 500 สิทธิ์ต่อกุญแจ';return;}
+      const panel=node('div','','key-dialog-body');
+      const result=node('p','','key-feedback');
+      result.setAttribute('role','status');
+      if(legacy)panel.append(node('p','กลับไปใช้สิทธิ์เดิมทุกโครง กุญแจที่เข้า Editor ได้จะบันทึกและส่งตรวจได้อีกครั้ง กฎแยกรายแท็กจะถูกล้าง','key-loss'));
+      else{
+        panel.append(node('p',next.length?'ตรวจให้ครบทุกโครง โครงที่ไม่อยู่ในรายการนี้จะเปิดไม่ได้':'ไม่มีสิทธิ์ที่เลือก กุญแจนี้จะเปิด iframe ไม่ได้ทุกโครง','key-loss'));
+        for(const [i,c] of choices.entries()){
+          if(!selected[i].size)continue;
+          panel.append(node('strong',c.tagName+' · '+c.templateName),node('p',labels.filter(([id])=>selected[i].has(id)).map(([,label])=>label).join(' · ')));
+          if(selected[i].has('history.view'))panel.append(node('p','ฉบับส่งตรวจที่เปิดได้ '+historyIds[i].join(', ')));
+          if(selected[i].has('library.read'))panel.append(node('p','เปิดคลังเฉพาะรุ่น '+[...versions[i]].join(', ')));
+          if(selected[i].has('filler.read'))for(const e of catalog.filter(e=>e.templateId===c.templateId&&modes[i][e.id])){
+            panel.append(node('p',e.label+' · '+(e.action?'อนุญาต':modes[i][e.id]==='write'&&selected[i].has('filler.save')?'แก้ไขได้':'ดูอย่างเดียว')));
+          }
+        }
+        if(missing.length)panel.append(node('p','ล้างกฎที่ไม่อยู่ในขอบเขตแล้ว '+missing.length+' รายการ'));
+      }
+      panel.append(node('p','เปิด iframe ใหม่เพื่อรับสิทธิ์ที่เพิ่ม การถอนสิทธิ์มีผลกับคำขอถัดไป','muted'),result);
+      const confirm=action('ยืนยันบันทึก',lockOperation(result,async()=>{
+        const res=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),
+          body:JSON.stringify({mode:legacy?'legacy':'restricted',rules:next,expectedRevision:policy.revision,scopeRevision:policy.scopeRevision})});
+        if(!res.ok){
+          result.textContent=res.status===409?'สิทธิ์เปลี่ยนระหว่างตั้งค่า กรุณาปิดแล้วเปิดใหม่':apiError(res.status);
+          return;
+        }
+        close();
+        feedback.textContent='บันทึกสิทธิ์ iframe ของ '+'API Key · '+item.name+' แล้ว';
+      }),'primary');
+      present('ตรวจสิทธิ์ก่อนบันทึก',panel,[action('ปิด',close),action('กลับไปแก้',show),confirm],'API Key · '+item.name);
+    };
+    const buttons=[cancel];
+    if(mode==='restricted')buttons.push(action('คืนสิทธิ์เดิม',()=>review(true)));
+    const show=()=>present('สิทธิ์ iframe ผ่านแท็ก',body,buttons,'API Key · '+item.name);
+    body.replaceChildren(note);
+    if(choices.length){
+      note.textContent=mode==='legacy'?'ปัจจุบันใช้สิทธิ์เดิม เลือกใหม่ให้ครบทุกโครง โครงที่ไม่เลือกจะเปิดไม่ได้':'เลือกสิทธิ์คลัง Editor Preview และแบบกรอกแยกกันได้';
+      body.append(selectors,controls,historyBox,versionBox,formFields,summary);
+      chooseTag();
+      buttons.push(action('ตรวจและบันทึก',()=>review(false),'primary'));
+    }else note.textContent='ยังไม่มีโครงที่ใช้ได้ ตรวจว่ากุญแจมีสิทธิ์อ่านและดูรุ่น มีแท็กที่ดูรายการหรือแก้โครงได้ และเชื่อมโครงนี้กับ iframe แล้ว';
+    status.textContent='';
+    body.append(status);
+    show();
+  }
+
   async function configureIframe(item){
     const url=base+'/'+encodeURIComponent(item.id)+'/iframe';
     const {body,status}=bodyWithStatus();
@@ -2273,7 +2542,9 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
           const edit=action(item.mode==='tag'?'จัดการแท็ก':'แก้สิทธิ์',()=>configure(original),hasScope?'':'primary');
           const check=action('ทดสอบการเชื่อมต่อ',()=>test(original),hasScope?'primary':'');
           if(hasScope)tools.append(check);
-          tools.append(edit,action('ตั้งค่า iframe',()=>configureIframe(original)));row.append(tools);
+          tools.append(edit,action('ตั้งค่า iframe',()=>configureIframe(original)));
+          if(item.mode==='tag')tools.append(action('สิทธิ์ iframe',()=>configureIframeActions(original)));
+          row.append(tools);
         }
         const details=node('details','','key-card-details');
         const detailBody=node('div','','key-details-body');
@@ -3382,6 +3653,22 @@ function mountLibrarySidebar(logout,login,spaces,catalogView){
     .workspace-key-dialog [hidden]{display:none!important}
     .workspace-key-dialog :is(h2,strong,small),.tag-key-members,.tag-permission-summary,.tag-key-scope{overflow-wrap:anywhere;min-width:0}
     .key-modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:6px}
+    .iframe-rights .rights-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+    .iframe-rights .rights-grid>label{min-width:0;font-weight:600}
+    .iframe-rights select{display:block;width:100%;min-width:0;margin-top:4px;border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit;background:var(--ui-panel);color:inherit}
+    .iframe-rights .key-check:not(:has(input:checked)){border-color:var(--line)}
+    .iframe-rights .key-check small{font-weight:400}
+    .iframe-rights .rights-summary{border-left:4px solid var(--action);padding:8px 12px;background:var(--selection);color:var(--selection-text)}
+    .iframe-rights .rights-summary small{display:block}
+    .workspace-key-dialog:has(.iframe-rights) footer{position:sticky;bottom:0;background:var(--ui-panel);padding-bottom:4px}
+    @media(max-width:520px){
+      .iframe-rights .rights-grid{gap:5px;margin:9px 0}
+      .iframe-rights .rights-target{grid-template-columns:1fr}
+      .workspace-key-dialog .iframe-rights .key-check{padding:6px;gap:5px}
+      .iframe-rights .key-check small{font-size:12px;line-height:1.4}
+      .workspace-key-dialog:has(.iframe-rights) footer{position:static}
+    }
+    @media(max-width:355px){.iframe-rights .rights-grid{grid-template-columns:1fr}}
     .workspace-key-dialog .key-iframe-sites{display:grid;gap:5px;margin:14px 0}
     .key-iframe-sites textarea{width:100%;min-width:0;resize:vertical;box-sizing:border-box;font:inherit;padding:9px;border:1px solid var(--line);border-radius:8px}
     .workspace-key-dialog .key-note{overflow-wrap:anywhere}

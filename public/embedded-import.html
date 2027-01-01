@@ -1,0 +1,15 @@
+<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>นำเข้า PDF · FlowDoc</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7fc;color:#14294b;font:16px/1.6 system-ui,sans-serif}main{margin:5vh auto;padding:0 20px;max-width:660px}h1{font-size:26px;margin:4px 0}small,p{color:#465b78}section{background:white;padding:22px;border:1px solid #d6dfea;border-radius:16px;margin:16px 0}label{display:block;margin:14px 0}input,button{font:inherit;max-width:100%}input[type=text],input[type=file]{padding:10px;border:1px solid #aab9d2;border-radius:8px;width:100%;margin-top:6px}button{border:none;background:#294ac7;color:white;border-radius:9px;padding:10px 20px;cursor:pointer}button:disabled{opacity:.45;cursor:default}input[type=checkbox]{width:18px;height:18px;vertical-align:middle;accent-color:#294ac7}#summary{background:#edf3ff;padding:12px;border-radius:8px;overflow-wrap:anywhere}#job{overflow-wrap:anywhere}[hidden]{display:none}#status{font-weight:600}
+</style><main><small>FlowDoc / นำเข้าเอกสาร</small><h1>สร้างโครงจาก PDF</h1>
+<div id="job"></div><section hidden id="panel"><strong>เลือกไฟล์ต้นฉบับ</strong>
+<label>PDF ไม่เกิน 5 MB<input type="file" accept="application/pdf" id="file"></label>
+<small>ส่งไฟล์ให้ FlowDoc อ่านจำนวนหน้า เก็บชั่วคราวในหน่วยความจำไม่เกิน 15 นาที</small>
+<div hidden id="options"><label id="pagelabel" for="pages"></label><input id="pages" type="text" placeholder="ตัวอย่าง 1,3,4">
+<label hidden id="aiRow"><input type="checkbox" id="ai"> วิเคราะห์ใบสั่งปล่อยสินค้าด้วย OpenAI (ครั้งละ 1 หน้า)</label>
+<label hidden id="imageRow"><input type="checkbox" id="images"> เก็บรูปภาพที่แยกได้ไว้ในร่าง</label>
+<p id="summary"></p><label><input type="checkbox" id="ok"> ยืนยันหน้าที่เลือกและปลายทางข้างต้น</label>
+<button id="apply" disabled>สร้างร่างใหม่</button></div></section>
+<p role="status" id="status">กำลังตรวจสิทธิ์…</p></main>
+<script type="module" src="/api/import/embed/client.js"></script></html>

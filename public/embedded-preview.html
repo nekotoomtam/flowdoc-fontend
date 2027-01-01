@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ตัวอย่างเอกสาร · FlowDoc</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf1f8;color:#192c4e;font:15px/1.5 system-ui,sans-serif}
+header{position:sticky;top:0;z-index:1;background:white;border-bottom:1px solid #cbd6ec;padding:12px 20px}
+nav,form{display:flex;align-items:center;gap:8px;flex-wrap:wrap}strong{margin-right:auto;font-size:18px}
+button,input{font:inherit;color:inherit;border:1px solid #becde3;border-radius:8px;padding:7px 13px;background:white}
+button{cursor:pointer}button:hover,button[aria-pressed=true]{background:#e9eeff;border-color:#4655cb;color:#2237bf}
+button:disabled{opacity:.6;cursor:wait}#download{background:#364bcc;border-color:#364bcc;color:white}
+[hidden]{display:none!important}form:not([hidden]),#notice:not(:empty){margin-top:10px}input{width:min(65vw,320px)}
+main{display:grid;grid-template-columns:minmax(0,860px);justify-content:center;padding:18px;gap:18px}
+main.pair{grid-template-columns:repeat(2,minmax(0,860px))}figure{margin:0 0 18px}
+img{display:block;width:100%;box-shadow:0 2px 12px #11264e1c}figcaption{margin-bottom:6px;color:#495a75;font-size:14px}
+figure:target img,.match img{outline:3px solid #455be3}figure{scroll-margin-top:145px}
+@media(max-width:650px){header{padding:10px}main{padding:9px;gap:8px}button{padding:6px 9px}strong{width:100%}}
+@page{margin:0}
+@media print{header,figcaption,#other,body:not(.printing) main{display:none!important}body,main,main.pair{background:white;display:block;padding:0}figure{margin:0;break-after:page}figure:last-child{break-after:auto}img{height:100vh;object-fit:contain;outline:none!important;box-shadow:none}}
+</style>
+<header><nav aria-label="เครื่องมือตัวอย่าง"><strong id="title">ตัวอย่างเอกสาร</strong>
+<button id="search" hidden aria-expanded="false">ค้นหา</button>
+<button id="compare" hidden aria-pressed="false">เปรียบเทียบ</button>
+<button id="print" hidden>พิมพ์</button>
+<button id="download" hidden>ดาวน์โหลด PDF</button></nav>
+<form hidden><input type="search" required maxlength="100" placeholder="ค้นหาคำในภาพเอกสาร" aria-label="คำค้น"><button>ค้นหา</button><button type="button" id="next" hidden>หน้าถัดไปที่พบ</button></form>
+<div role="status" id="notice">กำลังเปิดตัวอย่าง…</div></header>
+<main><section id="current"></section><section id="other" hidden></section></main>
+<script type="module" src="/api/preview/embed/client.js"></script></html>

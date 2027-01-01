@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>กรอกข้อมูลเอกสาร · FlowDoc</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5fa;color:#182e51;font:16px/1.55 system-ui,sans-serif}
+main{margin:clamp(12px,4vw,50px) auto;max-width:780px;padding:0 16px}
+h1{font-size:clamp(21px,4vw,27px);margin:0}header,footer,.head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+small,#status{color:#486080;font-size:14px}section{padding:20px 24px;border:1px solid #d4deed;border-radius:14px;background:white;margin:18px 0}
+h2{font-size:17px;margin:0;padding-bottom:10px;border-bottom:1px solid #e5eaf4}
+label{display:block;margin-top:16px;overflow-wrap:anywhere}b{font-weight:600}
+input,button,select,output{display:block;width:100%;padding:10px 14px;font:inherit;border:1px solid #b8c7db;border-radius:8px;color:inherit;background:white;margin-top:6px}
+output{background:#f2f5fa;border-color:transparent;white-space:pre-wrap}
+input:focus,select:focus{outline:2px solid #465cdc;outline-offset:2px}
+button{width:auto;background:#364bcc;color:white;border:0;padding:10px 26px;font-weight:600;cursor:pointer;margin:0}
+button:disabled{background:#8190c6;cursor:default}#status{flex:1}footer{position:sticky;bottom:0;padding:14px 0;background:#f2f5fa}
+[hidden]{display:none!important}@media(max-width:500px){section{padding:14px}footer{align-items:stretch;flex-direction:column}}
+main{max-width:960px}.line{display:flex;align-items:end;gap:12px;flex-wrap:wrap;border-bottom:1px solid #e3e8ef;padding-bottom:14px}
+.line label{flex:1 1 120px;min-width:0;font-size:14px}.line input,.line output,.line select{font-size:16px}
+.line .locked{font-size:13px;color:#536888;padding:10px 0}.remove,.add{font-size:14px;padding:10px 14px}
+.remove{color:#a52136;background:#fff1f3}.add{color:#273ca8;background:#edf0ff;margin-top:14px}
+.sum{color:#243bb0;background:#eef2ff;font-size:20px;font-weight:650}
+@media(max-width:560px){.line label{flex-basis:100%}.line{gap:2px}.line .remove{margin-top:10px}}
+</style>
+<main><header><h1>กรอกข้อมูลเอกสาร</h1><small id="revision"></small></header>
+<form autocomplete="off"><div id="fields"></div><footer><span id="status" role="status">กำลังเปิดแบบกรอก…</span>
+<button type="submit" hidden disabled>บันทึกข้อมูล</button></footer></form></main>
+<script type="module" src="/api/filler/embed/client.js"></script></html>

@@ -1773,6 +1773,8 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       ['preview.print','พิมพ์','เปิดคำสั่งพิมพ์ใน Preview'],
       ['preview.download','ดาวน์โหลด PDF','บันทึกภาพหน้าตัวอย่างพร้อมลายน้ำ'],
       ['editor.submissionStatus','ดูประวัติส่งตรวจ','อ่านสถานะที่เคยส่ง'],
+      ['history.view','ดูประวัติฉบับส่งตรวจ','เปิดเฉพาะฉบับที่ระบุไว้ในแท็กนี้'],
+      ['history.compare','เทียบฉบับส่งตรวจ','ต้องเปิดดูได้ทั้งสองฉบับของงานเดียวกัน'],
       ['review.check','ตรวจฉบับที่ส่ง','ต้องใช้คีย์คนละตัวกับผู้ส่ง'],
       ['review.approve','อนุมัติหลังตรวจ','ต้องแยกคีย์จากผู้ส่งและผู้ตรวจ'],
       ['review.publish','เผยแพร่ฉบับอนุมัติ','สร้างรุ่นของงานแยก ต้องใช้คีย์ที่สี่'],
@@ -1811,6 +1813,12 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     const note=node('p','','key-note');
     const switches=new Map();
     const versions=choices.map(c=>new Set(rules.find(r=>pair(c,r)&&r.permission==='library.read')?.versions??[]));
+    const historyIds=choices.map(c=>rules.find(r=>pair(c,r)&&r.permission==='history.view')?.submissionIds??[]);
+    const historyBox=node('label','รหัสฉบับที่ส่งตรวจ · วางหนึ่งรหัสต่อบรรทัด สูงสุด 100 ฉบับ','key-note');
+    const historyInput=node('textarea');
+    historyInput.rows=4;
+    historyInput.oninput=()=>{historyIds[current]=[...new Set(historyInput.value.toLowerCase().split(/[\s,]+/).filter(Boolean))];};
+    historyBox.append(historyInput);
     const versionBox=node('div','','key-note');
     const formFields=node('div','','key-note');
     const modes=choices.map(c=>({...rules.find(r=>pair(c,r)&&r.permission==='filler.read')?.fields}));
@@ -1857,12 +1865,14 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       for(const [id,input] of switches){
         input.checked=picked.has(id);
         const library=id.startsWith('library.');
-        const allowed=id==='review.publish'?c.canPublish:id.startsWith('review.')?c.canReview:library?c.canList:c.canEdit;
+        const allowed=id==='review.publish'?c.canPublish:(id.startsWith('review.')||id.startsWith('history.'))?c.canReview:library?c.canList:c.canEdit;
         input.disabled=!picked.has(id)&&(!allowed||id==='library.schema'&&!c.canSchema);
         if(id==='export.print'&&!picked.has('export.pdf'))input.disabled=true;
         if(id==='export.download'&&!picked.has('export.pdf')&&!picked.has('export.docx'))input.disabled=true;
         input.closest('label').hidden=!picked.has(id)&&!allowed;
       }
+      historyBox.hidden=!picked.has('history.view');
+      historyInput.value=historyIds[current].join('\n');
       versionBox.hidden=!picked.has('library.read');
       versionBox.replaceChildren(node('strong','รุ่นในคลัง · รุ่นใหม่จะไม่เปิดให้อัตโนมัติ'));
       if(!versionBox.hidden){
@@ -1876,7 +1886,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       }
       const names=set=>labels.filter(([id])=>set.has(id)).map(([,label])=>label).join(' · ');
       summary.replaceChildren(node('strong','ผลรวมทุกแท็กของกุญแจนี้สำหรับโครงที่เลือก'),
-        node('div',effective.has('editor.read')||effective.has('preview.view')||effective.has('filler.read')||effective.has('library.read')||effective.has('export.pdf')||effective.has('export.docx')||effective.has('import.read')||[...effective].some(k=>k.startsWith('review.'))?names(effective):'เปิดไม่ได้'));
+        node('div',effective.has('editor.read')||effective.has('preview.view')||effective.has('filler.read')||effective.has('library.read')||effective.has('export.pdf')||effective.has('export.docx')||effective.has('import.read')||effective.has('history.view')||[...effective].some(k=>k.startsWith('review.'))?names(effective):'เปิดไม่ได้'));
       for(const [name,granted] of others)summary.append(node('small','ยังได้จาก '+name+' · '+names(granted)));
       choices.forEach((row,i)=>{
         if(row.templateId!==c.templateId)return;
@@ -1906,7 +1916,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
       input.onchange=()=>{
         const picked=selected[current];
         const group=id.split('.')[0];
-        const base=group==='preview'?'preview.view':group+'.read';
+        const base=['preview','history'].includes(group)?group+'.view':group+'.read';
         if(group==='review'){
           if(input.checked)picked.add(id);else picked.delete(id);
         }else if(group==='export'){
@@ -1939,9 +1949,13 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     };
     tag.select.onchange=chooseTag;
     doc.select.onchange=chooseDoc;
-    const rulesNow=()=>choices.flatMap(({tagId,templateId},i)=>[...selected[i]].map(permission=>({tagId,templateId,permission,...(permission==='library.read'?{versions:[...versions[i]]}:{}),...(permission==='filler.read'?{fields:modes[i]}:{})})));
+    const rulesNow=()=>choices.flatMap(({tagId,templateId},i)=>[...selected[i]].map(permission=>({tagId,templateId,permission,...(permission==='history.view'?{submissionIds:historyIds[i]}:{}),...(permission==='library.read'?{versions:[...versions[i]]}:{}),...(permission==='filler.read'?{fields:modes[i]}:{})})));
     const review=legacy=>{
       const next=legacy?[]:rulesNow();
+      if(next.some(r=>r.submissionIds&&(!r.submissionIds.length||r.submissionIds.length>100||
+          r.submissionIds.some(id=>!/^([a-f0-9]{8}-)([a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))))){
+        status.textContent='ตรวจรหัสฉบับที่ส่งตรวจ ต้องเป็น UUID จำนวน 1 ถึง 100 ฉบับ';return;
+      }
       if(next.some(r=>r.versions&&(!r.versions.length||r.versions.length>100))){
         status.textContent='เลือกรุ่นในคลัง 1 ถึง 100 รุ่นต่อโครงและแท็ก';return;
       }
@@ -1958,6 +1972,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
         for(const [i,c] of choices.entries()){
           if(!selected[i].size)continue;
           panel.append(node('strong',c.tagName+' · '+c.templateName),node('p',labels.filter(([id])=>selected[i].has(id)).map(([,label])=>label).join(' · ')));
+          if(selected[i].has('history.view'))panel.append(node('p','ฉบับส่งตรวจที่เปิดได้ '+historyIds[i].join(', ')));
           if(selected[i].has('library.read'))panel.append(node('p','เปิดคลังเฉพาะรุ่น '+[...versions[i]].join(', ')));
           if(selected[i].has('filler.read'))for(const e of catalog.filter(e=>e.templateId===c.templateId&&modes[i][e.id])){
             panel.append(node('p',e.label+' · '+(e.action?'อนุญาต':modes[i][e.id]==='write'&&selected[i].has('filler.save')?'แก้ไขได้':'ดูอย่างเดียว')));
@@ -1984,7 +1999,7 @@ function mountWorkspaceApiKeys(content,workspaceId,node,guide,company){
     body.replaceChildren(note);
     if(choices.length){
       note.textContent=mode==='legacy'?'ปัจจุบันใช้สิทธิ์เดิม เลือกใหม่ให้ครบทุกโครง โครงที่ไม่เลือกจะเปิดไม่ได้':'เลือกสิทธิ์คลัง Editor Preview และแบบกรอกแยกกันได้';
-      body.append(selectors,controls,versionBox,formFields,summary);
+      body.append(selectors,controls,historyBox,versionBox,formFields,summary);
       chooseTag();
       buttons.push(action('ตรวจและบันทึก',()=>review(false),'primary'));
     }else note.textContent='ยังไม่มีโครงที่ใช้ได้ ตรวจว่ากุญแจมีสิทธิ์อ่านและดูรุ่น มีแท็กที่ดูรายการหรือแก้โครงได้ และเชื่อมโครงนี้กับ iframe แล้ว';

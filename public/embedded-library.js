@@ -1,17 +1,17 @@
 const get=id=>document.getElementById(id),form=document.querySelector('form'),input=form.querySelector('input');
 const info=get('info'),statusLine=get('status'),items=get('items');
-let token,timer,busy=false,closed=false;
+let token,timer,busy=false,closed=false,search;
 function closePicker(){
-  closed=true;token=undefined;clearInterval(timer);
+  search?.abort();closed=true;token=undefined;clearInterval(timer);
   document.querySelector('main').replaceChildren(node('p','สิทธิ์เปลี่ยนหรือหมดเวลา กรุณาเปิดคลังใหม่จากเว็บไซต์ต้นทาง'));
 }
 function node(tag,text){
   const el=document.createElement(tag);el.textContent=text;return el;
 }
-async function request(action,body={}){
+async function request(action,body={},signal){
   const response=await fetch('/api/library/embed/'+action,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',
     headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
-    body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
+    body:JSON.stringify(body),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(12000)]):AbortSignal.timeout(12000)});
   if(!response.ok||closed)throw Error();
   return response.json();
 }
@@ -34,7 +34,7 @@ function show(data){
       if(action==='select')button.className='primary';
       button.onclick=()=>run(async()=>{
         const data=await request(action,{id:row.id});
-        if(closed)return;
+        if(closed||!card.isConnected)return;
         if(action==='select'){
           const {parentOrigin,templateId,sourceVersion}=data;
           window.parent.postMessage({type:'flowdoc.template.selected',templateId,sourceVersion},parentOrigin);
@@ -54,12 +54,28 @@ function show(data){
     card.append(heading,buttons);items.append(card);
   }
 }
+async function findTemplates(query){
+  if(closed||!token)return;
+  search?.abort();
+  const active=new AbortController();
+  search=active;
+  items.replaceChildren();info.hidden=true;
+  get('count').textContent='';
+  statusLine.textContent='กำลังค้นหา…';
+  try{
+    const result=await request(query?'search':'list',query?{query}:{},active.signal);
+    if(!closed&&search===active)show(result);
+  }catch{
+    if(!closed&&search===active)closePicker();
+  }finally{
+    if(search===active)search=undefined;
+  }
+}
 form.onsubmit=e=>{
   e.preventDefault();
-  const query=input.value.trim();
-  run(async()=>show(await request(query?'search':'list',query?{query}:{})));
+  void findTemplates(input.value.trim());
 };
-form.onreset=()=>run(async()=>show(await request('list')));
+form.onreset=()=>{void findTemplates('');};
 async function refresh(){
   if(!token||document.hidden)return;
   try{await request('access');}catch{closePicker();}

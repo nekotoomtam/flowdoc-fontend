@@ -16,10 +16,21 @@ small{color:#475974}img{display:block;width:100%;box-shadow:0 3px 10px #192b4822
 #state{color:#864309;font-weight:600}#papers{overflow:auto;max-height:calc(100dvh - 190px)}
 .zoom section{min-width:1550px}.zoom section:has(:only-child){min-width:850px}
 [hidden]{display:none}@media(max-width:700px){article{font-size:14px}#papers{max-height:65dvh}}
+details,#confirm{background:white;border:1px solid #cdd8e6;border-radius:8px;padding:10px 14px;margin:6px 0;overflow-wrap:anywhere}
+summary{cursor:pointer}#commit{background:#20449c;color:white;margin-left:10px}#notice{font-weight:600;color:#194f49}
 </style>
 <header><div><h1 id="title">ประวัติฉบับส่งตรวจ</h1><p id="message" role="status">กำลังตรวจสิทธิ์…</p></div>
 <nav hidden id="controls"><button id="zoom">ขยาย</button><button id="prev">ก่อนหน้า</button>
 <span id="count"></span><button id="next">ถัดไป</button></nav></header>
-<main><p id="state" aria-live="polite"></p><section id="heads"></section><div id="papers"><section id="images"></section></div></main>
+<main>
+<div id="confirm" hidden>
+  <strong id="target"></strong>
+  <p id="actor"></p>
+  <label><input type="checkbox" id="agree"> ยืนยันสร้างร่างใหม่ เก็บฉบับเดิมไว้และยังไม่ส่งตรวจ</label>
+  <button id="commit" disabled>คืนเป็นร่างใหม่</button>
+</div>
+<p id="notice" role="status"></p>
+<details id="events" hidden><summary>ประวัติการคืนรุ่นของระบบนี้</summary><div id="log"></div></details>
+<p id="state" aria-live="polite"></p><section id="heads"></section><div id="papers"><section id="images"></section></div></main>
 <script src="/api/history/embed/client.js"></script>
 </html>
